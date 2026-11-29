@@ -317,6 +317,56 @@ class GarbledScanSafetyNetTest(unittest.TestCase):
         self.assertFalse(any('does not appear inside' in warning for warning in label.warnings))
 
 
+class BacktickSeparatedScanTest(unittest.TestCase):
+    """NETUM C750 configured never to press Alt: control characters dropped, every GS typed as a backtick."""
+
+    CAPTURE = payloads.SITE_DIGIKEY_RMCF_33R0_BACKTICK_SEPARATORS
+
+    def test_capture_decodes_with_no_warnings(self):
+        label = decode_scanned_barcode(self.CAPTURE + '\r')
+        self.assertEqual(label.supplier, Supplier.DIGIKEY)
+        self.assertEqual(label.barcode_format, BarcodeFormat.ISO15434_WITH_SEPARATORS)
+        self.assertEqual(label.supplier_sku, 'RMCF0805FT33R0CT-ND')
+        self.assertEqual(label.manufacturer_part_number, 'RMCF0805FT33R0')
+        self.assertEqual(label.quantity, 100)
+        self.assertEqual(label.lot_code, 'E2243101460')
+        self.assertEqual(label.date_code, '2250')
+        self.assertEqual(label.country_of_origin, 'TW')
+        self.assertFalse(label.scan_is_garbled)
+        self.assertEqual(label.warnings, ())
+
+    def test_other_site_label_in_backtick_form(self):
+        label = decode_scanned_barcode(payloads.SITE_DIGIKEY_RMCF_51R0_BACKTICK_SEPARATORS)
+        self.assertEqual(label.supplier_sku, '738-RMCF0805FT51R0CT-ND')
+        self.assertEqual(label.lot_code, 'R182005010R')
+        self.assertEqual(label.warnings, ())
+
+    def test_backtick_standing_in_for_the_record_separator_is_accepted(self):
+        label = decode_scanned_barcode(self.CAPTURE.replace('[)>06', '[)>`06', 1))
+        self.assertEqual(label.manufacturer_part_number, 'RMCF0805FT33R0')
+        self.assertEqual(label.warnings, ())
+
+    def test_garbled_backtick_capture_is_still_caught(self):
+        label = decode_scanned_barcode(self.CAPTURE.replace('`1TE2243101460', '`1TE22431!@Z511*)!'))
+        self.assertIsNone(label.lot_code)
+        self.assertTrue(label.scan_is_garbled)
+        self.assertTrue(any('looks garbled' in warning for warning in label.warnings))
+
+    def test_backtick_is_not_a_separator_outside_such_an_envelope(self):
+        for typed in ('[)>06PRMCF0805FT33R0CT-ND`1PRMCF0805FT33R0', 'PRMCF`0805', '[)>05`PX`Q1'):
+            with self.subTest(typed=typed):
+                try:
+                    label = decode_scanned_barcode(typed)
+                except UnrecognizedBarcodeError:
+                    continue
+                self.assertEqual(label.barcode_format, BarcodeFormat.ISO15434_SEPARATORS_LOST)
+                self.assertIn('`', label.raw_barcode)
+
+    def test_manual_entry_with_backtick_is_not_reinterpreted(self):
+        label = label_from_manually_entered_sku(Supplier.DIGIKEY, '[)>06`ABC`DEF-ND')
+        self.assertEqual(label.supplier_sku, '[)>06`ABC`DEF-ND')
+
+
 class DigiKeyPartNumberOnlyTest(unittest.TestCase):
     def test_one_dimensional_part_number_barcode(self):
         label = decode_scanned_barcode('846-ESR10EZPF1R20CT-ND\r')

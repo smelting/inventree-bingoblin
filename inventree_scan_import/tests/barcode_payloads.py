@@ -4,6 +4,8 @@ SITE_* were captured on this site's USB scanner (HID keyboard mode), byte for by
 Windows Alt codes, which Chrome on Windows silently drops from an input's value; it sometimes types the header
 shifted ('{)>') and occasionally garbles or truncates a long DataMatrix.
 SITE_DIGIKEY_RMCF_51R0_WITH_SEPARATORS is a raw evdev capture; its _AS_CHROME_TYPED twin is what reached the input.
+SITE_*_BACKTICK_SEPARATORS were typed by a NETUM C750 configured never to press Alt: control characters below 0x20 are
+dropped (no RS, no EOT) and every GS is replaced by a backtick.
 INVENTREE_* are scans with separators intact, from InvenTree's own supplier barcode tests (order numbers anonymised).
 """
 
@@ -108,6 +110,13 @@ SITE_DIGIKEY_RMCF_51R0_AS_CHROME_TYPED = (
     '[)>06P738-RMCF0805FT51R0CT-ND1PRMCF0805FT51R030P738-RMCF0805FT51R0CT-NDK1K1000000110K2000000029D2222'
     '1TR182005010R11K14LCNQ10011ZPICK12Z100000813Z99999920Z' + '0' * 63
 )
+
+SITE_DIGIKEY_RMCF_33R0_BACKTICK_SEPARATORS = (
+    '[)>06`PRMCF0805FT33R0CT-ND`1PRMCF0805FT33R0`30PRMCF0805FT33R0CT-ND`K`1K10000001`10K200000002`9D2250'
+    '`1TE2243101460`11K1`4LTW`Q100`11ZPICK`12Z1000006`13Z999999`20Z' + '0' * 71
+)
+
+SITE_DIGIKEY_RMCF_51R0_BACKTICK_SEPARATORS = '[)>06`' + '`'.join(SITE_DIGIKEY_RMCF_51R0_FIELDS)
 
 INVENTREE_DIGIKEY_LM358 = (
     '[)>\x1e06\x1dP296-LM358BIDDFRCT-ND\x1d1PLM358BIDDFR\x1dK\x1d1K72991337\x1d'
