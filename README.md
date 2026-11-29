@@ -78,7 +78,15 @@ Install from the menu fails with "plugin installation is disabled" when `INVENTR
 1. In **Admin Center > Plugin settings** enable:
    - Enable URL integration (`ENABLE_PLUGINS_URL`)
    - Enable interface integration (`ENABLE_PLUGINS_INTERFACE`)
-2. In **Admin Center > Plugins**, find "Scan & Import" and activate it, then reload the web page. "Scan & Receive" appears in the navigation.
+2. In **Admin Center > Plugins**, find "Scan & Import" and activate it.
+3. Collect the plugin's static files. InvenTree copies them only for plugins that are already active, so a plugin installed and then activated has none yet:
+
+   ```bash
+   docker compose exec inventree-server invoke static
+   ```
+
+   Restarting the server and worker containers does the same while **Check Plugins on Startup** is enabled. Skipping this step shows "Failed to load module: .../static/plugins/scan-import/ReceivePage.js" on the page.
+4. Reload the web page. **Scan & Receive** appears as a tab in the top navigation bar.
 
 To pin a version instead of tracking `main`, append a tag or commit hash to the URL, for example `git+https://github.com/smelting/inventree-scan-import.git@v0.1.0`.
 
