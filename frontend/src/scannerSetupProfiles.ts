@@ -30,6 +30,8 @@ export type ScannerSetupProfile = {
   undoCodes: ScannerSetupCode[];
   adviceByTestScanProblem: Record<TestScanProblem, string>;
   stepIdToRedoByTestScanProblem: Partial<Record<TestScanProblem, string>>;
+  /** Shown with every failed check and failed test scan: some computers drop characters sent over a wireless link. */
+  wiredConnectionAdvice: string;
 };
 
 /**
@@ -216,8 +218,8 @@ export const NETUM_C750_SETUP_PROFILE: ScannerSetupProfile = {
       'No backticks: the separators were dropped without replacement. The GS-to-backtick rule is missing or was ' +
       'overwritten by another rule.',
     garbled:
-      "The scan is garbled. Rescan the label; if it happens again, check that the scanner's keyboard layout " +
-      'matches Windows and that the factory speed is set.',
+      'The scan is garbled: characters are missing or came out as the wrong symbols. Rescan the label; if it ' +
+      'happens again, connect the scanner with its USB cable.',
     'decode-failed': 'The plugin could not decode this scan.',
   },
   stepIdToRedoByTestScanProblem: {
@@ -225,6 +227,9 @@ export const NETUM_C750_SETUP_PROFILE: ScannerSetupProfile = {
     'arrived-in-chunks': 'factory-speed',
     'separator-replacement-missing': 'clear-replacement-rules',
   },
+  wiredConnectionAdvice:
+    'Still failing? If the scanner is connected through its 2.4G receiver or Bluetooth, connect it with the USB ' +
+    'cable instead: some computers drop characters or leave Shift stuck over a wireless link.',
 };
 
 export const SCANNER_SETUP_PROFILES: ScannerSetupProfile[] = [NETUM_C750_SETUP_PROFILE];

@@ -187,6 +187,7 @@ def test_failed_checks_explain_and_lead_back_to_the_set_code(scanner_setup_page)
     type_scanner_reply(driver, 'KB SP=15')
     assert driver.wait_for_scanner_reply_verdict() == 'fail'
     assert 'slowest speed (15)' in driver.visible_text()
+    assert 'USB cable' in driver.visible_text()
     click_button(driver, 'Back to the set code')
     set_phase_then_check_phase(driver, *NETUM_C750_STEPS[0])
     type_scanner_reply(driver, 'KB SP=1')
@@ -302,4 +303,5 @@ def test_test_scan_verdict(scanner_setup_page, case_name):
     with driver.page.expect_response(lambda response: is_scan_request(response.request), timeout=15_000):
         driver.type_keystrokes(keystrokes)
     assert driver.wait_for_test_scan_verdict() == expected_verdict
+    assert ('USB cable' in driver.visible_text()) == (expected_verdict != 'usable')
     assert_nothing_reached_the_receive_queue(driver, test_scan_decodes=1)

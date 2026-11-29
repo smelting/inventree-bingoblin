@@ -139,6 +139,8 @@ Replies verified on a C750 (each ends with Enter):
 
 **Pitfall: `%KB#SP?` is not a read code.** The manual lists it as "read keyboard speed", but it sets the slowest speed (15). The page never shows it; the read code is `%KB#SP`. If labels arrive in slow bursts, run step 1 again.
 
+**Use the USB cable.** Over the 2.4G receiver or Bluetooth, some computers drop characters from a label or leave Shift stuck, at every keyboard speed. Every failed check and test scan on the page says to connect the cable.
+
 - The scanner keeps one replacement rule; each new rule overwrites the previous one. A failed rule check leads back to step 2.
 - **Undo** (collapsed at the bottom) shows the factory codes `$KEY#M0` (Alt codes again) and `$DATA#7000#` (no replacement) one at a time, with a Next button.
 - Long dense Code 128 symbols (~40 characters) do not scan off a monitor; these codes are at most 18 characters and drawn on whole device pixels.

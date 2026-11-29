@@ -104,6 +104,7 @@ function TestScanResultCard({
         <Text>{profile.adviceByTestScanProblem[verdict.problem]}</Text>
         {verdict.problem === 'decode-failed' && decodeErrorMessage && <Text size='sm'>{decodeErrorMessage}</Text>}
         {details}
+        <Text size='sm' data-wired-connection-advice>{profile.wiredConnectionAdvice}</Text>
         {stepIndexToRedo >= 0 && (
           <Group>
             <Button variant='light' onClick={() => onRedoStep(stepIndexToRedo)}>
@@ -414,6 +415,9 @@ export function ScannerSetupTab({
                 <Stack gap='xs'>
                   <Text ff='monospace'>{withControlCharactersVisible(judgedReply.capture.reply)}</Text>
                   <Text size='sm'>{judgedReply.verdict.explanation}</Text>
+                  {judgedReply.verdict.outcome === 'fail' && (
+                    <Text size='sm' data-wired-connection-advice>{profile.wiredConnectionAdvice}</Text>
+                  )}
                   {judgedReply.verdict.outcome === 'fail' && (
                     <Group>
                       <Button onClick={() => backToTheSetCode(judgedReply.verdict, phase.stepIndex)}>Back to the set code</Button>
