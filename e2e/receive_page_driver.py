@@ -1,0 +1,120 @@
+"""Drives the Scan & Receive page inside the real InvenTree web UI and captures every decode request it makes."""
+
+import dataclasses
+import os
+import re
+import time
+
+from browser_event_log import install_browser_event_log, recorded_browser_event_lines
+from cdp_keystroke_replay import replay_keystrokes
+from keystroke_scripts import Keystroke
+
+RECEIVE_PAGE_PATH = '/web/plugin/scan-import/receive'
+SCAN_ENDPOINT_PATH = '/plugin/scan-import/scan/'
+SCAN_INPUT_ACCESSIBLE_NAME = re.compile(r'^\s*scan', re.IGNORECASE)
+MANUAL_SKU_INPUT_ACCESSIBLE_NAME = re.compile(r'supplier part number', re.IGNORECASE)
+QUIET_PERIOD_PROVING_NO_FURTHER_SCAN_SECONDS = 1.0
+CPU_THROTTLING_RATE = float(os.environ.get('BROWSER_TEST_CPU_THROTTLING_RATE', '1'))
+
+
+def log_in_through_web_ui(page, server_url: str, username: str, password: str) -> None:
+    try:
+        page.goto(f'{server_url}/web/login', timeout=15_000)
+    except Exception as error:
+        raise AssertionError(
+            f'InvenTree is not reachable at {server_url}: start it with scripts/start_inventree_dev_server.sh '
+            'or run the tests through scripts/run_browser_tests.sh'
+        ) from error
+    page.get_by_label('login-username').fill(username)
+    page.get_by_label('login-password').fill(password)
+    page.get_by_role('button', name='Log In').click()
+    page.wait_for_url(re.compile(r'/web/(home|dashboard)'), timeout=30_000)
+
+
+def is_scan_request(request) -> bool:
+    return request.method == 'POST' and request.url.split('?')[0].endswith(SCAN_ENDPOINT_PATH)
+
+
+@dataclasses.dataclass
+class ScanExchange:
+    """One POST to the scan endpoint: what the page sent and what the server answered."""
+
+    request_body: dict
+    status: int
+    response_body: dict
+
+    @property
+    def sent_barcode(self) -> str | None:
+        return self.request_body.get('barcode')
+
+    @property
+    def label(self) -> dict | None:
+        return self.response_body.get('label')
+
+
+class ReceivePageDriver:
+    """The page, its scan input, and every scan exchange so far, in the order the responses arrived.
+
+    BROWSER_TEST_CPU_THROTTLING_RATE (e.g. 6) slows the page's CPU like a weak shop-floor PC.
+    """
+
+    def __init__(self, page, server_url: str):
+        self.page = page
+        self.server_url = server_url
+        self.scan_exchanges: list[ScanExchange] = []
+        self.cdp_session = page.context.new_cdp_session(page)
+        page.on('response', self.record_scan_exchange)
+        if CPU_THROTTLING_RATE != 1:
+            self.cdp_session.send('Emulation.setCPUThrottlingRate', {'rate': CPU_THROTTLING_RATE})
+
+    @classmethod
+    def open(cls, page, server_url: str) -> 'ReceivePageDriver':
+        driver = cls(page, server_url)
+        page.goto(f'{server_url}{RECEIVE_PAGE_PATH}')
+        driver.scan_input.wait_for(state='visible', timeout=30_000)
+        page.wait_for_function('document.activeElement && document.activeElement.tagName === "INPUT"', timeout=10_000)
+        install_browser_event_log(page)
+        return driver
+
+    @property
+    def scan_input(self):
+        return self.page.get_by_role('textbox', name=SCAN_INPUT_ACCESSIBLE_NAME).first
+
+    @property
+    def manual_sku_input(self):
+        return self.page.get_by_role('textbox', name=MANUAL_SKU_INPUT_ACCESSIBLE_NAME).first
+
+    def record_scan_exchange(self, response) -> None:
+        if not is_scan_request(response.request):
+            return
+        try:
+            response_body = response.json()
+        except ValueError:
+            response_body = {'unparsed': response.text()}
+        self.scan_exchanges.append(ScanExchange(response.request.post_data_json or {}, response.status, response_body))
+
+    def type_keystrokes(self, keystrokes: list[Keystroke], delay_scale: float = 1.0) -> None:
+        replay_keystrokes(self.page, keystrokes, delay_scale, cdp_session=self.cdp_session)
+
+    def scan_and_wait_for_response(self, keystrokes: list[Keystroke], delay_scale: float = 1.0, timeout_ms: float = 15_000) -> ScanExchange:
+        """Uses expect_response, so the response belongs to this scan; fails if the page never posts one."""
+        with self.page.expect_response(lambda response: is_scan_request(response.request), timeout=timeout_ms) as response_info:
+            self.type_keystrokes(keystrokes, delay_scale)
+        response = response_info.value
+        return ScanExchange(response.request.post_data_json or {}, response.status, response.json())
+
+    def wait_for_scan_exchanges_to_settle(self, expected_count: int, timeout_seconds: float = 20.0) -> list[ScanExchange]:
+        """Waits for expected_count exchanges, then a quiet period so an extra (split or empty) scan would show up."""
+        deadline = time.monotonic() + timeout_seconds
+        while len(self.scan_exchanges) < expected_count and time.monotonic() < deadline:
+            self.page.wait_for_timeout(50)
+        quiet_until = time.monotonic() + QUIET_PERIOD_PROVING_NO_FURTHER_SCAN_SECONDS
+        while time.monotonic() < quiet_until:
+            self.page.wait_for_timeout(50)
+        return list(self.scan_exchanges)
+
+    def browser_event_lines(self) -> list[str]:
+        return recorded_browser_event_lines(self.page)
+
+    def visible_text(self) -> str:
+        return self.page.locator('#root').inner_text()

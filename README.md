@@ -134,6 +134,35 @@ npm run dev       # vite dev server using vite.dev.config.ts
 
 React and Mantine are provided by the InvenTree frontend at runtime and are externals in the bundle. Commit the rebuilt `static/` directory, since installs rely on it.
 
+### Browser tests
+
+Playwright tests in `e2e/` type scans into the real Scan & Receive page of a throwaway InvenTree 1.7.4 and check the decode request the page posts. Keystrokes go through the Chrome DevTools Protocol (`Input.dispatchKeyEvent`), so they are trusted events at scanner speed (about 1 key per ms), and Chrome inserts text natively. They live outside the plugin package, so `scripts/run_tests.sh` does not pick them up.
+
+`scripts/create_inventree_test_environment.sh` installs Playwright and Chromium. Without root, missing Chromium libraries are unpacked into `.dev/` by `scripts/provide_chromium_system_libraries.sh`; with root, `sudo .dev/venv/bin/playwright install-deps chromium` is the cleaner fix.
+
+```bash
+scripts/run_browser_tests.sh                   # prepare and start InvenTree, run e2e/ headless, stop it
+scripts/run_browser_tests.sh -k recorded -x    # extra arguments go to pytest (--headed, -k, -x, ...)
+scripts/start_inventree_dev_server.sh          # just the server: http://127.0.0.1:8765, admin / scan-import-e2e-throwaway
+SCAN_IMPORT_BUNDLE_GIT_REF=f67eef2 scripts/run_browser_tests.sh   # test the page bundle as committed at a git ref
+BROWSER_TEST_CPU_THROTTLING_RATE=6 scripts/run_browser_tests.sh   # slow the page's CPU like a weak PC
+```
+
+The server keeps its data in `.dev/e2e-data` (sqlite) and is prepared idempotently: migrations, admin user, URL and interface plugin integration enabled, plugin activated, static files collected, and InvenTree's prebuilt web frontend downloaded once with `invoke frontend-download --tag 1.7.4`. `run_browser_tests.sh` reuses a server already listening on `BROWSER_TEST_SERVER_PORT` (default 8765), so restart that server after rebuilding the frontend.
+
+Scans come from two places:
+
+- `e2e/recordings/*.json`: real scanner sessions captured in Windows Chrome. Each holds the keystrokes with their timing, the barcode they type, and every browser event Windows logged. `e2e/test_keystroke_replay_fidelity.py` checks that the replay fires exactly those events.
+- `keystrokes_typing_barcode()` in `e2e/keystroke_scripts.py`: any barcode string, for example from `inventree_scan_import/tests/barcode_payloads.py`, with a separator mode (Windows Alt code delivered only as keypress, Alt-code glyph inserted, control character inserted, Ctrl chord) and an inter-key delay.
+
+To add a recording, log a scan in Windows Chrome with a page that writes `+Xms keydown key=... code=... mods=...` lines (keydown, keypress, beforeinput, input, keyup), then convert it, replacing order and invoice numbers with same-length dummies:
+
+```bash
+.dev/venv/bin/python e2e/convert_windows_key_event_log.py scan-log.txt e2e/recordings/<name>.json \
+    --description "What was scanned, the scanner and its settings" \
+    --replace-digits 1K<real-sales-order>=1K10000001 --replace-digits 10K<real-invoice>=10K200000002
+```
+
 ### Layout
 
 - `inventree_scan_import/plugin.py`: plugin registration, scan URL, receive page route and navigation item.
@@ -141,6 +170,7 @@ React and Mantine are provided by the InvenTree frontend at runtime and are exte
 - `inventree_scan_import/api/scan_views.py`: the scan endpoint.
 - `inventree_scan_import/tests/barcode_payloads.py`: real captures from a USB scanner, byte for byte (dropped separators, shifted header, dropped characters, truncated tails), plus separator-intact scans from InvenTree's own supplier barcode tests. Add new misbehaving scans here with a test.
 - `frontend/src/`: the receive page (`ReceivePage.tsx`) and Ctrl-chord capture (`keyboardWedgeCapture.ts`).
+- `e2e/`: Playwright browser tests, keystroke recordings and the CDP keystroke replay.
 
 ## License
 

@@ -4,3 +4,7 @@ __pycache__/
 build/
 dist/
 frontend/node_modules/
+.pytest_cache/
+e2e/test-results/
+e2e-data/
+ms-playwright/

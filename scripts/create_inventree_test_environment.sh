@@ -18,4 +18,7 @@ uv venv --quiet --python "$PYTHON_VERSION" "$virtual_environment"
 VIRTUAL_ENV="$virtual_environment" uv pip install --quiet -r "$inventree_source/src/backend/requirements-3.14.txt" -r "$inventree_source/src/backend/requirements-dev-3.14.txt"
 VIRTUAL_ENV="$virtual_environment" uv pip install --quiet invoke nodejs-wheel-binaries
 VIRTUAL_ENV="$virtual_environment" uv pip install --quiet -e "$repository_root"
+VIRTUAL_ENV="$virtual_environment" uv pip install --quiet playwright pytest pytest-playwright
+"$virtual_environment/bin/playwright" install chromium
+"$repository_root/scripts/provide_chromium_system_libraries.sh"
 echo "InvenTree $INVENTREE_TARGET_VERSION test environment ready in $dev_directory"
