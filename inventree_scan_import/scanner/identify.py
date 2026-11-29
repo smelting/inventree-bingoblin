@@ -1,0 +1,46 @@
+"""Entry point: turn one scanner line (or a hand-typed supplier SKU) into a ScannedLabel."""
+
+from . import digikey
+from .iso15434 import looks_like_iso15434_envelope, parse_iso15434_envelope
+from .keyboard_wedge_normalization import normalize_keyboard_wedge_scan
+from .scanned_label import BarcodeFormat, ScannedLabel, Supplier, UnrecognizedBarcodeError
+
+
+def decode_scanned_barcode(typed_text: str) -> ScannedLabel:
+    """Raises UnrecognizedBarcodeError with an operator-facing message for anything unsupported."""
+    normalized_scan = normalize_keyboard_wedge_scan(typed_text)
+    if not normalized_scan:
+        raise UnrecognizedBarcodeError('The scan was empty.')
+
+    if looks_like_iso15434_envelope(normalized_scan):
+        envelope = parse_iso15434_envelope(normalized_scan)
+        if digikey.envelope_is_digikey(envelope):
+            return digikey.parse_digikey_envelope(normalized_scan, envelope)
+        raise UnrecognizedBarcodeError(
+            'This ISO/IEC 15434 label is not a DigiKey label. Mouser and LCSC labels are not supported yet; '
+            'enter the supplier part number by hand.'
+        )
+
+    if digikey.is_digikey_part_number(normalized_scan):
+        return digikey.parse_digikey_part_number_barcode(normalized_scan)
+
+    raise UnrecognizedBarcodeError(
+        f'"{normalized_scan[:60]}" is not a recognized supplier label. Scan the 2D code on the bag, '
+        'or enter the supplier part number by hand.'
+    )
+
+
+def label_from_manually_entered_sku(supplier: Supplier, supplier_sku: str) -> ScannedLabel:
+    cleaned_sku = supplier_sku.strip()
+    if not cleaned_sku:
+        raise UnrecognizedBarcodeError('Enter a supplier part number.')
+    warnings = ()
+    if supplier is Supplier.DIGIKEY and not digikey.is_digikey_part_number(cleaned_sku):
+        warnings = (f'"{cleaned_sku}" does not end in -ND, the form every DigiKey part number has.',)
+    return ScannedLabel(
+        raw_barcode=cleaned_sku,
+        supplier=supplier,
+        barcode_format=BarcodeFormat.MANUAL_ENTRY,
+        supplier_sku=cleaned_sku,
+        warnings=warnings,
+    )

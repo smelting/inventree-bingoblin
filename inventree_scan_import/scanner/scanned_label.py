@@ -1,0 +1,74 @@
+"""What a scanned supplier label says about the package, and nothing more."""
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+
+class Supplier(StrEnum):
+    DIGIKEY = 'DigiKey'
+    MOUSER = 'Mouser'
+    LCSC = 'LCSC'
+
+
+class BarcodeFormat(StrEnum):
+    ISO15434_WITH_SEPARATORS = 'iso15434'
+    ISO15434_SEPARATORS_LOST = 'iso15434_separators_lost'
+    SUPPLIER_SKU_ONLY = 'supplier_sku_only'
+    MANUAL_ENTRY = 'manual_entry'
+
+
+class UnrecognizedBarcodeError(ValueError):
+    """The scan matches no supported supplier label; the message tells the operator what to do."""
+
+
+@dataclass(frozen=True)
+class DataIdentifierField:
+    """One ANSI MH10.8.2 field: identifier is up to three digits plus one letter (P, 1P, 30P are distinct)."""
+
+    identifier: str
+    value: str
+
+
+@dataclass(frozen=True)
+class ScannedLabel:
+    """Fields read off one label; None means the label does not carry it, never a guess."""
+
+    raw_barcode: str
+    supplier: Supplier
+    barcode_format: BarcodeFormat
+    supplier_sku: str | None = None
+    manufacturer_part_number: str | None = None
+    manufacturer_name: str | None = None
+    quantity: int | None = None
+    lot_code: str | None = None
+    date_code: str | None = None
+    country_of_origin: str | None = None
+    customer_part_number: str | None = None
+    customer_purchase_order: str | None = None
+    supplier_sales_order: str | None = None
+    supplier_invoice: str | None = None
+    data_identifier_fields: tuple[DataIdentifierField, ...] = ()
+    warnings: tuple[str, ...] = field(default_factory=tuple)
+
+    def as_json_dict(self) -> dict:
+        return {
+            'raw_barcode': self.raw_barcode,
+            'supplier': self.supplier.value,
+            'barcode_format': self.barcode_format.value,
+            'supplier_sku': self.supplier_sku,
+            'manufacturer_part_number': self.manufacturer_part_number,
+            'manufacturer_name': self.manufacturer_name,
+            'quantity': self.quantity,
+            'lot_code': self.lot_code,
+            'date_code': self.date_code,
+            'country_of_origin': self.country_of_origin,
+            'customer_part_number': self.customer_part_number,
+            'customer_purchase_order': self.customer_purchase_order,
+            'supplier_sales_order': self.supplier_sales_order,
+            'supplier_invoice': self.supplier_invoice,
+            'data_identifier_fields': [
+                {'identifier': each.identifier, 'value': each.value}
+                for each in self.data_identifier_fields
+            ],
+            'warnings': list(self.warnings),
+        }

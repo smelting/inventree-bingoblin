@@ -1,0 +1,226 @@
+"""Barcode decoding tests; plain unittest so they run with or without the InvenTree test runner."""
+
+import unittest
+
+from inventree_scan_import.scanner.identify import (
+    decode_scanned_barcode,
+    label_from_manually_entered_sku,
+)
+from inventree_scan_import.scanner.scanned_label import (
+    BarcodeFormat,
+    Supplier,
+    UnrecognizedBarcodeError,
+)
+from inventree_scan_import.tests import barcode_payloads as payloads
+
+
+class SiteCapturedDigiKeyScansTest(unittest.TestCase):
+    """Every intact site capture, as typed by the keyboard-wedge scanner with all separators lost."""
+
+    EXPECTED_FIELDS_BY_PAYLOAD = {
+        payloads.SITE_DIGIKEY_ROHM_ESR10: (
+            '846-ESR10EZPF1R20CT-ND', 'ESR10EZPF1R20', 100, '2231', '12508H', 'PH'
+        ),
+        payloads.SITE_DIGIKEY_RNCP_75R0: (
+            'RNCP0805FTD75R0CT-ND', 'RNCP0805FTD75R0', 100, '2418', 'E2210102255R1', 'TW'
+        ),
+        payloads.SITE_DIGIKEY_RMCF_120R: (
+            '738-RMCF0805FT120RCT-ND', 'RMCF0805FT120R', 27, '2228', 'T2281B01TP', 'TW'
+        ),
+        payloads.SITE_DIGIKEY_RMCF_27R0: (
+            '738-RMCF0805FT27R0CT-ND', 'RMCF0805FT27R0', 100, '2405', 'E2248100727R', 'TW'
+        ),
+        payloads.SITE_DIGIKEY_RMCF_22R0: (
+            'RMCF0805FT22R0CT-ND', 'RMCF0805FT22R0', 100, '2411', 'E2407100801', 'TW'
+        ),
+        payloads.SITE_DIGIKEY_RMCF_33R0: (
+            'RMCF0805FT33R0CT-ND', 'RMCF0805FT33R0', 100, '2250', 'E2243101460', 'TW'
+        ),
+        payloads.SITE_DIGIKEY_KEMET_C1206: (
+            '399-16441-1-ND', 'C1206X224K1RACAUTO', 40, '2423', '242302065', 'MX'
+        ),
+    }
+
+    def test_every_intact_capture(self):
+        for payload, expected in self.EXPECTED_FIELDS_BY_PAYLOAD.items():
+            sku, manufacturer_part_number, quantity, date_code, lot_code, country = expected
+            with self.subTest(sku=sku):
+                label = decode_scanned_barcode(payload)
+                self.assertEqual(label.supplier, Supplier.DIGIKEY)
+                self.assertEqual(label.barcode_format, BarcodeFormat.ISO15434_SEPARATORS_LOST)
+                self.assertEqual(label.supplier_sku, sku)
+                self.assertEqual(label.manufacturer_part_number, manufacturer_part_number)
+                self.assertEqual(label.quantity, quantity)
+                self.assertEqual(label.date_code, date_code)
+                self.assertEqual(label.lot_code, lot_code)
+                self.assertEqual(label.country_of_origin, country)
+                self.assertIsNone(label.manufacturer_name)
+
+    def test_empty_customer_po_field_k_is_not_glued_onto_the_manufacturer_part_number(self):
+        label = decode_scanned_barcode(payloads.SITE_DIGIKEY_ROHM_ESR10)
+        self.assertEqual(label.manufacturer_part_number, 'ESR10EZPF1R20')
+        self.assertNotEqual(label.manufacturer_part_number, 'ESR10EZPF1R20K')
+
+    def test_truncated_scan_with_shifted_tail_keeps_part_numbers_and_reports_missing_quantity(self):
+        label = decode_scanned_barcode(payloads.SITE_DIGIKEY_RNCP_180R_TRUNCATED_SHIFTED_TAIL)
+        self.assertEqual(label.supplier_sku, 'RNCP0805FTD180RCT-ND')
+        self.assertEqual(label.manufacturer_part_number, 'RNCP0805FTD180R')
+        self.assertEqual(label.date_code, '2220')
+        self.assertIsNone(label.quantity)
+        self.assertIsNone(label.lot_code)
+        self.assertIsNone(label.country_of_origin)
+        self.assertTrue(any('quantity' in warning for warning in label.warnings))
+
+    def test_scan_with_dropped_characters_and_shifted_header_reports_missing_date_code(self):
+        label = decode_scanned_barcode(
+            payloads.SITE_DIGIKEY_RMCF_120R_SHIFTED_HEADER_DROPPED_CHARACTERS
+        )
+        self.assertEqual(label.supplier_sku, '738-RMCF0805FT120RCT-ND')
+        self.assertEqual(label.manufacturer_part_number, 'RMCF0805FT120R')
+        self.assertEqual(label.quantity, 13)
+        self.assertIsNone(label.date_code)
+        self.assertIsNone(label.lot_code)
+        self.assertTrue(any('date code' in warning for warning in label.warnings))
+
+    def test_mismatched_p_and_30p_is_refused_rather_than_split_at_a_guess(self):
+        corrupted = payloads.SITE_DIGIKEY_ROHM_ESR10.replace(
+            '30P846-ESR10EZPF1R20CT-ND', '30P846-ESR10EZPF1R2CT-ND'
+        )
+        label = decode_scanned_barcode(corrupted)
+        self.assertEqual(label.supplier_sku, '846-ESR10EZPF1R20CT-ND')
+        self.assertIsNone(label.manufacturer_part_number)
+
+    def test_quantities_ending_in_ones_are_not_cut_short(self):
+        for quantity in ('1', '11', '110', '511', '1111'):
+            with self.subTest(quantity=quantity):
+                typed = payloads.SITE_DIGIKEY_ROHM_ESR10.replace('4LPHQ100', f'4LPHQ{quantity}')
+                self.assertEqual(decode_scanned_barcode(typed).quantity, int(quantity))
+
+    def test_manufacturer_part_number_containing_30p(self):
+        typed = payloads.SITE_DIGIKEY_ROHM_ESR10.replace('1PESR10EZPF1R20', '1PRC0603FR-0730PL')
+        self.assertEqual(decode_scanned_barcode(typed).manufacturer_part_number, 'RC0603FR-0730PL')
+
+    def test_customer_part_number_without_separators_is_refused(self):
+        typed = payloads.SITE_DIGIKEY_ROHM_ESR10.replace(
+            'P846-ESR10EZPF1R20CT-ND1P', 'PMY-RES-1R21P', 1
+        )
+        with self.assertRaises(UnrecognizedBarcodeError):
+            decode_scanned_barcode(typed)
+
+
+class DigiKeyDataMatrixWithSeparatorsTest(unittest.TestCase):
+    def test_restored_separators_give_the_same_fields_with_no_warnings(self):
+        label = decode_scanned_barcode(payloads.SITE_ROHM_ESR10_WITH_SEPARATORS_RESTORED)
+        self.assertEqual(label.barcode_format, BarcodeFormat.ISO15434_WITH_SEPARATORS)
+        self.assertEqual(label.supplier_sku, '846-ESR10EZPF1R20CT-ND')
+        self.assertEqual(label.manufacturer_part_number, 'ESR10EZPF1R20')
+        self.assertIsNone(label.customer_part_number)
+        self.assertEqual(label.quantity, 100)
+        self.assertEqual(label.lot_code, '12508H')
+        self.assertEqual(label.date_code, '2231')
+        self.assertEqual(label.country_of_origin, 'PH')
+        self.assertEqual(label.supplier_sales_order, '10000005')
+        self.assertEqual(label.supplier_invoice, '200000006')
+        self.assertIsNone(label.customer_purchase_order)
+        self.assertEqual(label.warnings, ())
+
+    def test_inventree_capture_with_p_and_1p(self):
+        label = decode_scanned_barcode(payloads.INVENTREE_DIGIKEY_LM358)
+        self.assertEqual(label.supplier_sku, '296-LM358BIDDFRCT-ND')
+        self.assertEqual(label.manufacturer_part_number, 'LM358BIDDFR')
+        self.assertEqual(label.quantity, 10)
+
+    def test_inventree_capture_with_only_30p_has_sku_but_no_manufacturer_part_number(self):
+        label = decode_scanned_barcode(payloads.INVENTREE_DIGIKEY_LM358_30P_ONLY)
+        self.assertEqual(label.supplier_sku, '296-LM358BIDDFRCT-ND')
+        self.assertIsNone(label.manufacturer_part_number)
+
+    def test_customer_part_number_in_p_does_not_become_the_sku(self):
+        fields = list(payloads.SITE_ROHM_ESR10_FIELDS)
+        fields[0] = 'PMY-RES-1R2'
+        label = decode_scanned_barcode('[)>\x1e06\x1d' + '\x1d'.join(fields))
+        self.assertEqual(label.supplier_sku, '846-ESR10EZPF1R20CT-ND')
+        self.assertEqual(label.customer_part_number, 'MY-RES-1R2')
+
+    def test_customer_part_number_without_30p_leaves_sku_unknown(self):
+        label = decode_scanned_barcode('[)>\x1e06\x1dPMY-RES-1R2\x1d1PESR10EZPF1R20\x1dQ5\x1d11ZPICK')
+        self.assertIsNone(label.supplier_sku)
+        self.assertEqual(label.customer_part_number, 'MY-RES-1R2')
+        self.assertTrue(any('customer part number' in warning for warning in label.warnings))
+
+    def test_non_numeric_quantity_is_reported_not_guessed(self):
+        label = decode_scanned_barcode(
+            payloads.SITE_ROHM_ESR10_WITH_SEPARATORS_RESTORED.replace('Q100', 'Q1O0')
+        )
+        self.assertIsNone(label.quantity)
+        self.assertTrue(any('Quantity' in warning for warning in label.warnings))
+
+    def test_trailing_enter_does_not_strip_the_record_separator_trailer(self):
+        label = decode_scanned_barcode(payloads.SITE_ROHM_ESR10_WITH_SEPARATORS_RESTORED + '\r\n')
+        self.assertEqual(label.data_identifier_fields[-1].identifier, '20Z')
+
+    def test_windows_alt_code_glyphs_are_read_as_separators(self):
+        typed = payloads.as_windows_alt_code_glyphs(payloads.SITE_ROHM_ESR10_WITH_SEPARATORS_RESTORED)
+        label = decode_scanned_barcode(typed)
+        self.assertEqual(label.barcode_format, BarcodeFormat.ISO15434_WITH_SEPARATORS)
+        self.assertEqual(label.manufacturer_part_number, 'ESR10EZPF1R20')
+
+
+class DigiKeyPartNumberOnlyTest(unittest.TestCase):
+    def test_one_dimensional_part_number_barcode(self):
+        label = decode_scanned_barcode('846-ESR10EZPF1R20CT-ND\r')
+        self.assertEqual(label.barcode_format, BarcodeFormat.SUPPLIER_SKU_ONLY)
+        self.assertEqual(label.supplier_sku, '846-ESR10EZPF1R20CT-ND')
+        self.assertIsNone(label.manufacturer_part_number)
+        self.assertIsNone(label.quantity)
+
+
+class NotYetSupportedScanTest(unittest.TestCase):
+    def test_empty_scan(self):
+        with self.assertRaises(UnrecognizedBarcodeError):
+            decode_scanned_barcode('\r\n')
+
+    def test_mouser_2d_label(self):
+        with self.assertRaisesRegex(UnrecognizedBarcodeError, 'not a DigiKey label'):
+            decode_scanned_barcode(payloads.INVENTREE_MOUSER_MC34063)
+
+    def test_mouser_part_number_barcode(self):
+        with self.assertRaises(UnrecognizedBarcodeError):
+            decode_scanned_barcode(payloads.SITE_MOUSER_PART_NUMBER_ONLY)
+
+    def test_lcsc_label(self):
+        with self.assertRaises(UnrecognizedBarcodeError):
+            decode_scanned_barcode(payloads.SITE_LCSC)
+
+    def test_unsupported_iso15434_format(self):
+        with self.assertRaisesRegex(UnrecognizedBarcodeError, 'format "05"'):
+            decode_scanned_barcode('[)>\x1e05\x1dP123')
+
+    def test_bare_quantity_barcode(self):
+        with self.assertRaises(UnrecognizedBarcodeError):
+            decode_scanned_barcode('100')
+
+
+class ManualEntryTest(unittest.TestCase):
+    def test_manual_digikey_sku(self):
+        label = label_from_manually_entered_sku(Supplier.DIGIKEY, '  846-ESR10EZPF1R20CT-ND ')
+        self.assertEqual(label.supplier_sku, '846-ESR10EZPF1R20CT-ND')
+        self.assertEqual(label.barcode_format, BarcodeFormat.MANUAL_ENTRY)
+        self.assertEqual(label.warnings, ())
+
+    def test_manual_mouser_sku_is_accepted_ahead_of_mouser_barcode_support(self):
+        label = label_from_manually_entered_sku(Supplier.MOUSER, '595-TCAN332DR')
+        self.assertEqual(label.supplier, Supplier.MOUSER)
+        self.assertEqual(label.supplier_sku, '595-TCAN332DR')
+
+    def test_manual_digikey_sku_without_nd_suffix_warns(self):
+        label = label_from_manually_entered_sku(Supplier.DIGIKEY, 'ESR10EZPF1R20')
+        self.assertTrue(label.warnings)
+
+    def test_manual_blank_sku(self):
+        with self.assertRaises(UnrecognizedBarcodeError):
+            label_from_manually_entered_sku(Supplier.LCSC, '   ')
+
+
+if __name__ == '__main__':
+    unittest.main()
