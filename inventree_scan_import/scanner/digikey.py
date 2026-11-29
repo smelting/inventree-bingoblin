@@ -8,6 +8,16 @@ K customer PO; 1K sales order; 10K invoice; 11Z..20Z DigiKey internal (11Z is al
 import re
 
 from .iso15434 import Iso15434Envelope
+from .garbled_scan_detection import (
+    COUNTRY_RULE,
+    DATE_CODE_10D_RULE,
+    DATE_CODE_9D_RULE,
+    DIGIKEY_SKU_RULE,
+    LOT_CODE_RULE,
+    MANUFACTURER_PART_NUMBER_RULE,
+    ScanAudit,
+    warn_when_manufacturer_part_number_is_absent_from_embedding_sku,
+)
 from .scanned_label import (
     BarcodeFormat,
     DataIdentifierField,
@@ -19,6 +29,9 @@ from .scanned_label import (
 DIGIKEY_PART_NUMBER_PATTERN = re.compile(r'\S+-ND')
 DIGIKEY_PICK_MARKER_IDENTIFIER = '11Z'
 DIGIKEY_PICK_MARKER_VALUE = 'PICK'
+KNOWN_DIGIKEY_IDENTIFIERS = frozenset(
+    {'P', '1P', '30P', 'K', '1K', '10K', '9D', '10D', '1T', '11K', '4L', 'Q', '11Z', '12Z', '13Z', '20Z', '1V'}
+)
 
 SEPARATORS_LOST_WARNING = (
     'The scanner delivered this DataMatrix without its field separators, so fields were recovered by '
@@ -68,11 +81,24 @@ def parse_digikey_envelope(normalized_scan: str, envelope: Iso15434Envelope) -> 
 
 
 def _parse_separated_digikey_fields(normalized_scan: str, envelope: Iso15434Envelope) -> ScannedLabel:
-    warnings = [f'Ignored unreadable field "{text}".' for text in envelope.unparseable_field_texts]
-    values_by_identifier = _single_value_per_identifier(envelope.fields, warnings)
+    audit = ScanAudit(f'Ignored unreadable field "{text}".' for text in envelope.unparseable_field_texts)
+    if envelope.unparseable_field_texts:
+        audit.garbled_reasons.append('some fields could not be read')
+    _audit_structure(envelope.fields, audit)
+    values_by_identifier = _single_value_per_identifier(envelope.fields, audit)
 
     supplier_sku, customer_part_number = _resolve_sku_and_customer_part_number(
-        values_by_identifier.get('P'), values_by_identifier.get('30P'), warnings
+        values_by_identifier.get('P'), values_by_identifier.get('30P'), audit
+    )
+    supplier_sku = audit.checked_value(DIGIKEY_SKU_RULE, supplier_sku)
+    manufacturer_part_number = audit.checked_value(
+        MANUFACTURER_PART_NUMBER_RULE, values_by_identifier.get('1P')
+    )
+    date_code = audit.checked_value(
+        DATE_CODE_9D_RULE, values_by_identifier.get('9D')
+    ) or audit.checked_value(DATE_CODE_10D_RULE, values_by_identifier.get('10D'))
+    warn_when_manufacturer_part_number_is_absent_from_embedding_sku(
+        supplier_sku, manufacturer_part_number, audit
     )
     return ScannedLabel(
         raw_barcode=normalized_scan,
@@ -80,70 +106,102 @@ def _parse_separated_digikey_fields(normalized_scan: str, envelope: Iso15434Enve
         barcode_format=BarcodeFormat.ISO15434_WITH_SEPARATORS,
         supplier_sku=supplier_sku,
         customer_part_number=customer_part_number,
-        manufacturer_part_number=values_by_identifier.get('1P'),
+        manufacturer_part_number=manufacturer_part_number,
         manufacturer_name=values_by_identifier.get('1V'),
-        quantity=_parse_quantity(values_by_identifier.get('Q'), warnings),
-        lot_code=values_by_identifier.get('1T'),
-        date_code=values_by_identifier.get('9D') or values_by_identifier.get('10D'),
-        country_of_origin=values_by_identifier.get('4L'),
+        quantity=_parse_quantity(values_by_identifier.get('Q'), audit),
+        lot_code=audit.checked_value(LOT_CODE_RULE, values_by_identifier.get('1T')),
+        date_code=date_code,
+        country_of_origin=audit.checked_value(COUNTRY_RULE, values_by_identifier.get('4L')),
         customer_purchase_order=values_by_identifier.get('K'),
         supplier_sales_order=values_by_identifier.get('1K'),
         supplier_invoice=values_by_identifier.get('10K'),
         data_identifier_fields=envelope.fields,
-        warnings=tuple(warnings),
+        warnings=audit.final_warnings(),
+        scan_is_garbled=audit.scan_is_garbled,
     )
 
 
+def _audit_structure(fields: tuple[DataIdentifierField, ...], audit: ScanAudit) -> None:
+    """Unknown identifiers and a missing Q or 11Z (a truncated scan) mean the scan is garbled.
+
+    A missing trailer is deliberately not checked: Chrome on Windows drops the Alt-code RS/EOT, so intact scans lack it.
+    A missing 1P is not garbled by itself: the manufacturer part number is then simply None.
+    """
+    unknown_identifiers = sorted({each.identifier for each in fields} - KNOWN_DIGIKEY_IDENTIFIERS)
+    if unknown_identifiers:
+        audit.mark_garbled(f'unknown data identifiers {", ".join(unknown_identifiers)}')
+    present_identifiers = {each.identifier for each in fields if each.value}
+    for identifier, meaning in (('Q', 'quantity'), ('11Z', 'pick marker')):
+        if identifier not in present_identifiers:
+            audit.mark_garbled(f'truncated: field {identifier} ({meaning}) is missing')
+    pick_marker_values = {each.value for each in fields if each.identifier == DIGIKEY_PICK_MARKER_IDENTIFIER}
+    if pick_marker_values - {DIGIKEY_PICK_MARKER_VALUE, ''}:
+        audit.mark_garbled(f'pick marker 11Z is {sorted(pick_marker_values)} instead of PICK')
+
+
 def _single_value_per_identifier(
-    fields: tuple[DataIdentifierField, ...], warnings: list[str]
+    fields: tuple[DataIdentifierField, ...], audit: ScanAudit
 ) -> dict[str, str]:
-    """Empty values count as absent; a repeated identifier with a different value is reported, first value kept."""
+    """Empty values count as absent; an identifier repeated with different values is garbled and dropped."""
     values_by_identifier: dict[str, str] = {}
+    conflicting_identifiers: set[str] = set()
     for each in fields:
         if not each.value:
             continue
         previous_value = values_by_identifier.setdefault(each.identifier, each.value)
-        if previous_value != each.value:
-            warnings.append(
-                f'Field {each.identifier} appears twice ("{previous_value}" and "{each.value}"); '
-                f'using "{previous_value}".'
+        if previous_value != each.value and each.identifier not in conflicting_identifiers:
+            conflicting_identifiers.add(each.identifier)
+            audit.mark_garbled(
+                f'field {each.identifier} appears twice with different values',
+                f'Field {each.identifier} appears twice ("{previous_value}" and "{each.value}"); both were discarded.',
             )
-    return values_by_identifier
+    return {
+        identifier: value
+        for identifier, value in values_by_identifier.items()
+        if identifier not in conflicting_identifiers
+    }
 
 
 def _resolve_sku_and_customer_part_number(
-    p_value: str | None, digikey_part_number: str | None, warnings: list[str]
+    p_value: str | None, digikey_part_number: str | None, audit: ScanAudit
 ) -> tuple[str | None, str | None]:
-    """30P is the DigiKey part number; P is only the SKU when 30P is absent and P has DigiKey's -ND form."""
+    """30P is the DigiKey part number; P is only the SKU when 30P is absent and P has DigiKey's -ND form.
+
+    A P in -ND form that differs from 30P is a garbled scan: neither can be trusted.
+    """
     if digikey_part_number:
-        if not is_digikey_part_number(digikey_part_number):
-            warnings.append(f'DigiKey part number "{digikey_part_number}" does not end in -ND.')
+        if p_value and is_digikey_part_number(p_value) and p_value != digikey_part_number:
+            audit.mark_garbled(f'P "{p_value}" and 30P "{digikey_part_number}" disagree')
+            return None, None
         customer_part_number = p_value if p_value and p_value != digikey_part_number else None
         return digikey_part_number, customer_part_number
     if p_value and is_digikey_part_number(p_value):
         return p_value, None
     if p_value:
-        warnings.append(
+        audit.warnings.append(
             f'Field P "{p_value}" is not a DigiKey part number (it is the customer part number) and the '
             'label has no 30P field, so the DigiKey SKU is unknown.'
         )
         return None, p_value
-    warnings.append('The label carries no DigiKey part number (neither P nor 30P).')
+    audit.warnings.append('The label carries no DigiKey part number (neither P nor 30P).')
     return None, None
 
 
-def _parse_quantity(quantity_text: str | None, warnings: list[str]) -> int | None:
+def _parse_quantity(quantity_text: str | None, audit: ScanAudit) -> int | None:
     if quantity_text is None:
         return None
     if not quantity_text.isdigit() or int(quantity_text) <= 0:
-        warnings.append(f'Quantity "{quantity_text}" is not a positive whole number; enter it by hand.')
+        audit.mark_garbled(
+            f'quantity {quantity_text!r} is not a positive whole number',
+            f'Quantity "{quantity_text}" is not a positive whole number; enter it by hand.',
+        )
         return None
     return int(quantity_text)
 
 
 def _parse_separatorless_digikey_body(normalized_scan: str, body: str) -> ScannedLabel:
     """Recover only fields whose boundaries are fixed by neighbouring DigiKey structure; leave the rest None."""
-    warnings = [SEPARATORS_LOST_WARNING]
+    audit = ScanAudit([SEPARATORS_LOST_WARNING])
     supplier_sku = None
     manufacturer_part_number = None
 
@@ -152,7 +210,7 @@ def _parse_separatorless_digikey_body(normalized_scan: str, body: str) -> Scanne
         manufacturer_part_number = repeated_sku_match.group('manufacturer_part_number')
     elif sku_match := SEPARATORLESS_SKU_BEFORE_MANUFACTURER_PART_NUMBER.match(body):
         supplier_sku = sku_match.group('p_value')
-        warnings.append(
+        audit.warnings.append(
             'The manufacturer part number could not be isolated: its end is only known when the label '
             'repeats the DigiKey part number in field 30P.'
         )
@@ -168,22 +226,31 @@ def _parse_separatorless_digikey_body(normalized_scan: str, body: str) -> Scanne
     date_code_match = SEPARATORLESS_DATE_CODE.search(body)
     lot_code_match = SEPARATORLESS_LOT_CODE.search(body)
     country_match = SEPARATORLESS_COUNTRY.search(body)
+    if DIGIKEY_PICK_MARKER_IDENTIFIER + DIGIKEY_PICK_MARKER_VALUE not in body:
+        audit.mark_garbled('truncated: the 11ZPICK tail is missing')
     if quantity_match is None:
-        warnings.append('The quantity could not be located; enter it by hand.')
+        audit.mark_garbled('the quantity could not be located', 'The quantity could not be located; enter it by hand.')
     if date_code_match is None:
-        warnings.append(
-            'The date code could not be located, so this scan may be garbled; rescan if lot traceability matters.'
+        audit.mark_garbled(
+            'the date code could not be located',
+            'The date code could not be located, so this scan may be garbled; rescan if lot traceability matters.',
         )
 
+    supplier_sku = audit.checked_value(DIGIKEY_SKU_RULE, supplier_sku)
+    manufacturer_part_number = audit.checked_value(MANUFACTURER_PART_NUMBER_RULE, manufacturer_part_number)
+    warn_when_manufacturer_part_number_is_absent_from_embedding_sku(
+        supplier_sku, manufacturer_part_number, audit
+    )
     return ScannedLabel(
         raw_barcode=normalized_scan,
         supplier=Supplier.DIGIKEY,
         barcode_format=BarcodeFormat.ISO15434_SEPARATORS_LOST,
         supplier_sku=supplier_sku,
         manufacturer_part_number=manufacturer_part_number,
-        quantity=_parse_quantity(quantity_match.group('quantity'), warnings) if quantity_match else None,
+        quantity=_parse_quantity(quantity_match.group('quantity'), audit) if quantity_match else None,
         date_code=date_code_match.group('date_code') if date_code_match else None,
-        lot_code=lot_code_match.group('lot_code') if lot_code_match else None,
+        lot_code=audit.checked_value(LOT_CODE_RULE, lot_code_match.group('lot_code') if lot_code_match else None),
         country_of_origin=country_match.group('country') if country_match else None,
-        warnings=tuple(warnings),
+        warnings=audit.final_warnings(),
+        scan_is_garbled=audit.scan_is_garbled,
     )

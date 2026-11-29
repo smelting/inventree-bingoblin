@@ -49,6 +49,7 @@ class ScannedLabel:
     supplier_invoice: str | None = None
     data_identifier_fields: tuple[DataIdentifierField, ...] = ()
     warnings: tuple[str, ...] = field(default_factory=tuple)
+    scan_is_garbled: bool = False
 
     def as_json_dict(self) -> dict:
         return {
@@ -71,4 +72,5 @@ class ScannedLabel:
                 for each in self.data_identifier_fields
             ],
             'warnings': list(self.warnings),
+            'scan_is_garbled': self.scan_is_garbled,
         }

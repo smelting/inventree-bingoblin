@@ -185,6 +185,138 @@ class DigiKeyDataMatrixWithSeparatorsTest(unittest.TestCase):
         self.assertEqual(label.manufacturer_part_number, 'ESR10EZPF1R20')
 
 
+class GarbledScanSafetyNetTest(unittest.TestCase):
+    """Scans a desynchronized Shift/Alt key garbled: wrong fields become None and the scan is flagged."""
+
+    INTACT = payloads.SITE_DIGIKEY_RMCF_51R0_WITH_SEPARATORS
+    SEPARATOR_MODES = {
+        'with_separators': lambda payload: payload,
+        'separators_lost': payloads.without_separators,
+    }
+
+    def decode_in_every_separator_mode(self, garbled_payload):
+        return [
+            decode_scanned_barcode(typed_as(garbled_payload))
+            for typed_as in self.SEPARATOR_MODES.values()
+        ]
+
+    def assert_flagged_with_warning(self, label, warning_fragment):
+        self.assertTrue(label.scan_is_garbled)
+        self.assertTrue(any(warning_fragment in warning for warning in label.warnings), label.warnings)
+        self.assertTrue(any('looks garbled' in warning for warning in label.warnings))
+        self.assertTrue(label.as_json_dict()['scan_is_garbled'])
+
+    def test_intact_fixtures_are_not_garbled(self):
+        intact_payloads = [
+            *SiteCapturedDigiKeyScansTest.EXPECTED_FIELDS_BY_PAYLOAD,
+            payloads.SITE_ROHM_ESR10_WITH_SEPARATORS_RESTORED,
+            payloads.SITE_DIGIKEY_RMCF_51R0_WITH_SEPARATORS,
+            payloads.INVENTREE_DIGIKEY_LM358,
+            payloads.INVENTREE_DIGIKEY_LM358_30P_ONLY,
+        ]
+        for payload in intact_payloads:
+            with self.subTest(payload=payload[:40]):
+                label = decode_scanned_barcode(payload)
+                self.assertFalse(label.scan_is_garbled)
+                self.assertFalse(any('looks garbled' in warning for warning in label.warnings))
+
+    def test_truncated_and_character_dropped_site_captures_are_garbled(self):
+        for payload in (
+            payloads.SITE_DIGIKEY_RNCP_180R_TRUNCATED_SHIFTED_TAIL,
+            payloads.SITE_DIGIKEY_RMCF_120R_SHIFTED_HEADER_DROPPED_CHARACTERS,
+        ):
+            self.assertTrue(decode_scanned_barcode(payload).scan_is_garbled)
+
+    def test_shifted_digits_in_lot_code(self):
+        for label in self.decode_in_every_separator_mode(self.INTACT.replace('1TR182005010R', '1TR182005010!@Z511*)!')):
+            self.assertIsNone(label.lot_code)
+            self.assertEqual(label.manufacturer_part_number, 'RMCF0805FT51R0')
+            self.assert_flagged_with_warning(label, 'lot code')
+
+    def test_closing_parenthesis_in_manufacturer_part_number_is_not_shown(self):
+        for label in self.decode_in_every_separator_mode(self.INTACT.replace('1PRMCF0805FT51R0', '1PR)CF080D')):
+            self.assertIsNone(label.manufacturer_part_number)
+            self.assert_flagged_with_warning(label, 'manufacturer part number')
+
+    def test_shifted_digit_symbols_at_end_of_manufacturer_part_number(self):
+        garbled = self.INTACT.replace('1PRMCF0805FT51R0', '1PRMCF0805FT33RK8830P^$')
+        for label in self.decode_in_every_separator_mode(garbled):
+            self.assertIsNone(label.manufacturer_part_number)
+            self.assert_flagged_with_warning(label, '^')
+
+    def test_balanced_parentheses_in_manufacturer_part_number_are_kept(self):
+        typed = self.INTACT.replace('1PRMCF0805FT51R0', '1PRMCF0805FT51R0(A)')
+        self.assertEqual(decode_scanned_barcode(typed).manufacturer_part_number, 'RMCF0805FT51R0(A)')
+
+    def test_legitimate_punctuation_in_manufacturer_part_number_is_kept(self):
+        typed = payloads.SITE_ROHM_ESR10_WITH_SEPARATORS_RESTORED.replace('1PESR10EZPF1R20', '1PLT1763CS8#PBF')
+        label = decode_scanned_barcode(typed)
+        self.assertEqual(label.manufacturer_part_number, 'LT1763CS8#PBF')
+        self.assertFalse(label.scan_is_garbled)
+
+    def test_sku_with_duplicated_tail(self):
+        sku = '738-RMCF0805FT51R0CT-ND'
+        garbled = self.INTACT.replace(f'P{sku}', f'P{sku}05FTR0CT-ND')
+        for label in self.decode_in_every_separator_mode(garbled):
+            self.assertIsNone(label.supplier_sku)
+            self.assertTrue(label.scan_is_garbled)
+
+    def test_lowercase_in_sku_is_refused(self):
+        garbled = self.INTACT.replace('P738-RMCF0805FT51R0CT-ND', 'P738-RMCF0805FT51r0CT-ND')
+        for label in self.decode_in_every_separator_mode(garbled):
+            self.assertIsNone(label.supplier_sku)
+            self.assert_flagged_with_warning(label, 'DigiKey part number')
+
+    def test_p_and_30p_disagreeing_with_separators(self):
+        garbled = self.INTACT.replace('30P738-RMCF0805FT51R0CT-ND', '30P738-RMCF0805FT51R0DKR-ND')
+        label = decode_scanned_barcode(garbled)
+        self.assertIsNone(label.supplier_sku)
+        self.assertIsNone(label.customer_part_number)
+        self.assert_flagged_with_warning(label, 'disagree')
+
+    def test_unknown_data_identifier(self):
+        label = decode_scanned_barcode(self.INTACT.replace('1K10000001', '7K10000001'))
+        self.assert_flagged_with_warning(label, 'unknown data identifiers 7K')
+
+    def test_identifier_repeated_with_different_value_drops_it(self):
+        label = decode_scanned_barcode(self.INTACT.replace('Q100', 'Q100' + payloads.GS + 'Q200'))
+        self.assertIsNone(label.quantity)
+        self.assert_flagged_with_warning(label, 'appears twice')
+
+    def test_truncated_after_manufacturer_part_number(self):
+        cut = self.INTACT[: self.INTACT.index(payloads.GS + '30P')]
+        for label in self.decode_in_every_separator_mode(cut):
+            self.assertIsNone(label.quantity)
+            self.assertTrue(label.scan_is_garbled)
+
+    def test_missing_quantity(self):
+        for label in self.decode_in_every_separator_mode(self.INTACT.replace(payloads.GS + 'Q100', '')):
+            self.assertIsNone(label.quantity)
+            self.assertTrue(label.scan_is_garbled)
+
+    def test_non_numeric_quantity_marks_scan_garbled(self):
+        label = decode_scanned_barcode(self.INTACT.replace('Q100', 'Q1O0'))
+        self.assertIsNone(label.quantity)
+        self.assert_flagged_with_warning(label, 'Quantity')
+
+    def test_malformed_date_code_and_country(self):
+        label = decode_scanned_barcode(self.INTACT.replace('9D2222', '9D22!2').replace('4LCN', '4Lc9'))
+        self.assertIsNone(label.date_code)
+        self.assertIsNone(label.country_of_origin)
+        self.assert_flagged_with_warning(label, 'date code')
+        self.assert_flagged_with_warning(label, 'country of origin')
+
+    def test_manufacturer_part_number_missing_from_sku_is_only_informational(self):
+        label = decode_scanned_barcode(self.INTACT.replace('1PRMCF0805FT51R0', '1PRMCN0805FK'))
+        self.assertEqual(label.manufacturer_part_number, 'RMCN0805FK')
+        self.assertFalse(label.scan_is_garbled)
+        self.assertTrue(any('does not appear inside' in warning for warning in label.warnings))
+
+    def test_sku_without_embedded_manufacturer_part_number_gets_no_warning(self):
+        label = decode_scanned_barcode(payloads.SITE_DIGIKEY_KEMET_C1206)
+        self.assertFalse(any('does not appear inside' in warning for warning in label.warnings))
+
+
 class DigiKeyPartNumberOnlyTest(unittest.TestCase):
     def test_one_dimensional_part_number_barcode(self):
         label = decode_scanned_barcode('846-ESR10EZPF1R20CT-ND\r')
