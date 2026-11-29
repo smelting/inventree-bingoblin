@@ -1,0 +1,288 @@
+{
+  "_fixture_provenance": "live DigiKey Product Information v4 response, scrubbed of account/pricing data and trimmed (FilterOptions, MediaLinks, ChildCategories dropped; 2 price breaks kept)",
+  "request": {
+    "method": "GET",
+    "path": "/products/v4/search/738-RMCF0805FT51R0CT-ND/productdetails"
+  },
+  "status_code": 200,
+  "rate_limit_headers": {
+    "x-ratelimit-limit": "1000",
+    "x-ratelimit-remaining": "964"
+  },
+  "body": {
+    "SearchLocaleUsed": {
+      "Site": "US",
+      "Language": "en",
+      "Currency": "USD"
+    },
+    "Product": {
+      "Description": {
+        "ProductDescription": "RES 51 OHM 1% 1/8W 0805",
+        "DetailedDescription": "51 Ohms ±1% 0.125W, 1/8W Chip Resistor 0805 (2012 Metric) Automotive AEC-Q200 Thick Film"
+      },
+      "Manufacturer": {
+        "Id": 738,
+        "Name": "Stackpole Electronics Inc"
+      },
+      "ManufacturerProductNumber": "RMCF0805FT51R0",
+      "UnitPrice": 0.1,
+      "ProductUrl": "https://www.digikey.com/en/products/detail/stackpole-electronics-inc/RMCF0805FT51R0/1760391",
+      "DatasheetUrl": "https://www.seielect.com/catalog/SEI-RMCF_RMCP.pdf",
+      "PhotoUrl": "https://mm.digikey.com/Volume0/opasdata/d220001/medias/images/639/0805-RMCF-Series.jpg",
+      "ProductVariations": [
+        {
+          "DigiKeyProductNumber": "738-RMCF0805FT51R0TR-ND",
+          "PackageType": {
+            "Id": 1,
+            "Name": "Tape & Reel (TR)"
+          },
+          "StandardPricing": [
+            {
+              "BreakQuantity": 5000,
+              "UnitPrice": 0.00527,
+              "TotalPrice": 26.35
+            },
+            {
+              "BreakQuantity": 10000,
+              "UnitPrice": 0.00466,
+              "TotalPrice": 46.6
+            }
+          ],
+          "MarketPlace": false,
+          "TariffActive": true,
+          "Supplier": {
+            "Id": 738,
+            "Name": "Stackpole Electronics Inc"
+          },
+          "QuantityAvailableforPackageType": 120000,
+          "MaxQuantityForDistribution": 999999999,
+          "MinimumOrderQuantity": 5000,
+          "StandardPackage": 5000,
+          "DigiReelFee": 0.0
+        },
+        {
+          "DigiKeyProductNumber": "738-RMCF0805FT51R0CT-ND",
+          "PackageType": {
+            "Id": 2,
+            "Name": "Cut Tape (CT)"
+          },
+          "StandardPricing": [
+            {
+              "BreakQuantity": 1,
+              "UnitPrice": 0.1,
+              "TotalPrice": 0.1
+            },
+            {
+              "BreakQuantity": 10,
+              "UnitPrice": 0.027,
+              "TotalPrice": 0.27
+            }
+          ],
+          "MarketPlace": false,
+          "TariffActive": true,
+          "Supplier": {
+            "Id": 738,
+            "Name": "Stackpole Electronics Inc"
+          },
+          "QuantityAvailableforPackageType": 124623,
+          "MaxQuantityForDistribution": 999999999,
+          "MinimumOrderQuantity": 1,
+          "StandardPackage": 1,
+          "DigiReelFee": 0.0
+        },
+        {
+          "DigiKeyProductNumber": "738-RMCF0805FT51R0DKR-ND",
+          "PackageType": {
+            "Id": 243,
+            "Name": "Digi-Reel®"
+          },
+          "StandardPricing": [
+            {
+              "BreakQuantity": 1,
+              "UnitPrice": 0.1,
+              "TotalPrice": 0.1
+            },
+            {
+              "BreakQuantity": 10,
+              "UnitPrice": 0.027,
+              "TotalPrice": 0.27
+            }
+          ],
+          "MarketPlace": false,
+          "TariffActive": true,
+          "Supplier": {
+            "Id": 738,
+            "Name": "Stackpole Electronics Inc"
+          },
+          "QuantityAvailableforPackageType": 124623,
+          "MaxQuantityForDistribution": 999999999,
+          "MinimumOrderQuantity": 1,
+          "StandardPackage": 1,
+          "DigiReelFee": 7.0
+        }
+      ],
+      "QuantityAvailable": 124623,
+      "ProductStatus": {
+        "Id": 0,
+        "Status": "Active"
+      },
+      "BackOrderNotAllowed": false,
+      "NormallyStocking": true,
+      "Discontinued": false,
+      "EndOfLife": false,
+      "Ncnr": false,
+      "PrimaryVideoUrl": "",
+      "Parameters": [
+        {
+          "ParameterId": 2085,
+          "ParameterText": "Resistance",
+          "ParameterType": "UnitOfMeasure",
+          "ValueId": "51 Ohms",
+          "ValueText": "51 Ohms"
+        },
+        {
+          "ParameterId": 3,
+          "ParameterText": "Tolerance",
+          "ParameterType": "String",
+          "ValueId": "1131",
+          "ValueText": "±1%"
+        },
+        {
+          "ParameterId": 2,
+          "ParameterText": "Power (Watts)",
+          "ParameterType": "String",
+          "ValueId": "10879",
+          "ValueText": "0.125W, 1/8W"
+        },
+        {
+          "ParameterId": 174,
+          "ParameterText": "Composition",
+          "ParameterType": "String",
+          "ValueId": "411742",
+          "ValueText": "Thick Film"
+        },
+        {
+          "ParameterId": 5,
+          "ParameterText": "Features",
+          "ParameterType": "String",
+          "ValueId": "316914",
+          "ValueText": "Automotive AEC-Q200"
+        },
+        {
+          "ParameterId": 17,
+          "ParameterText": "Temperature Coefficient",
+          "ParameterType": "String",
+          "ValueId": "1378",
+          "ValueText": "±100ppm/°C"
+        },
+        {
+          "ParameterId": 252,
+          "ParameterText": "Operating Temperature",
+          "ParameterType": "String",
+          "ValueId": "242934",
+          "ValueText": "-55°C ~ 155°C"
+        },
+        {
+          "ParameterId": 16,
+          "ParameterText": "Package / Case",
+          "ParameterType": "String",
+          "ValueId": "39329",
+          "ValueText": "0805 (2012 Metric)"
+        },
+        {
+          "ParameterId": 1291,
+          "ParameterText": "Supplier Device Package",
+          "ParameterType": "String",
+          "ValueId": "39328",
+          "ValueText": "0805"
+        },
+        {
+          "ParameterId": 707,
+          "ParameterText": "Ratings",
+          "ParameterType": "String",
+          "ValueId": "1",
+          "ValueText": "-"
+        },
+        {
+          "ParameterId": 46,
+          "ParameterText": "Size / Dimension",
+          "ParameterType": "String",
+          "ValueId": "8569",
+          "ValueText": "0.079\" L x 0.049\" W (2.00mm x 1.25mm)"
+        },
+        {
+          "ParameterId": 1500,
+          "ParameterText": "Height - Seated (Max)",
+          "ParameterType": "String",
+          "ValueId": "5511",
+          "ValueText": "0.026\" (0.65mm)"
+        },
+        {
+          "ParameterId": 1127,
+          "ParameterText": "Number of Terminations",
+          "ParameterType": "Double",
+          "ValueId": "2",
+          "ValueText": "2"
+        },
+        {
+          "ParameterId": 1531,
+          "ParameterText": "Failure Rate",
+          "ParameterType": "String",
+          "ValueId": "1",
+          "ValueText": "-"
+        }
+      ],
+      "BaseProductNumber": {},
+      "Category": {
+        "CategoryId": 2,
+        "ParentId": 0,
+        "Name": "Resistors",
+        "ProductCount": 0,
+        "NewProductCount": 0,
+        "ImageUrl": "https://mm.digikey.com/Volume0/opasdata/d220001/derivates/3/002/639/316/FVT%20SERIES_tmb%2864x64%29.jpg",
+        "SeoDescription": "Products within this category include fixed-value (non-adjustable) resistors and related mounting accessories, organized according to their physical form factor or the method by which they are physically and electrically connected within an end application. Adjustable or variable-value resistors (also known as potentiometers or rheostats) are found separately, in a category of their own."
+      },
+      "ManufacturerLeadWeeks": "22",
+      "ManufacturerPublicQuantity": 0,
+      "Series": {
+        "Id": 18619,
+        "Name": "RMCF"
+      },
+      "Classifications": {
+        "ReachStatus": "REACH Unaffected",
+        "RohsStatus": "ROHS3 Compliant",
+        "MoistureSensitivityLevel": "1  (Unlimited)",
+        "ExportControlClassNumber": "EAR99",
+        "HtsusCode": "8533.21.0030"
+      },
+      "OtherNames": [
+        "738-RMCF0805FT51R0TR",
+        "RMC1/10511%R-ND",
+        "RMC1/10511%R",
+        "RMCF0805FT51R0-ND",
+        "RMCF 1/10 51 1% R",
+        "RMCF0805FT51R0CT-ND",
+        "RMC 1/10 51 1% R",
+        "RMCF0805FT51R0TR-NDL",
+        "RMCF1/1051FR",
+        "Q5108121",
+        "RMCF0805FT51R0CT",
+        "RMCF1/10511%R",
+        "RMCF1/10511%R-ND",
+        "-RMCF0805FT51R0CT",
+        "RMCF0805FT51R0TR-ND",
+        "RMC1/1051FR-NDL",
+        "RMCF0805FT51R0TR",
+        "738-RMCF0805FT51R0CT",
+        "RMC1/1051FRINACTIVE",
+        "RMC1/1051FR",
+        "RMCF1/1051FR-ND",
+        "RMCF0805FT51R0L",
+        "RMCF0805FT51R0-NDL",
+        "738-RMCF0805FT51R0DKR",
+        "RMC1/1051FR-ND",
+        "-RMCF0805FT51R0TR"
+      ]
+    }
+  }
+}

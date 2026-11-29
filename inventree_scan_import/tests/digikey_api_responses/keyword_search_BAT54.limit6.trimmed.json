@@ -1,0 +1,1358 @@
+{
+  "_fixture_provenance": "live DigiKey Product Information v4 response, scrubbed of account/pricing data and trimmed (FilterOptions, MediaLinks, ChildCategories dropped; 2 price breaks kept); Limit 6; Parameters, Classifications, OtherNames, Category, Series, PhotoUrl dropped from each product",
+  "request": {
+    "method": "POST",
+    "path": "/products/v4/search/keyword"
+  },
+  "status_code": 200,
+  "rate_limit_headers": {
+    "x-ratelimit-limit": "1000",
+    "x-ratelimit-remaining": "959"
+  },
+  "body": {
+    "Products": [
+      {
+        "Description": {
+          "ProductDescription": "DIODE ARR SCHOTT 30V 200MA SOT23",
+          "DetailedDescription": "Diode Array 1 Pair Common Cathode 30 V 200mA (DC) Surface Mount TO-236-3, SC-59, SOT-23-3"
+        },
+        "Manufacturer": {
+          "Id": 488,
+          "Name": "onsemi"
+        },
+        "ManufacturerProductNumber": "BAT54CLT1G",
+        "UnitPrice": 0.14,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/onsemi/BAT54CLT1G/1748976",
+        "DatasheetUrl": "https://www.onsemi.com/pub/Collateral/BAT54CLT1-D.PDF",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "BAT54CLT1GOSTR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.0277,
+                "TotalPrice": 83.1
+              },
+              {
+                "BreakQuantity": 6000,
+                "UnitPrice": 0.02454,
+                "TotalPrice": 147.24
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 546494,
+            "MaxQuantityForDistribution": 108000,
+            "MinimumOrderQuantity": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "BAT54CLT1GOSCT-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.14,
+                "TotalPrice": 0.14
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.088,
+                "TotalPrice": 0.88
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 546494,
+            "MaxQuantityForDistribution": 108000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "BAT54CLT1GOSDKR-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.14,
+                "TotalPrice": 0.14
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.083,
+                "TotalPrice": 0.83
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 546494,
+            "MaxQuantityForDistribution": 108000,
+            "MinimumOrderQuantity": 1,
+            "StandardPackage": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "QuantityAvailable": 546494,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "https://www.digikey.com/api/videos/videoplayer/smallplayer/5808965081001",
+        "ManufacturerLeadWeeks": "63",
+        "ManufacturerPublicQuantity": 0
+      },
+      {
+        "Description": {
+          "ProductDescription": "DIODE SCHOTTKY 30V 200MA SOT23-3",
+          "DetailedDescription": "Diode 30 V 200mA Surface Mount SOT-23-3 (TO-236)"
+        },
+        "Manufacturer": {
+          "Id": 488,
+          "Name": "onsemi"
+        },
+        "ManufacturerProductNumber": "BAT54LT1G",
+        "UnitPrice": 0.14,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/onsemi/BAT54LT1G/918316",
+        "DatasheetUrl": "https://www.onsemi.com/pub/Collateral/BAT54LT1-D.PDF",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "BAT54LT1GOSTR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.0277,
+                "TotalPrice": 83.1
+              },
+              {
+                "BreakQuantity": 6000,
+                "UnitPrice": 0.02454,
+                "TotalPrice": 147.24
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 147000,
+            "MaxQuantityForDistribution": 99000,
+            "MinimumOrderQuantity": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "BAT54LT1GOSCT-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.14,
+                "TotalPrice": 0.14
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.088,
+                "TotalPrice": 0.88
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 149657,
+            "MaxQuantityForDistribution": 99000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "BAT54LT1GOSDKR-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.14,
+                "TotalPrice": 0.14
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.088,
+                "TotalPrice": 0.88
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 149657,
+            "MaxQuantityForDistribution": 99000,
+            "MinimumOrderQuantity": 1,
+            "StandardPackage": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "QuantityAvailable": 149657,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "ManufacturerLeadWeeks": "63",
+        "ManufacturerPublicQuantity": 0
+      },
+      {
+        "Description": {
+          "ProductDescription": "DIODE SCHOTTKY 30V 200MA SOD323",
+          "DetailedDescription": "Diode 30 V 200mA Surface Mount SOD-323"
+        },
+        "Manufacturer": {
+          "Id": 488,
+          "Name": "onsemi"
+        },
+        "ManufacturerProductNumber": "BAT54HT1G",
+        "UnitPrice": 0.15,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/onsemi/BAT54HT1G/918315",
+        "DatasheetUrl": "https://www.onsemi.com/pub/Collateral/BAT54HT1-D.PDF",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "BAT54HT1GOSTR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.02861,
+                "TotalPrice": 85.83
+              },
+              {
+                "BreakQuantity": 6000,
+                "UnitPrice": 0.02538,
+                "TotalPrice": 152.28
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 902000,
+            "MaxQuantityForDistribution": 141000,
+            "MinimumOrderQuantity": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "BAT54HT1GOSCT-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.15,
+                "TotalPrice": 0.15
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.09,
+                "TotalPrice": 0.9
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 902290,
+            "MaxQuantityForDistribution": 141000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "BAT54HT1GOSDKR-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.15,
+                "TotalPrice": 0.15
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.09,
+                "TotalPrice": 0.9
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 902290,
+            "MaxQuantityForDistribution": 141000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "QuantityAvailable": 902290,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "ManufacturerLeadWeeks": "63",
+        "ManufacturerPublicQuantity": 0
+      },
+      {
+        "Description": {
+          "ProductDescription": "DIODE ARR SCHOTT 30V 200MA SOT23",
+          "DetailedDescription": "Diode Array 1 Pair Common Anode 30 V 200mA (DC) Surface Mount TO-236-3, SC-59, SOT-23-3"
+        },
+        "Manufacturer": {
+          "Id": 488,
+          "Name": "onsemi"
+        },
+        "ManufacturerProductNumber": "BAT54ALT1G",
+        "UnitPrice": 0.15,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/onsemi/BAT54ALT1G/918314",
+        "DatasheetUrl": "https://www.onsemi.com/pub/Collateral/BAT54ALT1-D.PDF",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "BAT54ALT1GOSTR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.03173,
+                "TotalPrice": 95.19
+              },
+              {
+                "BreakQuantity": 6000,
+                "UnitPrice": 0.02817,
+                "TotalPrice": 169.02
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 465000,
+            "MaxQuantityForDistribution": 24000,
+            "MinimumOrderQuantity": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "BAT54ALT1GOSCT-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.15,
+                "TotalPrice": 0.15
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.094,
+                "TotalPrice": 0.94
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 467025,
+            "MaxQuantityForDistribution": 24000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "BAT54ALT1GOSDKR-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.15,
+                "TotalPrice": 0.15
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.094,
+                "TotalPrice": 0.94
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 467025,
+            "MaxQuantityForDistribution": 24000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "QuantityAvailable": 467025,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "https://www.digikey.com/api/videos/videoplayer/smallplayer/5808965081001",
+        "ManufacturerLeadWeeks": "60",
+        "ManufacturerPublicQuantity": 0
+      },
+      {
+        "Description": {
+          "ProductDescription": "DIODE ARR SCHOTTKY 30V TO-236AB",
+          "DetailedDescription": "Diode Array 1 Pair Common Cathode 30 V 200mA (DC) Surface Mount TO-236-3, SC-59, SOT-23-3"
+        },
+        "Manufacturer": {
+          "Id": 1727,
+          "Name": "Nexperia USA Inc."
+        },
+        "ManufacturerProductNumber": "BAT54C,215",
+        "UnitPrice": 0.15,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/nexperia-usa-inc/BAT54C-215/763216",
+        "DatasheetUrl": "https://assets.nexperia.com/documents/data-sheet/BAT54C.pdf",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "1727-2902-2-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.02938,
+                "TotalPrice": 88.14
+              },
+              {
+                "BreakQuantity": 9000,
+                "UnitPrice": 0.02435,
+                "TotalPrice": 219.15
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 1727,
+              "Name": "Nexperia USA Inc."
+            },
+            "QuantityAvailableforPackageType": 256000,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "1727-2902-1-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.15,
+                "TotalPrice": 0.15
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.093,
+                "TotalPrice": 0.93
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 1727,
+              "Name": "Nexperia USA Inc."
+            },
+            "QuantityAvailableforPackageType": 256283,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "1727-2902-6-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.15,
+                "TotalPrice": 0.15
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.093,
+                "TotalPrice": 0.93
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 1727,
+              "Name": "Nexperia USA Inc."
+            },
+            "QuantityAvailableforPackageType": 256283,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "StandardPackage": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "QuantityAvailable": 256283,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "ManufacturerLeadWeeks": "30",
+        "ManufacturerPublicQuantity": 0
+      },
+      {
+        "Description": {
+          "ProductDescription": "DIODE ARR SCHOTT 30V 200MA SOT23",
+          "DetailedDescription": "Diode Array 1 Pair Series Connection 30 V 200mA (DC) Surface Mount TO-236-3, SC-59, SOT-23-3"
+        },
+        "Manufacturer": {
+          "Id": 488,
+          "Name": "onsemi"
+        },
+        "ManufacturerProductNumber": "BAT54SLT1G",
+        "UnitPrice": 0.16,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/onsemi/BAT54SLT1G/918317",
+        "DatasheetUrl": "https://www.onsemi.com/pub/Collateral/BAT54SLT1-D.PDF",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "BAT54SLT1GOSTR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.03173,
+                "TotalPrice": 95.19
+              },
+              {
+                "BreakQuantity": 6000,
+                "UnitPrice": 0.02817,
+                "TotalPrice": 169.02
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 4443000,
+            "MaxQuantityForDistribution": 495000,
+            "MinimumOrderQuantity": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "BAT54SLT1GOSCT-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.16,
+                "TotalPrice": 0.16
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.099,
+                "TotalPrice": 0.99
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 4445412,
+            "MaxQuantityForDistribution": 495000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "BAT54SLT1GOSDKR-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.16,
+                "TotalPrice": 0.16
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.099,
+                "TotalPrice": 0.99
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 488,
+              "Name": "onsemi"
+            },
+            "QuantityAvailableforPackageType": 4445412,
+            "MaxQuantityForDistribution": 495000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "QuantityAvailable": 4445412,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "ManufacturerLeadWeeks": "61",
+        "ManufacturerPublicQuantity": 0
+      }
+    ],
+    "ProductsCount": 670,
+    "ExactMatches": [
+      {
+        "Description": {
+          "ProductDescription": "DIODE SCHOTTKY 30V 200MA SOT23-3",
+          "DetailedDescription": "Diode 30 V 200mA Surface Mount SOT-23 (TO-236)"
+        },
+        "Manufacturer": {
+          "Id": 4878,
+          "Name": "Diotec Semiconductor"
+        },
+        "ManufacturerProductNumber": "BAT54",
+        "UnitPrice": 0.17,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/diotec-semiconductor/BAT54/13163463",
+        "DatasheetUrl": "https://diotec.com/request/datasheet/bat54.pdf",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "4878-BAT54TR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.03381,
+                "TotalPrice": 101.43
+              },
+              {
+                "BreakQuantity": 9000,
+                "UnitPrice": 0.02812,
+                "TotalPrice": 253.08
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 4878,
+              "Name": "Diotec Semiconductor"
+            },
+            "QuantityAvailableforPackageType": 102000,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "4878-BAT54CT-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.17,
+                "TotalPrice": 0.17
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.106,
+                "TotalPrice": 1.06
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 4878,
+              "Name": "Diotec Semiconductor"
+            },
+            "QuantityAvailableforPackageType": 102363,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "4878-BAT54DKR-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.17,
+                "TotalPrice": 0.17
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.106,
+                "TotalPrice": 1.06
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 4878,
+              "Name": "Diotec Semiconductor"
+            },
+            "QuantityAvailableforPackageType": 102363,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "QuantityAvailable": 102363,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "ManufacturerLeadWeeks": "10",
+        "ManufacturerPublicQuantity": 0
+      },
+      {
+        "Description": {
+          "ProductDescription": "DIODE SCHOTTKY 30V 200MA SOT23-3",
+          "DetailedDescription": "Diode 30 V 200mA Surface Mount SOT-23-3"
+        },
+        "Manufacturer": {
+          "Id": 1655,
+          "Name": "SMC Diode Solutions"
+        },
+        "ManufacturerProductNumber": "BAT54",
+        "UnitPrice": 0.27,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/smc-diode-solutions/BAT54/6022503",
+        "DatasheetUrl": "https://www.smc-diodes.com/propdf/BAT54(A)(C)(S)%20N0123%20REV.D.pdf",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "1655-BAT54TR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.05563,
+                "TotalPrice": 166.89
+              },
+              {
+                "BreakQuantity": 9000,
+                "UnitPrice": 0.04696,
+                "TotalPrice": 422.64
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 1655,
+              "Name": "SMC Diode Solutions"
+            },
+            "QuantityAvailableforPackageType": 36000,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "1655-BAT54CT-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.27,
+                "TotalPrice": 0.27
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.166,
+                "TotalPrice": 1.66
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 1655,
+              "Name": "SMC Diode Solutions"
+            },
+            "QuantityAvailableforPackageType": 40059,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "1655-BAT54DKR-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.27,
+                "TotalPrice": 0.27
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.166,
+                "TotalPrice": 1.66
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 1655,
+              "Name": "SMC Diode Solutions"
+            },
+            "QuantityAvailableforPackageType": 40059,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "StandardPackage": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "QuantityAvailable": 40059,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "ManufacturerLeadWeeks": "8",
+        "ManufacturerPublicQuantity": 0
+      },
+      {
+        "Description": {
+          "ProductDescription": "DIODE SCHOTTKY 30V 200MA SOT23-3",
+          "DetailedDescription": "Diode 30 V 200mA Surface Mount SOT-23"
+        },
+        "Manufacturer": {
+          "Id": 4786,
+          "Name": "Good-Ark Semiconductor"
+        },
+        "ManufacturerProductNumber": "BAT54",
+        "UnitPrice": 0.12,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/good-ark-semiconductor/BAT54/18667694",
+        "DatasheetUrl": "https://goodarksemi.com/docs/datasheets/schottky_diodes/BAT54-A-C-S.pdf",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "4786-BAT54TR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.02217,
+                "TotalPrice": 66.51
+              },
+              {
+                "BreakQuantity": 9000,
+                "UnitPrice": 0.01827,
+                "TotalPrice": 164.43
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": false,
+            "Supplier": {
+              "Id": 4786,
+              "Name": "Good-Ark Semiconductor"
+            },
+            "QuantityAvailableforPackageType": 0,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "4786-BAT54CT-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.12,
+                "TotalPrice": 0.12
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.071,
+                "TotalPrice": 0.71
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": false,
+            "Supplier": {
+              "Id": 4786,
+              "Name": "Good-Ark Semiconductor"
+            },
+            "QuantityAvailableforPackageType": 1127,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "4786-BAT54DKR-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.12,
+                "TotalPrice": 0.12
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.071,
+                "TotalPrice": 0.71
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": false,
+            "Supplier": {
+              "Id": 4786,
+              "Name": "Good-Ark Semiconductor"
+            },
+            "QuantityAvailableforPackageType": 1127,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "ManufacturerLeadWeeks": "16",
+        "ManufacturerPublicQuantity": 0
+      },
+      {
+        "Description": {
+          "ProductDescription": "DIODE SCHOTTKY 30V 200MA SOT23-3",
+          "DetailedDescription": "Diode 30 V 200mA Surface Mount SOT-23"
+        },
+        "Manufacturer": {
+          "Id": 6440,
+          "Name": "Huixin"
+        },
+        "ManufacturerProductNumber": "BAT54",
+        "UnitPrice": 0.14,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/huixin/BAT54/29294338",
+        "DatasheetUrl": "https://www.huixinelec.com/pdfview?pdfUrl=https://api.huixinelec.com/public/upload/files/2025/02-27/BAT54-BAT54A-BAT54C-BAT54S.pdf",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "6440-BAT54TR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.02794,
+                "TotalPrice": 83.82
+              },
+              {
+                "BreakQuantity": 9000,
+                "UnitPrice": 0.02316,
+                "TotalPrice": 208.44
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": false,
+            "Supplier": {
+              "Id": 6440,
+              "Name": "Huixin"
+            },
+            "QuantityAvailableforPackageType": 0,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 3000,
+            "StandardPackage": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "6440-BAT54CT-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.14,
+                "TotalPrice": 0.14
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.088,
+                "TotalPrice": 0.88
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": false,
+            "Supplier": {
+              "Id": 6440,
+              "Name": "Huixin"
+            },
+            "QuantityAvailableforPackageType": 2900,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "StandardPackage": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "6440-BAT54DKR-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.14,
+                "TotalPrice": 0.14
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.088,
+                "TotalPrice": 0.88
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": false,
+            "Supplier": {
+              "Id": 6440,
+              "Name": "Huixin"
+            },
+            "QuantityAvailableforPackageType": 2900,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "StandardPackage": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "ManufacturerLeadWeeks": "12",
+        "ManufacturerPublicQuantity": 0
+      },
+      {
+        "Description": {
+          "ProductDescription": "DIODE SCHOTTKY 30V 200MA SOT23-3",
+          "DetailedDescription": "Diode 30 V 200mA Surface Mount SOT-23-3 (TO-236)"
+        },
+        "Manufacturer": {
+          "Id": 4878,
+          "Name": "Diotec Semiconductor"
+        },
+        "ManufacturerProductNumber": "BAT54",
+        "UnitPrice": 0.3,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/dcomponents/BAT54/15860795",
+        "DatasheetUrl": "https://diotec.com/request/datasheet/bat54.pdf",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "5245-BAT54TR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.05931,
+                "TotalPrice": 177.93
+              },
+              {
+                "BreakQuantity": 9000,
+                "UnitPrice": 0.05019,
+                "TotalPrice": 451.71
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": false,
+            "Supplier": {
+              "Id": 5245,
+              "Name": "DComponents"
+            },
+            "QuantityAvailableforPackageType": 3752,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 3000,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "5245-BAT54CT-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.31,
+                "TotalPrice": 0.31
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.192,
+                "TotalPrice": 1.92
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": false,
+            "Supplier": {
+              "Id": 5245,
+              "Name": "DComponents"
+            },
+            "QuantityAvailableforPackageType": 6137,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "5245-BAT54DKR-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.3,
+                "TotalPrice": 0.3
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.181,
+                "TotalPrice": 1.81
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": false,
+            "Supplier": {
+              "Id": 5245,
+              "Name": "DComponents"
+            },
+            "QuantityAvailableforPackageType": 6137,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "ManufacturerLeadWeeks": "0",
+        "ManufacturerPublicQuantity": 0
+      },
+      {
+        "Description": {
+          "ProductDescription": "DIODE SCHOTTKY 30V 200MA SOT23-3",
+          "DetailedDescription": "Diode 30 V 200mA Surface Mount SOT-23"
+        },
+        "Manufacturer": {
+          "Id": 6557,
+          "Name": "GOODWORK"
+        },
+        "ManufacturerProductNumber": "BAT54",
+        "UnitPrice": 0.00919,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/goodwork/BAT54/29515545",
+        "DatasheetUrl": "https://www.goodworksemi.com/wp-content/uploads/2026/05/??????_BAT54_A_C_S_???_SOT-23.pdf",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "6557-BAT54TR-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 3000,
+                "UnitPrice": 0.00919,
+                "TotalPrice": 27.57
+              }
+            ],
+            "MarketPlace": true,
+            "TariffActive": false,
+            "Supplier": {
+              "Id": 6557,
+              "Name": "GOODWORK"
+            },
+            "QuantityAvailableforPackageType": 30000,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 3000,
+            "StandardPackage": 3000,
+            "DigiReelFee": 0.0
+          }
+        ],
+        "QuantityAvailable": 30000,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": true,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "ManufacturerLeadWeeks": "0",
+        "ManufacturerPublicQuantity": 0
+      }
+    ],
+    "SearchLocaleUsed": {
+      "Site": "US",
+      "Language": "en",
+      "Currency": "USD"
+    }
+  }
+}

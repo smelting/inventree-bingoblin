@@ -1,0 +1,21 @@
+{
+  "_fixture_provenance": "live DigiKey Product Information v4 response, scrubbed of account/pricing data and trimmed (FilterOptions, MediaLinks, ChildCategories dropped; 2 price breaks kept)",
+  "request": {
+    "method": "GET",
+    "path": "/products/v4/search/NOSUCHPART-XYZ123-ND/productdetails"
+  },
+  "status_code": 404,
+  "rate_limit_headers": {
+    "x-ratelimit-limit": "1000",
+    "x-ratelimit-remaining": "961"
+  },
+  "body": {
+    "type": "https://tools.ietf.org/html/rfc7231#section-6.5.4",
+    "title": "Not Found",
+    "status": 404,
+    "detail": "Requested Product nosuchpart-xyz123-nd Not Found",
+    "instance": "",
+    "correlationId": "<scrubbed>",
+    "errors": {}
+  }
+}
