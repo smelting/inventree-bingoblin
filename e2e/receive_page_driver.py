@@ -13,8 +13,6 @@ RECEIVE_PAGE_PATH = '/web/plugin/scan-import/receive'
 SCAN_ENDPOINT_PATH = '/plugin/scan-import/scan/'
 SCAN_INPUT_ACCESSIBLE_NAME = re.compile(r'^\s*scan', re.IGNORECASE)
 MANUAL_SKU_INPUT_ACCESSIBLE_NAME = re.compile(r'supplier part number', re.IGNORECASE)
-SCANNER_REPLY_INPUT_ACCESSIBLE_NAME = re.compile(r'reply from the scanner', re.IGNORECASE)
-TEST_SCAN_INPUT_ACCESSIBLE_NAME = re.compile(r'test scan of a digikey', re.IGNORECASE)
 QUIET_PERIOD_PROVING_NO_FURTHER_SCAN_SECONDS = 1.0
 CPU_THROTTLING_RATE = float(os.environ.get('BROWSER_TEST_CPU_THROTTLING_RATE', '1'))
 
@@ -92,25 +90,34 @@ class ReceivePageDriver:
 
     def open_scanner_setup_tab(self) -> None:
         self.open_tab('Scanner setup')
-        self.scanner_reply_input.wait_for(state='visible', timeout=10_000)
+        self.page.wait_for_function('document.activeElement && document.activeElement.matches("[data-scanner-wizard-capture]")')
 
     @property
-    def scanner_reply_input(self):
-        return self.page.get_by_role('textbox', name=SCANNER_REPLY_INPUT_ACCESSIBLE_NAME)
-
-    @property
-    def test_scan_input(self):
-        return self.page.get_by_role('textbox', name=TEST_SCAN_INPUT_ACCESSIBLE_NAME)
+    def wizard_capture_input(self):
+        """The setup wizard's one scanner capture; visually hidden on the start screen and in set phases."""
+        return self.page.locator('[data-scanner-wizard-capture]')
 
     @property
     def rendered_barcodes(self):
         return self.page.locator('svg[data-code128-content]:visible')
 
-    def judged_scanner_reply_outcomes(self) -> list[str]:
-        """Newest reply first, as the page lists them: pass, fail or unknown."""
-        return self.page.locator('[data-scanner-reply-outcome]').evaluate_all(
-            'rows => rows.map(row => row.dataset.scannerReplyOutcome)'
-        )
+    @property
+    def barcodes_in_dom(self):
+        return self.page.locator('svg[data-code128-content]')
+
+    def wizard_phase(self) -> tuple[str, str]:
+        """(phase, step id): start, set, check, test-scan or configured; the step id is empty outside set and check."""
+        wizard = self.page.locator('[data-wizard-phase]')
+        return wizard.get_attribute('data-wizard-phase'), wizard.get_attribute('data-wizard-step-id')
+
+    def wait_for_wizard_phase(self, phase: str, step_id: str = '', timeout_ms: float = 10_000) -> None:
+        self.page.locator(f'[data-wizard-phase="{phase}"][data-wizard-step-id="{step_id}"]').wait_for(timeout=timeout_ms)
+
+    def wait_for_scanner_reply_verdict(self, timeout_ms: float = 10_000) -> str:
+        """pass or fail, for the reply to the read code shown."""
+        verdict = self.page.locator('[data-scanner-reply-verdict]')
+        verdict.wait_for(state='visible', timeout=timeout_ms)
+        return verdict.get_attribute('data-scanner-reply-verdict')
 
     def wait_for_test_scan_verdict(self, timeout_ms: float = 15_000) -> str:
         """usable, or the problem the page diagnosed."""

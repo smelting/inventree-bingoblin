@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { NETUM_C750_SETUP_PROFILE, SCANNER_SETUP_PROFILES } from '../src/scannerSetupProfiles.ts';
+import {
+  NETUM_C750_CODES_NEVER_TO_RENDER,
+  NETUM_C750_SETUP_PROFILE,
+  SCANNER_SETUP_PROFILES,
+  everyCodeOfProfile,
+} from '../src/scannerSetupProfiles.ts';
 import { code128CodeSetBSymbolValues } from '../src/code128.ts';
 import { type TestScanObservation, judgeTestScan } from '../src/testScanDiagnosis.ts';
 
@@ -52,44 +57,99 @@ describe('judgeTestScan', () => {
   }
 });
 
-function verdictForNetumC750Reply(reply: string) {
-  return NETUM_C750_SETUP_PROFILE.readChecks.map((check) => check.judgeReply(reply)).find((verdict) => verdict !== null) ?? null;
+const NETUM_C750_STEP_BY_ID = Object.fromEntries(NETUM_C750_SETUP_PROFILE.steps.map((step) => [step.stepId, step]));
+
+function verdictAtStep(stepId: string, reply: string, altKeyPressCount = 0) {
+  return NETUM_C750_STEP_BY_ID[stepId].judgeReply({ reply, altKeyPressCount });
 }
 
-describe('NETUM C750 read-back replies', () => {
-  const outcomeCases: [string, 'pass' | 'fail' | null][] = [
-    ['KB SP=15', 'pass'],
-    ['KB SP=1', 'pass'],
-    ['KB SP=95', 'fail'],
-    ['-`', 'pass'],
-    ['nul', 'fail'],
-    [GS + '-`', 'fail'],
-    ['x-y', 'fail'],
-    ['EN', null],
+const DIGIKEY_LABEL_TYPED_INSTEAD_OF_A_REPLY = BACKTICK_SEPARATED_SCAN.replace(/\r$/, '');
+
+describe('NETUM C750 reply judges', () => {
+  const cases: [string, string, number, 'pass' | 'fail', RegExp][] = [
+    ['factory-speed', 'KB SP=1', 0, 'pass', /factory top speed/],
+    ['factory-speed', 'KB SP=15', 0, 'fail', /slowest speed \(15\).*step 1/],
+    ['factory-speed', 'KB SP=4', 0, 'fail', /speed 4 is set/],
+    ['factory-speed', 'nul', 0, 'fail', /replacement rule reply/],
+    ['factory-speed', '', 0, 'fail', /Only Enter arrived/],
+    ['factory-speed', DIGIKEY_LABEL_TYPED_INSTEAD_OF_A_REPLY, 0, 'fail', /2D label arrived/],
+    ['clear-replacement-rules', 'nul', 0, 'pass', /No replacement rule/],
+    ['clear-replacement-rules', '-`', 0, 'fail', /still set/],
+    ['clear-replacement-rules', GS + '-`', 2, 'fail', /still set/],
+    ['clear-replacement-rules', 'KB SP=1', 0, 'fail', /keyboard speed reply/],
+    ['clear-replacement-rules', '', 0, 'fail', /Only Enter arrived/],
+    ['replace-gs-with-backtick', '-`', 0, 'pass', /backtick/],
+    ['replace-gs-with-backtick', GS + '-`', 2, 'pass', /backtick/],
+    ['replace-gs-with-backtick', '↔-`', 1, 'pass', /backtick/],
+    ['replace-gs-with-backtick', 'nul', 0, 'fail', /did not take/],
+    ['replace-gs-with-backtick', 'x-y', 0, 'fail', /different replacement rule/],
+    ['replace-gs-with-backtick', DIGIKEY_LABEL_TYPED_INSTEAD_OF_A_REPLY, 0, 'fail', /2D label arrived/],
+    ['control-characters-as-plain-keys', '-`', 0, 'pass', /plain keys/],
+    ['control-characters-as-plain-keys', GS + '-`', 2, 'fail', /plain-key code did not take.*Alt code/],
+    ['control-characters-as-plain-keys', '-`', 1, 'fail', /plain-key code did not take/],
+    ['control-characters-as-plain-keys', GS + '-`', 0, 'fail', /control character/],
+    ['control-characters-as-plain-keys', '↔-`', 0, 'fail', /plain-key code did not take/],
+    ['control-characters-as-plain-keys', 'nul', 0, 'fail', /rule is gone.*step 3/],
+    ['control-characters-as-plain-keys', 'x-y', 0, 'fail', /different replacement rule/],
+    ['control-characters-as-plain-keys', '', 0, 'fail', /Only Enter arrived/],
+    ['control-characters-as-plain-keys', DIGIKEY_LABEL_TYPED_INSTEAD_OF_A_REPLY, 0, 'fail', /2D label arrived/],
+    ['control-characters-as-plain-keys', 'KB SP=15', 0, 'fail', /keyboard speed reply/],
   ];
-  for (const [reply, expectedOutcome] of outcomeCases) {
-    it(`judges ${JSON.stringify(reply)} as ${expectedOutcome ?? 'unknown'}`, () => {
-      assert.equal(verdictForNetumC750Reply(reply)?.outcome ?? null, expectedOutcome);
+  for (const [stepId, reply, altKeyPressCount, expectedOutcome, expectedExplanation] of cases) {
+    it(`${stepId}: ${JSON.stringify(reply.slice(0, 20))} with ${altKeyPressCount} Alt presses is ${expectedOutcome}`, () => {
+      const verdict = verdictAtStep(stepId, reply, altKeyPressCount);
+      assert.equal(verdict.outcome, expectedOutcome);
+      assert.match(verdict.explanation, expectedExplanation);
     });
   }
 
-  it('names step 2 when the rule is set but control characters are still Alt codes', () => {
-    assert.match(verdictForNetumC750Reply(GS + '-`')!.explanation, /step 2/);
+  it('a missing GS rule at step 4 sends the user back to step 3, a foreign rule back to step 2', () => {
+    assert.deepEqual(
+      [verdictAtStep('control-characters-as-plain-keys', 'nul'), verdictAtStep('control-characters-as-plain-keys', 'x-y')].map(
+        (verdict) => verdict.outcome === 'fail' && verdict.stepIdToRescan,
+      ),
+      ['replace-gs-with-backtick', 'clear-replacement-rules'],
+    );
+  });
+
+  it('a failed speed check rescans its own step', () => {
+    const verdict = verdictAtStep('factory-speed', 'KB SP=15');
+    assert.equal(verdict.outcome === 'fail' && verdict.stepIdToRescan, null);
   });
 });
 
 describe('setup profiles', () => {
   it('every code is encodable in Code 128 Code Set B and short enough to scan off a monitor', () => {
     for (const profile of SCANNER_SETUP_PROFILES) {
-      const codes = [...profile.configurationSteps, ...profile.recommendedSteps, ...profile.readChecks, ...profile.undoCodes];
-      for (const code of codes) {
+      for (const code of everyCodeOfProfile(profile)) {
         assert.doesNotThrow(() => code128CodeSetBSymbolValues(code.content), code.content);
         assert.ok(code.content.length <= 20, code.content);
       }
     }
   });
 
-  it('the GS replacement rule names GS as the four literal characters \\x1D', () => {
-    assert.equal(NETUM_C750_SETUP_PROFILE.configurationSteps[3].content, '$DATA#7001' + '\\' + 'x1D01`#');
+  it('no code is %KB#SP?, which sets the slowest speed although the manual calls it a read code', () => {
+    assert.ok(NETUM_C750_CODES_NEVER_TO_RENDER.includes('%KB#SP?'));
+    for (const profile of SCANNER_SETUP_PROFILES) {
+      for (const code of everyCodeOfProfile(profile)) {
+        assert.ok(!NETUM_C750_CODES_NEVER_TO_RENDER.includes(code.content), code.content);
+      }
+    }
+  });
+
+  it('steps are speed, clear, GS rule, plain keys, each with its verified set and read code', () => {
+    assert.deepEqual(
+      NETUM_C750_SETUP_PROFILE.steps.map((step) => [step.setCode.content, step.checkCode.content]),
+      [
+        ['%KB#SP1', '%KB#SP'],
+        ['$DATA#7000#', '$DATA#700A#'],
+        ['$DATA#7001' + '\\' + 'x1D01`#', '$DATA#700A#'],
+        ['$KEY#M3', '$DATA#700A#'],
+      ],
+    );
+  });
+
+  it('check my scanner reads only known steps', () => {
+    for (const stepId of NETUM_C750_SETUP_PROFILE.stepIdsReadByCheckMyScanner) assert.ok(NETUM_C750_STEP_BY_ID[stepId], stepId);
   });
 });

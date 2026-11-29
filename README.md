@@ -11,7 +11,7 @@ Adds a **Scan & Receive** navigation item. The page is served at `/web/plugin/sc
 - Decodes DigiKey 2D DataMatrix labels (ISO/IEC 15434 format 06) and bare DigiKey `-ND` part number barcodes.
 - Shows supplier SKU, manufacturer part number (MPN), quantity, lot, date code, country, warnings, and the raw scan as typed (control characters shown as GS, RS, EOT; a backtick stays a backtick).
 - A garbled scan is shown as a red **Garbled scan — rescan this label**; its fields appear only struck through under an "unreliable, not used" disclosure.
-- A **Scanner setup** tab with the setup codes for a supported scanner (NETUM C750) as on-screen Code 128 barcodes, read-back checks of the scanner's replies, and a test scan that names the missing setting. Nothing typed there reaches the Receive queue.
+- A **Scanner setup** tab: a step-by-step wizard for a supported scanner (NETUM C750) that shows one Code 128 code at a time, reads each setting back from the scanner, and judges a test scan that names the missing setting. Nothing typed there reaches the Receive queue.
 - Manual entry of supplier (DigiKey, Mouser or LCSC) plus SKU, for parts whose barcode is not readable. No format check is made for Mouser and LCSC. DigiKey SKUs not ending in `-ND` get a warning.
 - Scans are queued in order and decoded one at a time. None are dropped, even when scanning faster than the server answers.
 - Mouser and LCSC barcodes are not decoded yet; scanning one reports an error and asks for manual entry.
@@ -109,20 +109,38 @@ The scanner's keyboard layout must match the Windows keyboard layout, since the 
 
 ### NETUM C750
 
-Open **Scan & Receive > Scanner setup** and scan each code from the screen, in order; the scanner beeps on each. The tab then reads the settings back and judges a test scan of a DigiKey label.
+Open **Scan & Receive > Scanner setup**. The wizard shows exactly one code on screen at a time, since the C750 imager reads whichever code is closest to its aim.
 
-| Step | Code 128 content | Effect |
+- **Check my scanner** reads the keyboard speed and the replacement rule, then judges a test scan. It changes nothing; when all pass the page says "Scanner is configured".
+- **Configure step by step** runs each step as a set phase (scan the set code, press "I scanned it (it beeped)") and a check phase (scan the read code; the scanner types its reply, which is judged as soon as its Enter arrives). A passed check advances after about a second; a failed one says what is wrong and leads back to the set code. With no reply after 6 s the page hints to scan the code shown.
+
+The stepper above the wizard marks the passed steps and jumps back to any step. Every keystroke on this tab goes to the wizard, even when focus has drifted elsewhere on the page.
+
+| Step | Set code | Read code | Expected reply |
+|---|---|---|---|
+| 1 | `%KB#SP1` (factory top speed, ~4 ms per key) | `%KB#SP` | `KB SP=1` |
+| 2 | `$DATA#7000#` (clear replacement rules) | `$DATA#700A#` | `nul` |
+| 3 | `` $DATA#7001\x1D01`# `` (GS becomes a backtick; `\x1D` is four literal characters) | `$DATA#700A#` | `` -` ``, still preceded by GS (or its Alt code) until step 4 |
+| 4 | `$KEY#M3` (control characters below 0x20 are not typed at all) | `$DATA#700A#` | exactly `` -` ``, with no Alt key presses |
+| Test scan | DigiKey 2D label | | `` [)>06`P…`1P…`…`20Z000… `` and Enter, in one burst of ~1 s, no Alt, no control characters |
+
+Replies verified on a C750 (each ends with Enter):
+
+| Read code | Reply | Meaning |
 |---|---|---|
-| 1 | `%KB#SP1` | Factory ("top") keyboard speed, about 4 ms per key |
-| 2 | `$KEY#M3` | Normal-Key Config3: control characters below 0x20 are not typed at all |
-| 3 | `$DATA#7000#` | Clear replacement rules |
-| 4 | `` $DATA#7001\x1D01`# `` | Replace GS with a backtick (`\x1D` is four literal characters) |
-| Recommended, untested | `$LAN#EN`, `$KB#OS0`, `%LKLED#0` | US English layout, Windows host, case normal |
-| Read back | `%KB#SP?`, `$DATA#700A#` | Reply `KB SP=15` at factory speed; `` -` `` when GS becomes a backtick in plain-key mode (`nul` when no rule) |
-| Undo | `$KEY#M0`, `$DATA#7000#` | Alt codes again (factory), no replacement |
+| `%KB#SP` | `KB SP=1` | Factory top speed |
+| `%KB#SP` | `KB SP=4` | Speed 4 |
+| `%KB#SP` | `KB SP=15` | Slowest speed: a label arrives in ~20-character chunks with ~2 s pauses |
+| `$DATA#700A#` | `nul` | No replacement rule |
+| `$DATA#700A#` | `` -` `` | GS becomes a backtick, plain-key mode on (GS itself is dropped) |
+| `$DATA#700A#` | GS as an Alt code, then `` -` `` | GS becomes a backtick, but control characters are still Alt codes (`$KEY#M0`) |
+| `$LAN#` | `Language=EN` | |
+| `$KB#OS` | `Windows` | |
 
-- The scanner keeps one replacement rule; each new rule overwrites the previous one. Re-scan steps 3 and 4 after any other rule.
-- Do not use the slowest speed SP9: it sends a label in ~19-character chunks with 2 s pauses.
+**Pitfall: `%KB#SP?` is not a read code.** The manual lists it as "read keyboard speed", but it sets the slowest speed (15). The page never shows it; the read code is `%KB#SP`. If labels arrive in slow bursts, run step 1 again.
+
+- The scanner keeps one replacement rule; each new rule overwrites the previous one. A failed rule check leads back to step 2.
+- **Undo** (collapsed at the bottom) shows the factory codes `$KEY#M0` (Alt codes again) and `$DATA#7000#` (no replacement) one at a time, with a Next button.
 - Long dense Code 128 symbols (~40 characters) do not scan off a monitor; these codes are at most 18 characters and drawn on whole device pixels.
 
 ## Development
