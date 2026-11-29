@@ -9,7 +9,9 @@ Status: Milestone 1 of 4. Decoding and review only. The plugin does not yet crea
 Adds a **Scan & Receive** navigation item. The page is served at `/web/plugin/scan-import/receive` and takes input from a USB HID keyboard-wedge scanner.
 
 - Decodes DigiKey 2D DataMatrix labels (ISO/IEC 15434 format 06) and bare DigiKey `-ND` part number barcodes.
-- Shows supplier SKU, manufacturer part number (MPN), quantity, lot, date code, country, warnings, and the raw scan (control characters shown as GS, RS, EOT).
+- Shows supplier SKU, manufacturer part number (MPN), quantity, lot, date code, country, warnings, and the raw scan as typed (control characters shown as GS, RS, EOT; a backtick stays a backtick).
+- A garbled scan is shown as a red **Garbled scan — rescan this label**; its fields appear only struck through under an "unreliable, not used" disclosure.
+- A **Scanner setup** tab with the setup codes for a supported scanner (NETUM C750) as on-screen Code 128 barcodes, read-back checks of the scanner's replies, and a test scan that names the missing setting. Nothing typed there reaches the Receive queue.
 - Manual entry of supplier (DigiKey, Mouser or LCSC) plus SKU, for parts whose barcode is not readable. No format check is made for Mouser and LCSC. DigiKey SKUs not ending in `-ND` get a warning.
 - Scans are queued in order and decoded one at a time. None are dropped, even when scanning faster than the server answers.
 - Mouser and LCSC barcodes are not decoded yet; scanning one reports an error and asks for manual entry.
@@ -92,17 +94,36 @@ To pin a version instead of tracking `main`, append a tag or commit hash to the 
 
 ## Scanner setup
 
-The page needs the scanner in USB HID keyboard-wedge mode, with Enter as the terminating suffix.
+USB HID keyboard-wedge mode, Enter as the terminating suffix. A DataMatrix carries the control characters GS, RS and EOT, which a keyboard has no keys for. Prefer a scanner configured never to type Alt codes: on Windows an Alt+Numpad code can leave Shift or Alt stuck, which garbles scans and fires Chrome shortcuts.
 
-**Group separators.** Many scanners drop the GS (ASCII 29) separators of a DataMatrix code in wedge mode. When they are lost, the plugin recovers DigiKey fields from label structure, but warns, and some fields (for example the MPN when the label does not repeat the DigiKey part number) may stay blank. Best fix: configure the scanner to send control characters as Ctrl chords or glyphs.
+| Separator form | Status |
+|---|---|
+| GS typed as a backtick, other control characters dropped | Recommended. The plugin turns `` ` `` back into GS inside a `` [)>06` `` envelope |
+| Ctrl chords (Ctrl+] GS, Ctrl+^ RS, Ctrl+D EOT) | Accepted |
+| Windows Alt codes, or their glyphs `↔` `▲` `♦` | Accepted, but can desynchronize Shift/Alt |
+| Dropped without replacement | Fields recovered from label structure, with a warning; some may stay blank |
 
-| Character | Send as | Also accepted |
+The scanner's keyboard layout must match the Windows keyboard layout, since the backtick is sent as a key position (and is a dead key on some layouts).
+
+**Garbled scans.** Shifted header (`{)>`, repaired automatically), dropped, repeated or reordered characters, truncated tail. The page flags them red and uses nothing from them. Rescan.
+
+### NETUM C750
+
+Open **Scan & Receive > Scanner setup** and scan each code from the screen, in order; the scanner beeps on each. The tab then reads the settings back and judges a test scan of a DigiKey label.
+
+| Step | Code 128 content | Effect |
 |---|---|---|
-| GS (29) | Ctrl+] | Alt-code glyph `↔` |
-| RS (30) | Ctrl+^ | Alt-code glyph `▲` |
-| EOT (4) | Ctrl+D | Alt-code glyph `♦` |
+| 1 | `%KB#SP1` | Factory ("top") keyboard speed, about 4 ms per key |
+| 2 | `$KEY#M3` | Normal-Key Config3: control characters below 0x20 are not typed at all |
+| 3 | `$DATA#7000#` | Clear replacement rules |
+| 4 | `` $DATA#7001\x1D01`# `` | Replace GS with a backtick (`\x1D` is four literal characters) |
+| Recommended, untested | `$LAN#EN`, `$KB#OS0`, `%LKLED#0` | US English layout, Windows host, case normal |
+| Read back | `%KB#SP?`, `$DATA#700A#` | Reply `KB SP=15` at factory speed; `` -` `` when GS becomes a backtick in plain-key mode (`nul` when no rule) |
+| Undo | `$KEY#M0`, `$DATA#7000#` | Alt codes again (factory), no replacement |
 
-**Garbled scans.** When keyboard-wedge speed is too high, scans can arrive with a shifted header (`{)>` instead of `[)>`; this one is repaired automatically), dropped characters, repeated characters or a truncated tail. Lower the scanner's inter-character delay or transmit speed. Rescan whenever a warning says the scan may be garbled or a field could not be located.
+- The scanner keeps one replacement rule; each new rule overwrites the previous one. Re-scan steps 3 and 4 after any other rule.
+- Do not use the slowest speed SP9: it sends a label in ~19-character chunks with 2 s pauses.
+- Long dense Code 128 symbols (~40 characters) do not scan off a monitor; these codes are at most 18 characters and drawn on whole device pixels.
 
 ## Development
 
@@ -153,6 +174,8 @@ The server keeps its data in `.dev/e2e-data` (sqlite) and is prepared idempotent
 Scans come from two places:
 
 - `e2e/recordings/*.json`: real scanner sessions captured in Windows Chrome. Each holds the keystrokes with their timing, the barcode they type, and every browser event Windows logged. `e2e/test_keystroke_replay_fidelity.py` checks that the replay fires exactly those events.
+
+`e2e/test_scanner_setup_tab.py` screenshots every setup barcode at device scale 1, 1.25 and 2 and decodes it with zxing-cpp, which must return its exact content.
 - `keystrokes_typing_barcode()` in `e2e/keystroke_scripts.py`: any barcode string, for example from `inventree_scan_import/tests/barcode_payloads.py`, with a separator mode (Windows Alt code delivered only as keypress, Alt-code glyph inserted, control character inserted, Ctrl chord) and an inter-key delay.
 
 To add a recording, log a scan in Windows Chrome with a page that writes `+Xms keydown key=... code=... mods=...` lines (keydown, keypress, beforeinput, input, keyup), then convert it, replacing order and invoice numbers with same-length dummies:
@@ -169,7 +192,7 @@ To add a recording, log a scan in Windows Chrome with a page that writes `+Xms k
 - `inventree_scan_import/scanner/`: pure-Python decoding with no Django dependency (keyboard-wedge normalization, ISO/IEC 15434 envelope, DigiKey parsing).
 - `inventree_scan_import/api/scan_views.py`: the scan endpoint.
 - `inventree_scan_import/tests/barcode_payloads.py`: real captures from a USB scanner, byte for byte (dropped separators, shifted header, dropped characters, truncated tails), plus separator-intact scans from InvenTree's own supplier barcode tests. Add new misbehaving scans here with a test.
-- `frontend/src/`: the receive page (`ReceivePage.tsx`) and Ctrl-chord capture (`keyboardWedgeCapture.ts`).
+- `frontend/src/`: the receive page (`ReceivePage.tsx`), keyboard-wedge capture (`keyboardWedgeCapture.ts`), the Scanner setup tab (`ScannerSetupTab.tsx`), scanner profiles as data (`scannerSetupProfiles.ts`; add a scanner model there), test-scan diagnosis (`testScanDiagnosis.ts`) and a Code 128 Code Set B encoder (`code128.ts`, `Code128Barcode.tsx`). Unit tests: `cd frontend && npm test`.
 - `e2e/`: Playwright browser tests, keystroke recordings and the CDP keystroke replay.
 
 ## License

@@ -181,6 +181,93 @@ export class ScanCompletionAfterQuietEnter {
   }
 }
 
+export type CompletedKeyboardWedgeScan = {
+  typedText: string;
+  largestGapBetweenArrivingCharactersMilliseconds: number;
+  altKeyPressCount: number;
+};
+
+/**
+ * Makes `input` a scanner capture: Ctrl chords, Alt codes and their glyphs become GS/RS/EOT, printable characters
+ * (backtick included) are left to the browser, and a scan completes after the quiet period following Enter.
+ * Returns the detach function.
+ */
+export function attachKeyboardWedgeCapture(
+  input: HTMLInputElement,
+  onScanCompleted: (scan: CompletedKeyboardWedgeScan) => void,
+): () => void {
+  const altCodeDecoder = new WindowsAltCodeDecoder();
+  let arrivalTimestamps: number[] = [];
+  let altKeyPressCount = 0;
+  const scanCompletion = new ScanCompletionAfterQuietEnter(() => {
+    const typedText = input.value;
+    const gaps = arrivalTimestamps.slice(1).map((timestamp, index) => timestamp - arrivalTimestamps[index]);
+    const completedScan = {
+      typedText,
+      largestGapBetweenArrivingCharactersMilliseconds: Math.max(0, ...gaps),
+      altKeyPressCount,
+    };
+    input.value = '';
+    arrivalTimestamps = [];
+    altKeyPressCount = 0;
+    if (typedText.trim() !== '') onScanCompleted(completedScan);
+  });
+  const contentArrived = () => {
+    arrivalTimestamps.push(performance.now());
+    scanCompletion.contentArrived();
+  };
+  const insertAtCaret = (character: string) => {
+    const caretEnd = input.value.length;
+    input.setRangeText(character, input.selectionStart ?? caretEnd, input.selectionEnd ?? caretEnd, 'end');
+    contentArrived();
+  };
+  const onKeydown = (event: KeyboardEvent) => {
+    altCodeDecoder.observeKeydown(event);
+    if (event.key === 'Alt') altKeyPressCount++;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      scanCompletion.enterPressed();
+      return;
+    }
+    const controlCharacter = controlCharacterForKeydown(event);
+    if (controlCharacter !== null) {
+      event.preventDefault();
+      insertAtCaret(controlCharacter);
+    }
+  };
+  const onKeyup = (event: KeyboardEvent) => {
+    const controlCharacter = altCodeDecoder.observeKeyup(event);
+    if (controlCharacter !== null) insertAtCaret(controlCharacter);
+  };
+  const onKeypress = (event: KeyboardEvent) => {
+    const controlCharacter = controlCharacterForKeypress(event);
+    if (controlCharacter === null) return;
+    event.preventDefault();
+    const verdict = altCodeDecoder.judgeBrowserDeliveredCharacter(controlCharacter);
+    if (verdict.action === 'insert') insertAtCaret(verdict.character);
+  };
+  const onBeforeinput = (event: InputEvent) => {
+    if (event.inputType !== 'insertText' || !event.data) return;
+    const verdict = altCodeDecoder.judgeBrowserDeliveredCharacter(event.data);
+    if (verdict.action === 'let-browser-insert') return;
+    event.preventDefault();
+    if (verdict.action === 'insert') insertAtCaret(verdict.character);
+  };
+  input.addEventListener('keydown', onKeydown);
+  input.addEventListener('keyup', onKeyup);
+  input.addEventListener('keypress', onKeypress);
+  input.addEventListener('beforeinput', onBeforeinput);
+  input.addEventListener('input', contentArrived);
+  return () => {
+    scanCompletion.cancelPendingCompletion();
+    input.removeEventListener('keydown', onKeydown);
+    input.removeEventListener('keyup', onKeyup);
+    input.removeEventListener('keypress', onKeypress);
+    input.removeEventListener('beforeinput', onBeforeinput);
+    input.removeEventListener('input', contentArrived);
+  };
+}
+
 export function isEditableElement(element: Element | null): boolean {
   if (!element) return false;
   if ((element as HTMLElement).isContentEditable) return true;

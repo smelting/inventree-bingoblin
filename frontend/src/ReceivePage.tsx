@@ -8,6 +8,7 @@ import {
   Select,
   Stack,
   Table,
+  Tabs,
   Text,
   TextInput,
   Title,
@@ -15,33 +16,14 @@ import {
 import type { InvenTreePluginContext } from '@inventreedb/ui';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import {
-  ScanCompletionAfterQuietEnter,
-  WindowsAltCodeDecoder,
-  controlCharacterForKeydown,
-  controlCharacterForKeypress,
-  isEditableElement,
-  withControlCharactersVisible,
-} from './keyboardWedgeCapture';
+import { ScannerSetupTab } from './ScannerSetupTab';
+import { attachKeyboardWedgeCapture, isEditableElement, withControlCharactersVisible } from './keyboardWedgeCapture';
+import { SCAN_ENDPOINT, type ScannedLabel, errorMessageFromFailedRequest } from './scanEndpoint';
+import { NETUM_C750_SETUP_PROFILE } from './scannerSetupProfiles';
 
-const SCAN_ENDPOINT = '/plugin/scan-import/scan/';
 const SUPPLIER_CHOICES = ['DigiKey', 'Mouser', 'LCSC'];
-
-type ScannedLabel = {
-  raw_barcode: string;
-  supplier: string;
-  barcode_format: string;
-  supplier_sku: string | null;
-  manufacturer_part_number: string | null;
-  manufacturer_name: string | null;
-  quantity: number | null;
-  lot_code: string | null;
-  date_code: string | null;
-  country_of_origin: string | null;
-  customer_part_number: string | null;
-  data_identifier_fields: { identifier: string; value: string }[];
-  warnings: string[];
-};
+const RECEIVE_TAB = 'receive';
+const SCANNER_SETUP_TAB = 'scanner-setup';
 
 type ScanRequestBody = { barcode: string } | { supplier: string; supplier_sku: string };
 
@@ -61,13 +43,6 @@ const BARCODE_FORMAT_DESCRIPTIONS: Record<string, string> = {
   manual_entry: 'Typed by hand',
 };
 
-function errorMessageFromFailedRequest(error: any): string {
-  const responseData = error?.response?.data;
-  if (responseData?.error) return responseData.error;
-  if (responseData && typeof responseData === 'object') return JSON.stringify(responseData);
-  return error?.message ?? 'The scan request failed.';
-}
-
 function ValueOrAbsent({ value }: { value: string | number | null | undefined }) {
   if (value === null || value === undefined || value === '') {
     return <Text c='dimmed'>not on label</Text>;
@@ -75,8 +50,8 @@ function ValueOrAbsent({ value }: { value: string | number | null | undefined })
   return <Text fw={500}>{value}</Text>;
 }
 
-function DecodedLabelCard({ label }: { label: ScannedLabel }) {
-  const rows: [string, string | number | null][] = [
+function labelFieldRows(label: ScannedLabel): [string, string | number | null][] {
+  return [
     ['Supplier SKU', label.supplier_sku],
     ['Manufacturer part number', label.manufacturer_part_number],
     ['Manufacturer', label.manufacturer_name],
@@ -86,17 +61,72 @@ function DecodedLabelCard({ label }: { label: ScannedLabel }) {
     ['Country of origin', label.country_of_origin],
     ['Customer part number', label.customer_part_number],
   ];
+}
+
+function LabelBadges({ label }: { label: ScannedLabel }) {
+  return (
+    <Group gap='sm'>
+      <Badge size='lg'>{label.supplier}</Badge>
+      <Badge size='lg' variant='light'>
+        {BARCODE_FORMAT_DESCRIPTIONS[label.barcode_format] ?? label.barcode_format}
+      </Badge>
+    </Group>
+  );
+}
+
+/** The first warning says to rescan; the fields are shown only struck through, behind a disclosure. */
+function GarbledLabelCard({ label, typedText }: { label: ScannedLabel; typedText: string }) {
+  const [rescanWarning, ...otherWarnings] = label.warnings;
+  return (
+    <Stack gap='sm' data-scan-is-garbled='true'>
+      <Alert color='red' variant='filled' title='Garbled scan — rescan this label'>
+        {rescanWarning ?? 'The scanner garbled this label; nothing from it is used.'}
+      </Alert>
+      <details>
+        <summary>
+          <Text component='span' c='dimmed'>
+            Fields read from the garbled scan: unreliable, not used
+          </Text>
+        </summary>
+        <Stack gap='xs' mt='xs'>
+          <LabelBadges label={label} />
+          <Table withRowBorders={false} verticalSpacing={2}>
+            <Table.Tbody>
+              {labelFieldRows(label).map(([fieldName, value]) => (
+                <Table.Tr key={fieldName}>
+                  <Table.Td w={220}>
+                    <Text c='dimmed'>{fieldName}</Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text c='dimmed' td='line-through'>
+                      {value === null || value === '' ? '—' : value}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+          {otherWarnings.map((warning) => (
+            <Text key={warning} size='sm' c='dimmed'>
+              {warning}
+            </Text>
+          ))}
+        </Stack>
+      </details>
+      <Code block>{withControlCharactersVisible(typedText)}</Code>
+    </Stack>
+  );
+}
+
+/** The raw scan block shows the text as typed (a backtick stays a backtick), not the server's normalized form. */
+function DecodedLabelCard({ label, typedText }: { label: ScannedLabel; typedText: string }) {
+  if (label.scan_is_garbled) return <GarbledLabelCard label={label} typedText={typedText} />;
   return (
     <Stack gap='sm'>
-      <Group gap='sm'>
-        <Badge size='lg'>{label.supplier}</Badge>
-        <Badge size='lg' variant='light'>
-          {BARCODE_FORMAT_DESCRIPTIONS[label.barcode_format] ?? label.barcode_format}
-        </Badge>
-      </Group>
+      <LabelBadges label={label} />
       <Table withRowBorders={false} verticalSpacing={4}>
         <Table.Tbody>
-          {rows.map(([fieldName, value]) => (
+          {labelFieldRows(label).map(([fieldName, value]) => (
             <Table.Tr key={fieldName}>
               <Table.Td w={220}>
                 <Text c='dimmed'>{fieldName}</Text>
@@ -113,7 +143,7 @@ function DecodedLabelCard({ label }: { label: ScannedLabel }) {
           {warning}
         </Alert>
       ))}
-      <Code block>{withControlCharactersVisible(label.raw_barcode)}</Code>
+      <Code block>{withControlCharactersVisible(typedText)}</Code>
     </Stack>
   );
 }
@@ -132,19 +162,20 @@ function ScanAttemptCard({ attempt }: { attempt: ScanAttempt }) {
       </Alert>
     );
   }
-  return <DecodedLabelCard label={attempt.label!} />;
+  return <DecodedLabelCard label={attempt.label!} typedText={attempt.typedText} />;
 }
 
 function attemptSummary(attempt: ScanAttempt): string {
   if (attempt.state === 'waiting') return 'decoding';
   if (attempt.state === 'failed') return attempt.errorMessage ?? 'failed';
   const label = attempt.label!;
+  if (label.scan_is_garbled) return 'Garbled scan, rescan this label';
   return [label.supplier, label.supplier_sku, label.manufacturer_part_number, label.quantity]
     .filter((part) => part !== null && part !== undefined)
     .join(' · ');
 }
 
-function ReceivePage({ context }: { context: InvenTreePluginContext }) {
+function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; isActive: boolean }) {
   const scanInputRef = useRef<HTMLInputElement>(null);
   const nextAttemptId = useRef(1);
   const [attempts, setAttempts] = useState<ScanAttempt[]>([]);
@@ -184,6 +215,7 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
   }, [attempts, context.api]);
 
   useEffect(() => {
+    if (!isActive) return;
     focusScanInput();
     const redirectStrayTypingToScanInput = (event: KeyboardEvent) => {
       if (isEditableElement(document.activeElement)) return;
@@ -191,72 +223,14 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
     };
     window.addEventListener('keydown', redirectStrayTypingToScanInput, true);
     return () => window.removeEventListener('keydown', redirectStrayTypingToScanInput, true);
-  }, [focusScanInput]);
+  }, [focusScanInput, isActive]);
 
   useEffect(() => {
     const scanInput = scanInputRef.current;
     if (!scanInput) return;
-    const altCodeDecoder = new WindowsAltCodeDecoder();
-    const scanCompletion = new ScanCompletionAfterQuietEnter(() => {
-      const scannedText = scanInput.value;
-      scanInput.value = '';
-      if (scannedText.trim() !== '') enqueueScan(scannedText, { barcode: scannedText });
-    });
-    const insertAtCaret = (character: string) => {
-      const caretEnd = scanInput.value.length;
-      scanInput.setRangeText(
-        character,
-        scanInput.selectionStart ?? caretEnd,
-        scanInput.selectionEnd ?? caretEnd,
-        'end',
-      );
-      scanCompletion.contentArrived();
-    };
-    const onKeydown = (event: KeyboardEvent) => {
-      altCodeDecoder.observeKeydown(event);
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        scanCompletion.enterPressed();
-        return;
-      }
-      const controlCharacter = controlCharacterForKeydown(event);
-      if (controlCharacter !== null) {
-        event.preventDefault();
-        insertAtCaret(controlCharacter);
-      }
-    };
-    const onKeyup = (event: KeyboardEvent) => {
-      const controlCharacter = altCodeDecoder.observeKeyup(event);
-      if (controlCharacter !== null) insertAtCaret(controlCharacter);
-    };
-    const onKeypress = (event: KeyboardEvent) => {
-      const controlCharacter = controlCharacterForKeypress(event);
-      if (controlCharacter === null) return;
-      event.preventDefault();
-      const verdict = altCodeDecoder.judgeBrowserDeliveredCharacter(controlCharacter);
-      if (verdict.action === 'insert') insertAtCaret(verdict.character);
-    };
-    const onBeforeinput = (event: InputEvent) => {
-      if (event.inputType !== 'insertText' || !event.data) return;
-      const verdict = altCodeDecoder.judgeBrowserDeliveredCharacter(event.data);
-      if (verdict.action === 'let-browser-insert') return;
-      event.preventDefault();
-      if (verdict.action === 'insert') insertAtCaret(verdict.character);
-    };
-    const onInput = () => scanCompletion.contentArrived();
-    scanInput.addEventListener('keydown', onKeydown);
-    scanInput.addEventListener('keyup', onKeyup);
-    scanInput.addEventListener('keypress', onKeypress);
-    scanInput.addEventListener('beforeinput', onBeforeinput);
-    scanInput.addEventListener('input', onInput);
-    return () => {
-      scanCompletion.cancelPendingCompletion();
-      scanInput.removeEventListener('keydown', onKeydown);
-      scanInput.removeEventListener('keyup', onKeyup);
-      scanInput.removeEventListener('keypress', onKeypress);
-      scanInput.removeEventListener('beforeinput', onBeforeinput);
-      scanInput.removeEventListener('input', onInput);
-    };
+    return attachKeyboardWedgeCapture(scanInput, ({ typedText }) =>
+      enqueueScan(typedText, { barcode: typedText }),
+    );
   }, [enqueueScan]);
 
   const submitManualEntry = () => {
@@ -269,8 +243,7 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
   const [latestAttempt, ...earlierAttempts] = attempts;
 
   return (
-    <Stack gap='md' p='md' maw={1000}>
-      <Title order={2}>Scan &amp; Receive</Title>
+    <Stack gap='md' pt='md'>
       <TextInput
         ref={scanInputRef}
         size='xl'
@@ -278,7 +251,7 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
         placeholder='Scanner input lands here'
         onBlur={() =>
           window.setTimeout(() => {
-            if (document.activeElement === document.body) focusScanInput();
+            if (isActive && document.activeElement === document.body) focusScanInput();
           }, 0)
         }
         autoComplete='off'
@@ -324,7 +297,7 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
               {earlierAttempts.map((attempt) => (
                 <Table.Tr key={attempt.attemptId}>
                   <Table.Td w={40}>{attempt.attemptId}</Table.Td>
-                  <Table.Td c={attempt.state === 'failed' ? 'red' : undefined}>
+                  <Table.Td c={attempt.state === 'failed' || attempt.label?.scan_is_garbled ? 'red' : undefined}>
                     {attemptSummary(attempt)}
                   </Table.Td>
                 </Table.Tr>
@@ -333,6 +306,31 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
           </Table>
         </Paper>
       )}
+    </Stack>
+  );
+}
+
+function ReceivePage({ context }: { context: InvenTreePluginContext }) {
+  const [activeTab, setActiveTab] = useState<string | null>(RECEIVE_TAB);
+  return (
+    <Stack gap='md' p='md' maw={1000}>
+      <Title order={2}>Scan &amp; Receive</Title>
+      <Tabs value={activeTab} onChange={setActiveTab}>
+        <Tabs.List>
+          <Tabs.Tab value={RECEIVE_TAB}>Receive</Tabs.Tab>
+          <Tabs.Tab value={SCANNER_SETUP_TAB}>Scanner setup</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value={RECEIVE_TAB}>
+          <ReceiveTab context={context} isActive={activeTab === RECEIVE_TAB} />
+        </Tabs.Panel>
+        <Tabs.Panel value={SCANNER_SETUP_TAB}>
+          <ScannerSetupTab
+            context={context}
+            profile={NETUM_C750_SETUP_PROFILE}
+            isActive={activeTab === SCANNER_SETUP_TAB}
+          />
+        </Tabs.Panel>
+      </Tabs>
     </Stack>
   );
 }

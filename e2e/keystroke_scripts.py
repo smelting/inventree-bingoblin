@@ -394,3 +394,22 @@ def keystrokes_typing_barcode(
 
 def keystrokes_typed_by_hand(text: str, inter_key_delay_ms: float = 80.0) -> list[Keystroke]:
     return keystrokes_typing_barcode(text, inter_key_delay_ms=inter_key_delay_ms)
+
+
+NETUM_C750_FACTORY_SPEED_INTER_KEY_DELAY_MS = 4.0
+
+
+def text_typed_by_plain_key_scanner_replacing_gs_with_backtick(datamatrix_content: str) -> str:
+    """A scanner in plain-key mode (NETUM C750 $KEY#M3) drops every C0 control character; its one replacement rule
+    turns GS into a backtick first, so only RS and EOT vanish."""
+    with_backticks = datamatrix_content.replace('\x1d', '`')
+    return ''.join(character for character in with_backticks if ord(character) >= 0x20 or character in SCAN_TERMINATING_CHARACTERS)
+
+
+def keystrokes_typed_by_plain_key_scanner_replacing_gs_with_backtick(
+    datamatrix_content: str, inter_key_delay_ms: float = NETUM_C750_FACTORY_SPEED_INTER_KEY_DELAY_MS
+) -> list[Keystroke]:
+    """No Alt, no Ctrl: only printable keys (backtick is the Backquote key) and the Enter suffix."""
+    return keystrokes_typing_barcode(
+        text_typed_by_plain_key_scanner_replacing_gs_with_backtick(datamatrix_content), inter_key_delay_ms=inter_key_delay_ms
+    )

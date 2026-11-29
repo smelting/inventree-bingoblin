@@ -13,6 +13,8 @@ RECEIVE_PAGE_PATH = '/web/plugin/scan-import/receive'
 SCAN_ENDPOINT_PATH = '/plugin/scan-import/scan/'
 SCAN_INPUT_ACCESSIBLE_NAME = re.compile(r'^\s*scan', re.IGNORECASE)
 MANUAL_SKU_INPUT_ACCESSIBLE_NAME = re.compile(r'supplier part number', re.IGNORECASE)
+SCANNER_REPLY_INPUT_ACCESSIBLE_NAME = re.compile(r'reply from the scanner', re.IGNORECASE)
+TEST_SCAN_INPUT_ACCESSIBLE_NAME = re.compile(r'test scan of a digikey', re.IGNORECASE)
 QUIET_PERIOD_PROVING_NO_FURTHER_SCAN_SECONDS = 1.0
 CPU_THROTTLING_RATE = float(os.environ.get('BROWSER_TEST_CPU_THROTTLING_RATE', '1'))
 
@@ -83,6 +85,38 @@ class ReceivePageDriver:
     @property
     def manual_sku_input(self):
         return self.page.get_by_role('textbox', name=MANUAL_SKU_INPUT_ACCESSIBLE_NAME).first
+
+    def open_tab(self, tab_name: str) -> None:
+        self.page.get_by_role('tab', name=tab_name, exact=True).click()
+        self.page.wait_for_function('document.activeElement && document.activeElement.tagName === "INPUT"', timeout=10_000)
+
+    def open_scanner_setup_tab(self) -> None:
+        self.open_tab('Scanner setup')
+        self.scanner_reply_input.wait_for(state='visible', timeout=10_000)
+
+    @property
+    def scanner_reply_input(self):
+        return self.page.get_by_role('textbox', name=SCANNER_REPLY_INPUT_ACCESSIBLE_NAME)
+
+    @property
+    def test_scan_input(self):
+        return self.page.get_by_role('textbox', name=TEST_SCAN_INPUT_ACCESSIBLE_NAME)
+
+    @property
+    def rendered_barcodes(self):
+        return self.page.locator('svg[data-code128-content]:visible')
+
+    def judged_scanner_reply_outcomes(self) -> list[str]:
+        """Newest reply first, as the page lists them: pass, fail or unknown."""
+        return self.page.locator('[data-scanner-reply-outcome]').evaluate_all(
+            'rows => rows.map(row => row.dataset.scannerReplyOutcome)'
+        )
+
+    def wait_for_test_scan_verdict(self, timeout_ms: float = 15_000) -> str:
+        """usable, or the problem the page diagnosed."""
+        verdict = self.page.locator('[data-test-scan-verdict]')
+        verdict.wait_for(state='visible', timeout=timeout_ms)
+        return verdict.get_attribute('data-test-scan-verdict')
 
     def record_scan_exchange(self, response) -> None:
         if not is_scan_request(response.request):
