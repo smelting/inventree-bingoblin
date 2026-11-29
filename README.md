@@ -37,37 +37,50 @@ The decode endpoint is `POST /plugin/scan-import/scan/` (authenticated users onl
 
 ## Installation (Docker)
 
-Requires InvenTree 1.7.0 or later. The frontend bundle is prebuilt into `inventree_scan_import/static`, so no Node is needed.
+Requires InvenTree 1.7.0 or later, with `INVENTREE_PLUGINS_ENABLED=True` in the container environment. The frontend bundle is prebuilt into `inventree_scan_import/static`, so no Node is needed.
 
-1. Add the package to `plugins.txt` in the InvenTree data volume (the directory holding `config.yaml`). Either form works:
+### Option A: from the InvenTree plugin menu
+
+1. Sign in as a superuser. Open **Admin Center > Plugins** and click the **Install Plugin** button above the plugin table.
+2. Fill in:
+
+   | Field | Value |
+   |---|---|
+   | Package Name | `inventree-scan-import` |
+   | Source URL | `git+https://github.com/smelting/inventree-scan-import.git` |
+   | Version | leave empty |
+
+   The Source URL must start with `git+https://`. A plain `https://` URL is treated as a package index, not a git repository, and the install fails.
+3. Tick **Confirm plugin installation** and click **Install**. InvenTree installs the package with pip, records it in `plugins.txt`, reloads plugins and collects the plugin's static files.
+4. Keep **Check Plugins on Startup** enabled in **Admin Center > Plugin settings**. The container's Python environment is rebuilt on every start, and this setting reinstalls everything in `plugins.txt`.
+
+Install from the menu fails with "plugin installation is disabled" when `INVENTREE_PLUGIN_NOINSTALL` is set, or when plugins are not enabled; use option B in that case.
+
+### Option B: through `plugins.txt`
+
+1. Add one line to `plugins.txt` in the InvenTree data volume (the directory holding `config.yaml`):
 
    ```text
-   # from git
-   inventree-scan-import @ git+https://<your-git-host>/inventree-scan-import.git
-
-   # or from a built wheel placed in the data volume
-   /home/inventree/data/inventree_scan_import-0.1.0-py3-none-any.whl
+   inventree-scan-import @ git+https://github.com/smelting/inventree-scan-import.git
    ```
 
-2. Enable plugin support in the container environment:
-
-   ```text
-   INVENTREE_PLUGINS_ENABLED=True
-   ```
-
-3. Restart the containers (server and worker). In containers the plugin virtual environment is ephemeral, so keep **Check Plugins on Startup** enabled in the plugin settings; it reinstalls `plugins.txt` on every start. To install immediately instead:
+   A built wheel placed in the data volume also works, for example `/home/inventree/data/inventree_scan_import-0.1.0-py3-none-any.whl`.
+2. Restart the server and worker containers with **Check Plugins on Startup** enabled, or install immediately:
 
    ```bash
    docker compose run --rm inventree-server invoke plugins
    ```
 
-   The InvenTree docs do not require `invoke static` for plugin installs. If the page does not load its script after an upgrade, run `invoke static` in the server container.
+   If the page does not load its script after an upgrade, run `invoke static` in the server container.
 
-4. In **Admin Center > Plugin settings** enable:
+### Then, for either option
+
+1. In **Admin Center > Plugin settings** enable:
    - Enable URL integration (`ENABLE_PLUGINS_URL`)
    - Enable interface integration (`ENABLE_PLUGINS_INTERFACE`)
+2. In **Admin Center > Plugins**, find "Scan & Import" and activate it, then reload the web page. "Scan & Receive" appears in the navigation.
 
-5. In **Admin Center > Plugins**, find "Scan & Import" and activate it, then reload the web page. "Scan & Receive" appears in the navigation.
+To pin a version instead of tracking `main`, append a tag or commit hash to the URL, for example `git+https://github.com/smelting/inventree-scan-import.git@v0.1.0`.
 
 ## Scanner setup
 
