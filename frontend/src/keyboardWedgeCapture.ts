@@ -1,6 +1,7 @@
 /**
- * A HID-keyboard scanner can only send GS/RS/EOT as Ctrl chords (Ctrl+] = GS, Ctrl+^ = RS, Ctrl+D = EOT).
- * The browser never puts those into an input's value, so they are recovered from keydown here.
+ * A HID-keyboard scanner types GS/RS/EOT either as Ctrl chords (Ctrl+] = GS, Ctrl+^ = RS, Ctrl+D = EOT) or as
+ * Windows Alt codes (Alt + Numpad 0 2 9). Browsers never put those into an input's value on their own:
+ * Ctrl chords only show up in keydown, and Chrome on Windows delivers an Alt code only as a keypress.
  */
 const CONTROL_CHARACTER_BY_CTRL_CHORD_KEY: Record<string, string> = {
   ']': '\x1d',
@@ -10,19 +11,182 @@ const CONTROL_CHARACTER_BY_CTRL_CHORD_KEY: Record<string, string> = {
   D: '\x04',
 };
 
+const CARRIAGE_RETURN_CHAR_CODE = 13;
+const FIRST_PRINTABLE_CHAR_CODE = 0x20;
+
+export const SCAN_COMPLETES_AFTER_QUIET_MILLISECONDS_FOLLOWING_ENTER = 100;
+
 export function controlCharacterForKeydown(event: {
   key: string;
   ctrlKey: boolean;
   altKey: boolean;
   metaKey: boolean;
 }): string | null {
-  if (event.key.length === 1 && event.key.charCodeAt(0) < 0x20) {
+  if (event.key.length === 1 && event.key.charCodeAt(0) < FIRST_PRINTABLE_CHAR_CODE) {
     return event.key;
   }
   if (!event.ctrlKey || event.altKey || event.metaKey) {
     return null;
   }
   return CONTROL_CHARACTER_BY_CTRL_CHORD_KEY[event.key] ?? null;
+}
+
+/** React drops keypress events below charCode 32, so this is fed from a native listener. Enter is left alone. */
+export function controlCharacterForKeypress(event: { charCode: number }): string | null {
+  const charCode = event.charCode;
+  if (charCode <= 0 || charCode >= FIRST_PRINTABLE_CHAR_CODE || charCode === CARRIAGE_RETURN_CHAR_CODE) {
+    return null;
+  }
+  return String.fromCharCode(charCode);
+}
+
+const CONTROL_CHARACTER_BY_WINDOWS_ALT_CODE_GLYPH: Record<string, string> = {
+  '↔': '\x1d',
+  '▲': '\x1e',
+  '♦': '\x04',
+};
+
+const NUMPAD_DIGIT_CODE = /^Numpad([0-9])$/;
+
+const KEYS_THAT_DO_NOT_INTERRUPT_AN_ALT_CODE = new Set(['Shift', 'Control', 'Meta', 'NumLock', 'CapsLock']);
+
+type KeyEventFacts = { key: string; code: string; altKey: boolean };
+
+export type BrowserDeliveredCharacterVerdict =
+  | { action: 'insert'; character: string }
+  | { action: 'swallow' }
+  | { action: 'let-browser-insert' };
+
+/**
+ * Decodes Alt+Numpad sequences from keydown/keyup for browsers that deliver no keypress, without double insertion
+ * on browsers that do. A copy the browser delivers itself (keypress, or beforeinput of the control character or
+ * its glyph) while Alt is still held wins, and the Alt release then emits nothing. When the Alt release emits
+ * first, the browser's copy that follows before the next real keystroke is swallowed.
+ */
+export class WindowsAltCodeDecoder {
+  private digitsTypedWhileAltHeld: string | null = null;
+  private browserAlreadyDeliveredThisAltCode = false;
+  private emittedCharacterAwaitingBrowserCopy: string | null = null;
+
+  observeKeydown(event: KeyEventFacts): void {
+    if (KEYS_THAT_DO_NOT_INTERRUPT_AN_ALT_CODE.has(event.key)) {
+      return;
+    }
+    this.emittedCharacterAwaitingBrowserCopy = null;
+    if (event.key === 'Alt') {
+      this.digitsTypedWhileAltHeld = '';
+      this.browserAlreadyDeliveredThisAltCode = false;
+      return;
+    }
+    const numpadDigit = NUMPAD_DIGIT_CODE.exec(event.code);
+    if (event.altKey && numpadDigit) {
+      this.digitsTypedWhileAltHeld = (this.digitsTypedWhileAltHeld ?? '') + numpadDigit[1];
+      return;
+    }
+    this.digitsTypedWhileAltHeld = null;
+  }
+
+  /** The control character to insert as Alt is released; null when there is none or the browser already sent it. */
+  observeKeyup(event: KeyEventFacts): string | null {
+    if (event.key !== 'Alt') {
+      return null;
+    }
+    const digits = this.digitsTypedWhileAltHeld;
+    const browserAlreadyDelivered = this.browserAlreadyDeliveredThisAltCode;
+    this.digitsTypedWhileAltHeld = null;
+    this.browserAlreadyDeliveredThisAltCode = false;
+    if (!digits || browserAlreadyDelivered) {
+      return null;
+    }
+    const altCodeValue = Number.parseInt(digits, 10) % 256;
+    if (altCodeValue <= 0 || altCodeValue >= FIRST_PRINTABLE_CHAR_CODE) {
+      return null;
+    }
+    const controlCharacter = String.fromCharCode(altCodeValue);
+    this.emittedCharacterAwaitingBrowserCopy = controlCharacter;
+    return controlCharacter;
+  }
+
+  /** For a character arriving by keypress or beforeinput; a glyph only counts as a control character inside an Alt code. */
+  judgeBrowserDeliveredCharacter(character: string): BrowserDeliveredCharacterVerdict {
+    const withinAltCode =
+      this.digitsTypedWhileAltHeld !== null || this.emittedCharacterAwaitingBrowserCopy !== null;
+    const controlCharacterFromGlyph = withinAltCode
+      ? CONTROL_CHARACTER_BY_WINDOWS_ALT_CODE_GLYPH[character]
+      : undefined;
+    const controlCharacter =
+      controlCharacterFromGlyph ??
+      (character.length === 1 && character.charCodeAt(0) < FIRST_PRINTABLE_CHAR_CODE ? character : null);
+    if (controlCharacter === null) {
+      return { action: 'let-browser-insert' };
+    }
+    if (this.emittedCharacterAwaitingBrowserCopy === controlCharacter) {
+      this.emittedCharacterAwaitingBrowserCopy = null;
+      return { action: 'swallow' };
+    }
+    if (this.digitsTypedWhileAltHeld !== null) {
+      this.browserAlreadyDeliveredThisAltCode = true;
+    }
+    return { action: 'insert', character: controlCharacter };
+  }
+}
+
+export type TimerFunctions = {
+  setTimeout: (callback: () => void, milliseconds: number) => unknown;
+  clearTimeout: (handle: unknown) => void;
+};
+
+const BROWSER_TIMERS: TimerFunctions = {
+  setTimeout: (callback, milliseconds) => globalThis.setTimeout(callback, milliseconds),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+/**
+ * Enter only completes a scan once nothing more is typed for the quiet period, so a CR inside a scanner burst
+ * does not split the scan in two; content arriving during the quiet period cancels that Enter.
+ */
+export class ScanCompletionAfterQuietEnter {
+  private readonly completeScan: () => void;
+  private readonly quietMilliseconds: number;
+  private readonly timers: TimerFunctions;
+  private pendingCompletionTimer: unknown = null;
+
+  constructor(
+    completeScan: () => void,
+    quietMilliseconds = SCAN_COMPLETES_AFTER_QUIET_MILLISECONDS_FOLLOWING_ENTER,
+    timers: TimerFunctions = BROWSER_TIMERS,
+  ) {
+    this.completeScan = completeScan;
+    this.quietMilliseconds = quietMilliseconds;
+    this.timers = timers;
+  }
+
+  enterPressed(): void {
+    this.cancelPendingCompletion();
+    this.pendingCompletionTimer = this.timers.setTimeout(() => {
+      this.pendingCompletionTimer = null;
+      this.completeScan();
+    }, this.quietMilliseconds);
+  }
+
+  contentArrived(): void {
+    this.cancelPendingCompletion();
+  }
+
+  cancelPendingCompletion(): void {
+    if (this.pendingCompletionTimer !== null) {
+      this.timers.clearTimeout(this.pendingCompletionTimer);
+      this.pendingCompletionTimer = null;
+    }
+  }
+}
+
+export function isEditableElement(element: Element | null): boolean {
+  if (!element) return false;
+  if ((element as HTMLElement).isContentEditable) return true;
+  const tagName = element.tagName;
+  if (tagName === 'TEXTAREA' || tagName === 'SELECT') return true;
+  return tagName === 'INPUT' && !(element as HTMLInputElement).readOnly;
 }
 
 const VISIBLE_NAME_BY_CONTROL_CHARACTER: Record<string, string> = {

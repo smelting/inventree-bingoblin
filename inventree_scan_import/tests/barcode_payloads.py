@@ -1,7 +1,9 @@
 """Barcode payloads for tests.
 
-SITE_* were captured on this site's USB scanner (HID keyboard mode), byte for byte as typed. That scanner drops
-GS/RS/EOT, sometimes types the header shifted ('{)>'), and occasionally garbles or truncates a long DataMatrix.
+SITE_* were captured on this site's USB scanner (HID keyboard mode), byte for byte as typed. It sends GS/RS/EOT as
+Windows Alt codes, which Chrome on Windows silently drops from an input's value; it sometimes types the header
+shifted ('{)>') and occasionally garbles or truncates a long DataMatrix.
+SITE_DIGIKEY_RMCF_51R0_WITH_SEPARATORS is a raw evdev capture; its _AS_CHROME_TYPED twin is what reached the input.
 INVENTREE_* are scans with separators intact, from InvenTree's own supplier barcode tests (order numbers anonymised).
 """
 
@@ -78,6 +80,33 @@ SITE_ROHM_ESR10_FIELDS = (
 
 SITE_ROHM_ESR10_WITH_SEPARATORS_RESTORED = (
     '[)>' + RS + '06' + GS + GS.join(SITE_ROHM_ESR10_FIELDS) + RS + EOT
+)
+
+SITE_DIGIKEY_RMCF_51R0_FIELDS = (
+    'P738-RMCF0805FT51R0CT-ND',
+    '1PRMCF0805FT51R0',
+    '30P738-RMCF0805FT51R0CT-ND',
+    'K',
+    '1K10000001',
+    '10K200000002',
+    '9D2222',
+    '1TR182005010R',
+    '11K1',
+    '4LCN',
+    'Q100',
+    '11ZPICK',
+    '12Z1000008',
+    '13Z999999',
+    '20Z' + '0' * 63,
+)
+
+SITE_DIGIKEY_RMCF_51R0_WITH_SEPARATORS = (
+    '[)>' + RS + '06' + GS + GS.join(SITE_DIGIKEY_RMCF_51R0_FIELDS) + RS + EOT
+)
+
+SITE_DIGIKEY_RMCF_51R0_AS_CHROME_TYPED = (
+    '[)>06P738-RMCF0805FT51R0CT-ND1PRMCF0805FT51R030P738-RMCF0805FT51R0CT-NDK1K1000000110K2000000029D2222'
+    '1TR182005010R11K14LCNQ10011ZPICK12Z100000813Z99999920Z' + '0' * 63
 )
 
 INVENTREE_DIGIKEY_LM358 = (

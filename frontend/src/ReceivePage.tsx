@@ -15,7 +15,14 @@ import {
 import type { InvenTreePluginContext } from '@inventreedb/ui';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { controlCharacterForKeydown, withControlCharactersVisible } from './keyboardWedgeCapture';
+import {
+  ScanCompletionAfterQuietEnter,
+  WindowsAltCodeDecoder,
+  controlCharacterForKeydown,
+  controlCharacterForKeypress,
+  isEditableElement,
+  withControlCharactersVisible,
+} from './keyboardWedgeCapture';
 
 const SCAN_ENDPOINT = '/plugin/scan-import/scan/';
 const SUPPLIER_CHOICES = ['DigiKey', 'Mouser', 'LCSC'];
@@ -140,7 +147,6 @@ function attemptSummary(attempt: ScanAttempt): string {
 function ReceivePage({ context }: { context: InvenTreePluginContext }) {
   const scanInputRef = useRef<HTMLInputElement>(null);
   const nextAttemptId = useRef(1);
-  const [typedScan, setTypedScan] = useState('');
   const [attempts, setAttempts] = useState<ScanAttempt[]>([]);
   const [manualSupplier, setManualSupplier] = useState<string | null>('DigiKey');
   const [manualSku, setManualSku] = useState('');
@@ -180,31 +186,78 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
   useEffect(() => {
     focusScanInput();
     const redirectStrayTypingToScanInput = (event: KeyboardEvent) => {
-      const focusedElement = document.activeElement;
-      const nothingEditableFocused =
-        !focusedElement || focusedElement === document.body || focusedElement.tagName === 'BUTTON';
-      if (nothingEditableFocused && event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
-        focusScanInput();
-      }
+      if (isEditableElement(document.activeElement)) return;
+      if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) focusScanInput();
     };
     window.addEventListener('keydown', redirectStrayTypingToScanInput, true);
     return () => window.removeEventListener('keydown', redirectStrayTypingToScanInput, true);
   }, [focusScanInput]);
 
-  const handleScanKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') {
+  useEffect(() => {
+    const scanInput = scanInputRef.current;
+    if (!scanInput) return;
+    const altCodeDecoder = new WindowsAltCodeDecoder();
+    const scanCompletion = new ScanCompletionAfterQuietEnter(() => {
+      const scannedText = scanInput.value;
+      scanInput.value = '';
+      if (scannedText.trim() !== '') enqueueScan(scannedText, { barcode: scannedText });
+    });
+    const insertAtCaret = (character: string) => {
+      const caretEnd = scanInput.value.length;
+      scanInput.setRangeText(
+        character,
+        scanInput.selectionStart ?? caretEnd,
+        scanInput.selectionEnd ?? caretEnd,
+        'end',
+      );
+      scanCompletion.contentArrived();
+    };
+    const onKeydown = (event: KeyboardEvent) => {
+      altCodeDecoder.observeKeydown(event);
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        scanCompletion.enterPressed();
+        return;
+      }
+      const controlCharacter = controlCharacterForKeydown(event);
+      if (controlCharacter !== null) {
+        event.preventDefault();
+        insertAtCaret(controlCharacter);
+      }
+    };
+    const onKeyup = (event: KeyboardEvent) => {
+      const controlCharacter = altCodeDecoder.observeKeyup(event);
+      if (controlCharacter !== null) insertAtCaret(controlCharacter);
+    };
+    const onKeypress = (event: KeyboardEvent) => {
+      const controlCharacter = controlCharacterForKeypress(event);
+      if (controlCharacter === null) return;
       event.preventDefault();
-      if (typedScan.trim() === '') return;
-      enqueueScan(typedScan, { barcode: typedScan });
-      setTypedScan('');
-      return;
-    }
-    const controlCharacter = controlCharacterForKeydown(event);
-    if (controlCharacter !== null) {
+      const verdict = altCodeDecoder.judgeBrowserDeliveredCharacter(controlCharacter);
+      if (verdict.action === 'insert') insertAtCaret(verdict.character);
+    };
+    const onBeforeinput = (event: InputEvent) => {
+      if (event.inputType !== 'insertText' || !event.data) return;
+      const verdict = altCodeDecoder.judgeBrowserDeliveredCharacter(event.data);
+      if (verdict.action === 'let-browser-insert') return;
       event.preventDefault();
-      setTypedScan((previous) => previous + controlCharacter);
-    }
-  };
+      if (verdict.action === 'insert') insertAtCaret(verdict.character);
+    };
+    const onInput = () => scanCompletion.contentArrived();
+    scanInput.addEventListener('keydown', onKeydown);
+    scanInput.addEventListener('keyup', onKeyup);
+    scanInput.addEventListener('keypress', onKeypress);
+    scanInput.addEventListener('beforeinput', onBeforeinput);
+    scanInput.addEventListener('input', onInput);
+    return () => {
+      scanCompletion.cancelPendingCompletion();
+      scanInput.removeEventListener('keydown', onKeydown);
+      scanInput.removeEventListener('keyup', onKeyup);
+      scanInput.removeEventListener('keypress', onKeypress);
+      scanInput.removeEventListener('beforeinput', onBeforeinput);
+      scanInput.removeEventListener('input', onInput);
+    };
+  }, [enqueueScan]);
 
   const submitManualEntry = () => {
     if (!manualSupplier || manualSku.trim() === '') return;
@@ -223,9 +276,6 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
         size='xl'
         label='Scan a component bag'
         placeholder='Scanner input lands here'
-        value={typedScan}
-        onChange={(event) => setTypedScan(event.currentTarget.value)}
-        onKeyDown={handleScanKeyDown}
         onBlur={() =>
           window.setTimeout(() => {
             if (document.activeElement === document.body) focusScanInput();

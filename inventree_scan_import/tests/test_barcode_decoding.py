@@ -39,6 +39,9 @@ class SiteCapturedDigiKeyScansTest(unittest.TestCase):
         payloads.SITE_DIGIKEY_KEMET_C1206: (
             '399-16441-1-ND', 'C1206X224K1RACAUTO', 40, '2423', '242302065', 'MX'
         ),
+        payloads.SITE_DIGIKEY_RMCF_51R0_AS_CHROME_TYPED: (
+            '738-RMCF0805FT51R0CT-ND', 'RMCF0805FT51R0', 100, '2222', 'R182005010R', 'CN'
+        ),
     }
 
     def test_every_intact_capture(self):
@@ -122,6 +125,22 @@ class DigiKeyDataMatrixWithSeparatorsTest(unittest.TestCase):
         self.assertEqual(label.supplier_sales_order, '10000005')
         self.assertEqual(label.supplier_invoice, '200000006')
         self.assertIsNone(label.customer_purchase_order)
+        self.assertEqual(label.warnings, ())
+
+    def test_raw_scanner_capture_with_alt_code_separators(self):
+        label = decode_scanned_barcode(payloads.SITE_DIGIKEY_RMCF_51R0_WITH_SEPARATORS + '\r')
+        self.assertEqual(label.supplier, Supplier.DIGIKEY)
+        self.assertEqual(label.barcode_format, BarcodeFormat.ISO15434_WITH_SEPARATORS)
+        self.assertEqual(label.supplier_sku, '738-RMCF0805FT51R0CT-ND')
+        self.assertEqual(label.manufacturer_part_number, 'RMCF0805FT51R0')
+        self.assertIsNone(label.customer_part_number)
+        self.assertEqual(label.quantity, 100)
+        self.assertEqual(label.date_code, '2222')
+        self.assertEqual(label.lot_code, 'R182005010R')
+        self.assertEqual(label.country_of_origin, 'CN')
+        self.assertEqual(label.supplier_sales_order, '10000001')
+        self.assertEqual(label.supplier_invoice, '200000002')
+        self.assertEqual(label.data_identifier_fields[-1].value, '0' * 63)
         self.assertEqual(label.warnings, ())
 
     def test_inventree_capture_with_p_and_1p(self):

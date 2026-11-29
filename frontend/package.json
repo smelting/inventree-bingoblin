@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc -b && vite build --emptyOutDir",
-    "dev": "vite --config vite.dev.config.ts --host"
+    "dev": "vite --config vite.dev.config.ts --host",
+    "test": "node --test test/*.test.ts"
   },
   "dependencies": {
     "@inventreedb/ui": "~1.7.0",
