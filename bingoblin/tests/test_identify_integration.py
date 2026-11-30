@@ -1,8 +1,13 @@
 """Runs only inside InvenTree's test runner: /identify/ and remembered manufacturers against real InvenTree rows.
 
 DigiKey answers come from recorded responses through the live plugin's client provider; nothing reaches DigiKey.
+Product photos come from a fake session on the plugin's photo downloader, and media files go to a temporary directory.
 """
 
+import shutil
+import tempfile
+
+from django.test import override_settings
 from django.urls import reverse
 
 from company.models import Company, ManufacturerPart, SupplierPart
@@ -21,6 +26,7 @@ from bingoblin.tests.digikey_api_test_support import (
     recorded_response,
     token_response,
 )
+from bingoblin.tests.product_photo_test_support import FakePhotoSession, photo_response
 from bingoblin.tests.test_plugin_integration import PLUGIN_SLUG, BinGoblinPluginTestCase
 
 PRODUCT_33R0 = 'product_details_RMCF0805FT33R0CT-ND'
@@ -42,11 +48,25 @@ class IdentifyTestCase(BinGoblinPluginTestCase):
         self.transport = ScriptedTransport()
         self.provider.transport_factory = lambda: self.transport
         self.digikey = Company.objects.create(name='DigiKey', is_supplier=True, is_manufacturer=False)
+        self.media_root = tempfile.mkdtemp(prefix='bingoblin-test-media-')
+        self.media_root_override = override_settings(MEDIA_ROOT=self.media_root)
+        self.media_root_override.enable()
+        self.photo_downloader = self.plugin.product_photo_downloader()
+        self.original_photo_session_factory = self.photo_downloader.session_factory
+        self.answer_photo_requests_with(default_answer=photo_response())
 
     def tearDown(self):
         self.provider.transport_factory = self.original_transport_factory
         self.provider.forget_client()
+        self.photo_downloader.session_factory = self.original_photo_session_factory
+        self.media_root_override.disable()
+        shutil.rmtree(self.media_root, ignore_errors=True)
         super().tearDown()
+
+    def answer_photo_requests_with(self, *answers, default_answer=None) -> FakePhotoSession:
+        self.photo_session = FakePhotoSession(*answers, default_answer=default_answer)
+        self.photo_downloader.session_factory = self.photo_session.factory()
+        return self.photo_session
 
     def digikey_answers(self, *responses):
         self.transport.remaining_responses.extend((token_response(), *responses))

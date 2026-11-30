@@ -7,7 +7,7 @@
  * A bag already received leads with its earlier stock items (to adjust or check out there); receiving it again is the
  * secondary "Receive again anyway" button. A plan the server blocked shows why, and Receive stays disabled.
  */
-import { Alert, Anchor, Badge, Button, Group, Select, Stack, Table, Text, TextInput } from '@mantine/core';
+import { Alert, Anchor, Badge, Button, Group, Image, Select, Stack, Table, Text, TextInput } from '@mantine/core';
 import React from 'react';
 
 import type { IdentifyResponse } from './identifyEndpoint.ts';
@@ -27,6 +27,7 @@ import {
   quantityTextShown,
   receiveBlockers,
 } from './receiveForm.ts';
+import { planPhotoLine, receivedDetailLines } from './partPhotoPresentation.ts';
 import { missingPermissionText, receiveOutcomePresentation } from './receiveOutcomePresentation.ts';
 import type { ReceiveForm, ScanReceive } from './receiveQueue.ts';
 
@@ -138,6 +139,21 @@ function CreatedAndReusedTable({ plan }: { plan: ReceivePlan }) {
         </PlanRow>
       </Table.Tbody>
     </Table>
+  );
+}
+
+function PlanPhotoNote({ plan, identify }: { plan: ReceivePlan; identify: IdentifyResponse }) {
+  const line = planPhotoLine(plan, identify);
+  if (!line) return null;
+  return (
+    <Group gap='xs' wrap='nowrap' data-receive-plan-photo='true'>
+      {line.thumbnailUrl && (
+        <Image src={line.thumbnailUrl} alt='' referrerPolicy='no-referrer' h={28} w={28} fit='contain' />
+      )}
+      <Text size='xs' c='dimmed'>
+        {line.text}
+      </Text>
+    </Group>
   );
 }
 
@@ -454,6 +470,7 @@ export function ReceivePlanPanel({
         </Alert>
       )}
       <CreatedAndReusedTable plan={plan} />
+      <PlanPhotoNote plan={plan} identify={identify} />
       {plan.variant_choice_needed && <VariantPicker plan={plan} actions={actions} disabled={formDisabled} />}
       {planNeedsCategory(plan) && (
         <CategoryPicker
@@ -568,11 +585,17 @@ export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
       <Stack gap={2}>
         <Text size='sm'>{response.message}</Text>
         {created.length === 0 && <Text size='sm'>Only the stock item was created; everything else was reused.</Text>}
-        {(response.notices ?? []).map((notice) => (
-          <Text key={notice} size='sm' c='orange' data-received-notice='true'>
-            {notice}
-          </Text>
-        ))}
+        {receivedDetailLines(response).map((line) =>
+          line.kind === 'part_photo_attached' ? (
+            <Text key={`photo:${line.text}`} size='sm' data-received-part-photo='attached'>
+              {line.text}
+            </Text>
+          ) : (
+            <Text key={`notice:${line.text}`} size='sm' c='orange' data-received-notice='true'>
+              {line.text}
+            </Text>
+          ),
+        )}
         {created.map(([key, title]) => {
           const record: any = response.created![key];
           return (

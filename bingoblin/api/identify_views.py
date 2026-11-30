@@ -116,7 +116,10 @@ class IdentifyLabelView(APIView):
             now_iso8601=timezone.now().isoformat(),
         )
         plan = receive_plan_for(
-            result, RememberedCategoryChoices(self.plugin.SLUG), identify_request.digikey_variant_product_number
+            result,
+            RememberedCategoryChoices(self.plugin.SLUG),
+            identify_request.digikey_variant_product_number,
+            download_part_photos=self.plugin.download_part_photos_setting(),
         )
         return Response(identify_response_json_with_receive_plan(result, plan))
 

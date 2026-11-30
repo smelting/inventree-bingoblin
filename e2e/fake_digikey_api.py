@@ -11,8 +11,11 @@ Routes:
 - POST /products/v4/search/keyword: keyword_search_<Keywords>.json (or keyword_search_<Keywords>.<variant>.json), or an
   empty search result.
 - SKU_ANSWERED_WITH_SERVER_ERROR answers 503 and SKU_ANSWERED_WITH_NO_RESPONSE raises a connection error, every time.
+- GET on a DigiKey product photo host (DIGIKEY_PRODUCT_PHOTO_HOSTS): a small generated JPEG, so a receive's part photo
+  download never reaches DigiKey's media server either.
 """
 
+import io
 import json
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -23,6 +26,8 @@ from requests.structures import CaseInsensitiveDict
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 RECORDED_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'bingoblin' / 'tests' / 'digikey_api_responses'
 DIGIKEY_API_HOSTS = frozenset({'api.digikey.com', 'sandbox-api.digikey.com'})
+DIGIKEY_PRODUCT_PHOTO_HOSTS = frozenset({'mm.digikey.com'})
+FAKE_PRODUCT_PHOTO_SIZE_PIXELS = (64, 48)
 TOKEN_PATH = '/v1/oauth2/token'
 PRODUCT_DETAILS_PATH_PREFIX = '/products/v4/search/'
 PRODUCT_DETAILS_PATH_SUFFIX = '/productdetails'
@@ -92,12 +97,33 @@ def fake_digikey_response(method: str, url: str, json_body: object | None) -> re
     return fake_response(400, {'title': f'fake DigiKey has no route for {method} {path}'}, url)
 
 
+def fake_product_photo_response(method: str, url: str) -> requests.Response:
+    """A streamable response (its body already read), as requests.Session.request(stream=True) would return."""
+    from PIL import Image
+
+    if method != 'GET':
+        return fake_response(405, {'title': 'fake DigiKey photo host takes GET only'}, url)
+    encoded = io.BytesIO()
+    Image.new('RGB', FAKE_PRODUCT_PHOTO_SIZE_PIXELS, (180, 120, 40)).save(encoded, format='JPEG')
+    response = requests.Response()
+    response.status_code = 200
+    response._content = encoded.getvalue()
+    response._content_consumed = True
+    response.headers = CaseInsensitiveDict(
+        {'content-type': 'image/jpeg', 'content-length': str(len(response._content))}
+    )
+    response.url = url
+    return response
+
+
 def install_fake_digikey_into_requests() -> None:
     real_session_request = requests.Session.request
 
     def session_request_answering_digikey_from_recordings(session, method, url, *args, **kwargs):
         if urlsplit(url).hostname in DIGIKEY_API_HOSTS:
             return fake_digikey_response(method.upper(), url, kwargs.get('json'))
+        if urlsplit(url).hostname in DIGIKEY_PRODUCT_PHOTO_HOSTS:
+            return fake_product_photo_response(method.upper(), url)
         return real_session_request(session, method, url, *args, **kwargs)
 
     requests.Session.request = session_request_answering_digikey_from_recordings

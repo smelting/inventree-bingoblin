@@ -75,6 +75,7 @@ export function receivePlan(overrides: Partial<ReceivePlan> = {}): ReceivePlan {
     receipt_key: 'receipt-key',
     previous_receipts: [],
     blocked_reason: null,
+    photo_will_be_added: false,
     ...overrides,
   };
 }

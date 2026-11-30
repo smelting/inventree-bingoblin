@@ -44,7 +44,8 @@ DATASHEET_ATTACHMENT_COMMENT = 'Datasheet (link from DigiKey, added by BinGoblin
 
 @dataclass
 class ReceivedRecords:
-    """Each created_* is the record this receive created, None when an existing one was reused."""
+    """Each created_* is the record this receive created, None when an existing one was reused. part_photo_attached
+    is set after commit, when the supplier's photo became the created part's image (receiving/part_photo.py)."""
 
     stock_item: StockItem
     part: Part
@@ -57,6 +58,7 @@ class ReceivedRecords:
     created_digikey_supplier: Company | None = None
     datasheet_attachment: Attachment | None = None
     notices: list[str] = field(default_factory=list)
+    part_photo_attached: bool = False
 
 
 def absolute_url_or_none(url: str | None) -> str | None:

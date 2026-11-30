@@ -28,6 +28,7 @@ It is built around one rule: **the component's identity must be right.** The man
 - **DigiKey lookup.** Every good scan is checked against DigiKey's Product Information API. A label that disagrees with DigiKey is blocked, with both values shown.
 - **Matching to your InvenTree data.** Existing manufacturers, parts and DigiKey supplier parts are found by exact values. Similar manufacturer names are suggested, never picked for you.
 - **One-click receive.** Creates whatever is missing (manufacturer, part, manufacturer part, supplier part) plus a new stock item for the bag, in one all-or-nothing transaction. Or adds a stock item to an existing part.
+- **Product photos.** A new part gets DigiKey's product photo as its part image, checked and re-encoded first. A photo problem never stops a receive; the card says why it was skipped. Existing parts are never changed.
 - **Remembered choices.** Your manufacturer picks and category picks are remembered and reused on later scans. You can list and forget them.
 - **Sticky stock location.** Choose a location once; each card can override it.
 - **Retry safety.** A retried Receive (after a lost network answer) returns the earlier result instead of saving the bag twice.
@@ -87,6 +88,8 @@ Details, version pinning and troubleshooting: [Installation](https://github.com/
 4. In InvenTree, open **Admin Center > Plugins > BinGoblin** and enter them as **DigiKey client ID** and **DigiKey client secret**.
 
 Both are protected settings: InvenTree shows them as `***` and never sends them back to the browser. A change applies at the next scan, with no restart. The plugin uses client credentials only, so there is no DigiKey login or callback URL.
+
+Optional: turn off **Add product photos to new parts** (`DOWNLOAD_PART_PHOTOS`, on by default) if new parts should not get DigiKey's product photo as their image. Photos are downloaded only over https from `mm.digikey.com`.
 
 Optional: set **DigiKey supplier company** to the supplier in InvenTree that is DigiKey. If it is empty, the plugin uses the only supplier named like "DigiKey", or creates one called "DigiKey" on the first receive.
 

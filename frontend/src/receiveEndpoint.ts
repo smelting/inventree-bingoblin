@@ -93,6 +93,8 @@ export type ReceivePlan = {
   receipt_key: string | null;
   previous_receipts: PreviousReceipt[];
   blocked_reason: string | null;
+  /** True only for new_part when the supplier has a photo on an allowed host and DOWNLOAD_PART_PHOTOS is on. */
+  photo_will_be_added: boolean;
 };
 
 export type ReceiveRequestBody = IdentifyRequestBody & {
@@ -130,6 +132,8 @@ export type ReceiveResponse = {
   created?: CreatedRecords;
   stock_item?: StockItem;
   notices?: string[];
+  /** received: the created part got the supplier's photo as its image; when not, notices say why. */
+  part_photo_attached?: boolean;
   previous_receipts?: PreviousReceipt[];
   missing_permissions?: string[];
 };

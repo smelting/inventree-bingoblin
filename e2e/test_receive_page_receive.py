@@ -186,6 +186,7 @@ def test_new_part_is_received_into_the_chosen_location_and_category(receiving_ca
     receive_page.wait_for_outcome(1, 'choose_manufacturer').locator('button[data-new-manufacturer]').click()
     receive_page.wait_for_outcome(1, 'new_part')
     assert receive_page.scan_card(1).get_attribute('data-scan-expanded') == 'true'
+    assert receive_panel(receive_page, 1).locator('[data-receive-plan-photo]').is_visible()
     pick_category(receive_page, 1, receiving_catalog.category)
     press_receive(receive_page, 1)
 
@@ -209,6 +210,11 @@ def test_new_part_is_received_into_the_chosen_location_and_category(receiving_ca
         (receiving_catalog.digikey_supplier['pk'], part['pk'])
     ]
     assert stock_item['supplier_part'] == supplier_parts[0]['pk']
+
+    assert card.locator('[data-received-part-photo="attached"]').is_visible()
+    assert card.locator('[data-received-notice]').count() == 0
+    assert re.search(r'/media/part_images/RMCF0805FT33R0\w*\.jpg$', part['image']), part['image']
+    assert part['thumbnail'], part
 
 
 def test_rescanned_bag_points_to_its_stock_item_and_receiving_again_anyway_makes_a_second_one(

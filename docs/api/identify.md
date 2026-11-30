@@ -1269,5 +1269,6 @@ The settings are in Admin Center > Plugins > BinGoblin.
 |---|---|
 | `DIGIKEY_CLIENT_ID`, `DIGIKEY_CLIENT_SECRET` | The DigiKey API app credentials. They are protected, so the settings API shows `***`. The plugin uses one client per server process and reuses its token. Changing either setting takes effect at the next scan. |
 | `DIGIKEY_SUPPLIER_COMPANY` | The InvenTree supplier company that is DigiKey. When it is empty, the plugin uses the only supplier whose name, ignoring case and punctuation, contains "digikey". If there are several, the result is `digikey_supplier_company_unclear`. If there are none, the supplier part check is skipped and a notice says so. |
+| `DOWNLOAD_PART_PHOTOS` | Bool, default true. When a receive creates a part, the supplier's product photo becomes its image (`receive_plan.photo_will_be_added`, see receive.md, *Part image*). Existing parts are never changed. |
 
 Lookups use DigiKey US, English and USD, with no account ID.
