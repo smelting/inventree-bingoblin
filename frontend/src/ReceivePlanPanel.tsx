@@ -33,11 +33,13 @@ import {
   receiveBlockers,
 } from './receiveForm.ts';
 import {
+  leftOutEmptyParametersLine,
   notFilledSummary,
   parameterCanBeMapped,
   parameterPickerOptions,
   parameterPickerValue,
   parameterTemplatePickFromPickerValue,
+  parameterValueAsInvenTreeShowsIt,
   planParameterGroups,
   plannedParameterResolutionNote,
   receivedParametersLine,
@@ -239,6 +241,7 @@ function PlanParametersSection({
                 key={`${parameter.digikey_parameter_id}:${parameter.digikey_name}`}
                 data-plan-parameter={parameter.template?.name ?? ''}
                 data-plan-parameter-value={parameter.value ?? ''}
+                data-plan-parameter-shown-as={parameterValueAsInvenTreeShowsIt(parameter)}
                 data-plan-parameter-resolution={parameter.resolution}
               >
                 <Table.Td w={180}>
@@ -246,7 +249,7 @@ function PlanParametersSection({
                 </Table.Td>
                 <Table.Td>
                   <Text size='sm' fw={500}>
-                    {parameter.value}
+                    {parameterValueAsInvenTreeShowsIt(parameter)}
                   </Text>
                 </Table.Td>
                 <Table.Td>
@@ -734,6 +737,11 @@ export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
             data-received-parameters-skipped={(response.parameters_skipped ?? []).length}
           >
             {receivedParametersLine(response)}
+          </Text>
+        )}
+        {leftOutEmptyParametersLine(response) && (
+          <Text size='xs' c='dimmed' data-received-parameters-left-out-empty={(response.parameters_left_out_empty ?? []).length}>
+            {leftOutEmptyParametersLine(response)}
           </Text>
         )}
         {receivedDetailLines(response).map((line) =>

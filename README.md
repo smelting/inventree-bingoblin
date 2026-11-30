@@ -102,10 +102,10 @@ BinGoblin fills parameter templates you made; it never creates one. To set them 
 
 1. Open **Admin Center > Parameters** and add a template per value you want on your parts, for example **Resistance**, **Tolerance**, **Package**.
 2. Set **Model Type** to **Part** (or leave it empty for every model). Templates for other models, and disabled ones, are not offered.
-3. Give numeric templates **units** (`ohm`, `F`, `H`, `A`, `V`, `W`) so InvenTree can sort and filter parts by value. "51 Ohms" from DigiKey is then stored as "51 ohm". Leave units empty for text such as Tolerance or Package; the text is stored as DigiKey writes it.
+3. Give numeric templates **units** (`ohm`, `F`, `H`, `A`, `V`, `W`) so InvenTree can sort and filter parts by value. InvenTree shows a value followed by the template's units, so BinGoblin stores the number with at most an SI prefix: "51 Ohms" from DigiKey is stored as `51` (shown "51 ohm"), "1500 pF" in an F template as `1500p` (shown "1500p F"). Leave units empty for text such as Tolerance or Package; the text is stored as DigiKey writes it.
 4. Receive a new part. Templates whose name matches DigiKey's parameter name fill on their own. Open "N DigiKey parameters not filled" on the card to see why the others were skipped, and map one to a template (or skip it always). The pick is remembered when you press Receive; list or forget picks on the **Parameter mapping** tab.
 
-Templates attached to the part's category (Admin Center > Part Categories, category parameters) are added too, as InvenTree does for a new part, and filled from DigiKey when they match. A starter set per part type: [Parameters](https://github.com/smelting/inventree-bingoblin/wiki/Parameters).
+Templates attached to the part's category (Admin Center > Part Categories, category parameters) are added too, as InvenTree does for a new part, and filled from DigiKey when they match. One that stays empty (no default value, nothing from DigiKey) is left off the new part, unless you turn on the plugin setting **Keep empty category parameters** (`KEEP_EMPTY_CATEGORY_PARAMETERS`, off by default). A starter set per part type: [Parameters](https://github.com/smelting/inventree-bingoblin/wiki/Parameters).
 
 ## Quick start
 

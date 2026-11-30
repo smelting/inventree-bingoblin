@@ -26,6 +26,8 @@ why. A rolled-back receive downloads nothing, and a replayed receive_id returns 
 Part parameters (receiving/part_parameters.py): a created part gets DigiKey's parameters for the existing templates the
 plan names, inside the same transaction; parameters_filled and parameters_skipped say which and why. They need
 part.change (as in InvenTree's API); a user without it still receives, with every parameter skipped for that reason.
+parameters_left_out_empty names the empty category parameters deleted again (setting KEEP_EMPTY_CATEGORY_PARAMETERS
+off, the default).
 """
 
 import logging
@@ -187,7 +189,7 @@ def records_written_by(stock_item) -> ReceivedRecords:
 
     supplier_part = stock_item.supplier_part
     created_part = still_existing(Part, 'part')
-    parameters_filled, parameters_skipped = recorded_part_parameters_of(stock_item)
+    recorded_parameters = recorded_part_parameters_of(stock_item)
     return ReceivedRecords(
         stock_item=stock_item,
         part=stock_item.part,
@@ -199,8 +201,9 @@ def records_written_by(stock_item) -> ReceivedRecords:
         created_supplier_part=still_existing(SupplierPart, 'supplier_part'),
         created_digikey_supplier=still_existing(Company, 'digikey_supplier'),
         part_photo_attached=bool(created_part is not None and created_part.image),
-        parameters_filled=parameters_filled,
-        parameters_skipped=parameters_skipped,
+        parameters_filled=recorded_parameters.filled,
+        parameters_skipped=recorded_parameters.skipped,
+        parameters_left_out_empty=recorded_parameters.left_out_empty,
     )
 
 
@@ -216,6 +219,7 @@ def received_response(records: ReceivedRecords, identify_json: dict | None, noti
             'part_photo_attached': records.part_photo_attached,
             'parameters_filled': records.parameters_filled,
             'parameters_skipped': records.parameters_skipped,
+            'parameters_left_out_empty': records.parameters_left_out_empty,
         }
     )
 

@@ -17,8 +17,10 @@ stock quantity is the received quantity as is, whatever the supplier part's pack
 Part parameters, only on a part this receive creates: first the category's parameter templates are copied onto it, as
 InvenTree's own part form does (only while the PART_CATEGORY_PARAMETERS setting is on; Part.copy_category_parameters
 takes the templates of the category and of its parents, each once). Then the plan's DigiKey values are written
-(receiving/part_parameters.py), updating such a copied parameter rather than adding a second one. What was filled and
-skipped goes to the receipt metadata too, so a replayed receive can answer with it. The user's template picks are
+(receiving/part_parameters.py), updating such a copied parameter rather than adding a second one. A copied parameter
+that is still empty (no category default, no DigiKey value) is then deleted, unless the plugin's
+KEEP_EMPTY_CATEGORY_PARAMETERS setting is on. What was filled, skipped and left out empty goes to the receipt metadata
+too, so a replayed receive can answer with it. The user's template picks are
 remembered only here, so only a receive that commits remembers them.
 """
 
@@ -44,7 +46,13 @@ from .receive_plan import (
     ReceivePlan,
     prepack_license_plate_of,
 )
-from .part_parameters import PartParametersWritten, remember_parameter_picks, write_part_parameters
+from .part_parameters import (
+    PartParametersWritten,
+    empty_parameter_ids_of,
+    left_out_empty_category_parameters,
+    remember_parameter_picks,
+    write_part_parameters,
+)
 from .remembered_categories import RememberedCategoryChoices
 from .remembered_parameter_mappings import RememberedParameterMappings
 
@@ -71,6 +79,14 @@ class ReceivedRecords:
     part_photo_attached: bool = False
     parameters_filled: list[dict] = field(default_factory=list)
     parameters_skipped: list[dict] = field(default_factory=list)
+    parameters_left_out_empty: list[dict] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class RecordedPartParameters:
+    filled: list[dict]
+    skipped: list[dict]
+    left_out_empty: list[dict]
 
 
 def absolute_url_or_none(url: str | None) -> str | None:
@@ -116,11 +132,17 @@ def created_record_ids_of(stock_item: StockItem) -> dict[str, int | None]:
     }
 
 
-def recorded_part_parameters_of(stock_item: StockItem) -> tuple[list[dict], list[dict]]:
-    """(parameters_filled, parameters_skipped) the receive that wrote stock_item recorded; empty lists when none."""
+def recorded_part_parameters_of(stock_item: StockItem) -> RecordedPartParameters:
+    """The parameter rows the receive that wrote stock_item recorded; empty lists when none (or an older receipt)."""
     recorded = ((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get('part_parameters') or {}
-    filled, skipped = recorded.get('filled'), recorded.get('skipped')
-    return (filled if isinstance(filled, list) else []), (skipped if isinstance(skipped, list) else [])
+
+    def recorded_rows(key: str) -> list[dict]:
+        rows = recorded.get(key)
+        return rows if isinstance(rows, list) else []
+
+    return RecordedPartParameters(
+        filled=recorded_rows('filled'), skipped=recorded_rows('skipped'), left_out_empty=recorded_rows('left_out_empty')
+    )
 
 
 def receipt_metadata(
@@ -134,7 +156,11 @@ def receipt_metadata(
     label = plan.label
     license_plate = prepack_license_plate_of(label)
     return {
-        'part_parameters': {'filled': parameters_written.filled, 'skipped': parameters_written.skipped}
+        'part_parameters': {
+            'filled': parameters_written.filled,
+            'skipped': parameters_written.skipped,
+            'left_out_empty': parameters_written.left_out_empty,
+        }
         if parameters_written is not None
         else None,
         'receive_id': receive_id,
@@ -258,7 +284,10 @@ def write_received_bag(
         )
         created['part'], created['manufacturer_part'] = part, manufacturer_part
         copy_category_parameters_like_inventree(part, part_category)
+        empty_copied_parameter_ids = empty_parameter_ids_of(part)
         parameters_written = write_part_parameters(part, plan.part_parameters.entries, user)
+        if not plugin.keep_empty_category_parameters_setting():
+            parameters_written.left_out_empty = left_out_empty_category_parameters(empty_copied_parameter_ids)
         notices.extend(parameters_written.notices)
     else:
         manufacturer_part = ManufacturerPart.objects.select_related('part').get(
@@ -322,4 +351,5 @@ def write_received_bag(
         notices=notices,
         parameters_filled=parameters_written.filled if parameters_written is not None else [],
         parameters_skipped=parameters_written.skipped if parameters_written is not None else [],
+        parameters_left_out_empty=parameters_written.left_out_empty if parameters_written is not None else [],
     )
