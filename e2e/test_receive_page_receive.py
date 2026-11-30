@@ -245,7 +245,10 @@ def test_new_part_gets_its_parameters_and_a_parameter_mapped_on_the_card_is_reme
     receive_page.wait_for_outcome(1, 'new_part')
 
     panel = receive_panel(receive_page, 1)
-    assert panel.locator('[data-plan-parameter="Resistance"]').get_attribute('data-plan-parameter-value') == '33 ohm'
+    resistance_row = panel.locator('[data-plan-parameter="Resistance"]')
+    assert resistance_row.get_attribute('data-plan-parameter-value') == '33'
+    assert resistance_row.get_attribute('data-plan-parameter-shown-as') == '33 ohm'
+    assert '33 ohm' in resistance_row.inner_text()
     assert panel.locator('[data-plan-parameter="Tolerance"]').get_attribute('data-plan-parameter-value') == '±1%'
     assert panel.locator('[data-plan-parameter="Package"]').count() == 0
     panel.locator('button[data-plan-parameters-not-filled-toggle]').click()
@@ -269,7 +272,7 @@ def test_new_part_gets_its_parameters_and_a_parameter_mapped_on_the_card_is_reme
 
     part = receiving_catalog.only_part_with_manufacturer_part_number(RMCF_33R0_MANUFACTURER_PART_NUMBER)
     assert rest_api.part_parameter_values_by_template_name(part['pk']) == {
-        'Resistance': '33 ohm',
+        'Resistance': '33',
         'Tolerance': '±1%',
         'Package': '0805 (2012 Metric)',
     }
