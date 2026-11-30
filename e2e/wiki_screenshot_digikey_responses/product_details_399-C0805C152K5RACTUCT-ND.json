@@ -1,0 +1,228 @@
+{
+  "_fixture_provenance": "synthetic: written by hand for the wiki screenshots (e2e/wiki_screenshots.py) in the shape of a recorded Product Information v4 product details response; not a DigiKey recording, its stock and prices are made up",
+  "request": {
+    "method": "GET",
+    "path": "/products/v4/search/399-C0805C152K5RACTUCT-ND/productdetails"
+  },
+  "status_code": 200,
+  "rate_limit_headers": {
+    "x-ratelimit-limit": "1000",
+    "x-ratelimit-remaining": "963"
+  },
+  "body": {
+    "SearchLocaleUsed": {
+      "Site": "US",
+      "Language": "en",
+      "Currency": "USD"
+    },
+    "Product": {
+      "Description": {
+        "ProductDescription": "CAP CER 1500PF 50V X7R 0805",
+        "DetailedDescription": "1500 pF ±10% 50V Ceramic Capacitor X7R 0805 (2012 Metric)"
+      },
+      "Manufacturer": {
+        "Id": 399,
+        "Name": "KEMET"
+      },
+      "ManufacturerProductNumber": "C0805C152K5RACTU",
+      "UnitPrice": 0.1,
+      "ProductUrl": "https://www.digikey.com/en/products/detail/kemet/C0805C152K5RACTU/0",
+      "DatasheetUrl": "https://example.invalid/kemet-c0g-x7r.pdf",
+      "PhotoUrl": "https://mm.digikey.com/Volume0/opasdata/wiki-screenshot/0805-capacitor.jpg",
+      "ProductVariations": [
+        {
+          "DigiKeyProductNumber": "399-C0805C152K5RACTUTR-ND",
+          "PackageType": {
+            "Id": 1,
+            "Name": "Tape & Reel (TR)"
+          },
+          "StandardPricing": [
+            {
+              "BreakQuantity": 5000,
+              "UnitPrice": 0.00497,
+              "TotalPrice": 24.85
+            },
+            {
+              "BreakQuantity": 10000,
+              "UnitPrice": 0.00439,
+              "TotalPrice": 43.9
+            }
+          ],
+          "MarketPlace": false,
+          "TariffActive": true,
+          "Supplier": {
+            "Id": 399,
+            "Name": "KEMET"
+          },
+          "QuantityAvailableforPackageType": 50000,
+          "MaxQuantityForDistribution": 999999999,
+          "MinimumOrderQuantity": 5000,
+          "DigiReelFee": 0.0
+        },
+        {
+          "DigiKeyProductNumber": "399-C0805C152K5RACTUCT-ND",
+          "PackageType": {
+            "Id": 2,
+            "Name": "Cut Tape (CT)"
+          },
+          "StandardPricing": [
+            {
+              "BreakQuantity": 1,
+              "UnitPrice": 0.1,
+              "TotalPrice": 0.1
+            },
+            {
+              "BreakQuantity": 10,
+              "UnitPrice": 0.027,
+              "TotalPrice": 0.27
+            }
+          ],
+          "MarketPlace": false,
+          "TariffActive": true,
+          "Supplier": {
+            "Id": 399,
+            "Name": "KEMET"
+          },
+          "QuantityAvailableforPackageType": 53272,
+          "MaxQuantityForDistribution": 999999999,
+          "MinimumOrderQuantity": 1,
+          "StandardPackage": 1,
+          "DigiReelFee": 0.0
+        },
+        {
+          "DigiKeyProductNumber": "399-C0805C152K5RACTUDKR-ND",
+          "PackageType": {
+            "Id": 243,
+            "Name": "Digi-Reel®"
+          },
+          "StandardPricing": [
+            {
+              "BreakQuantity": 1,
+              "UnitPrice": 0.1,
+              "TotalPrice": 0.1
+            },
+            {
+              "BreakQuantity": 10,
+              "UnitPrice": 0.027,
+              "TotalPrice": 0.27
+            }
+          ],
+          "MarketPlace": false,
+          "TariffActive": true,
+          "Supplier": {
+            "Id": 399,
+            "Name": "KEMET"
+          },
+          "QuantityAvailableforPackageType": 53272,
+          "MaxQuantityForDistribution": 999999999,
+          "MinimumOrderQuantity": 1,
+          "StandardPackage": 1,
+          "DigiReelFee": 7.0
+        }
+      ],
+      "QuantityAvailable": 120000,
+      "ProductStatus": {
+        "Id": 0,
+        "Status": "Active"
+      },
+      "BackOrderNotAllowed": false,
+      "NormallyStocking": true,
+      "Discontinued": false,
+      "EndOfLife": false,
+      "Ncnr": false,
+      "PrimaryVideoUrl": "",
+      "Parameters": [
+        {
+          "ParameterId": 2049,
+          "ParameterText": "Capacitance",
+          "ParameterType": "UnitOfMeasure",
+          "ValueId": "1500 pF",
+          "ValueText": "1500 pF"
+        },
+        {
+          "ParameterId": 3,
+          "ParameterText": "Tolerance",
+          "ParameterType": "String",
+          "ValueId": "±10%",
+          "ValueText": "±10%"
+        },
+        {
+          "ParameterId": 14,
+          "ParameterText": "Voltage - Rated",
+          "ParameterType": "String",
+          "ValueId": "50V",
+          "ValueText": "50V"
+        },
+        {
+          "ParameterId": 17,
+          "ParameterText": "Temperature Coefficient",
+          "ParameterType": "String",
+          "ValueId": "X7R",
+          "ValueText": "X7R"
+        },
+        {
+          "ParameterId": 252,
+          "ParameterText": "Operating Temperature",
+          "ParameterType": "String",
+          "ValueId": "-55°C ~ 125°C",
+          "ValueText": "-55°C ~ 125°C"
+        },
+        {
+          "ParameterId": 69,
+          "ParameterText": "Mounting Type",
+          "ParameterType": "String",
+          "ValueId": "Surface Mount, MLCC",
+          "ValueText": "Surface Mount, MLCC"
+        },
+        {
+          "ParameterId": 16,
+          "ParameterText": "Package / Case",
+          "ParameterType": "String",
+          "ValueId": "0805 (2012 Metric)",
+          "ValueText": "0805 (2012 Metric)"
+        },
+        {
+          "ParameterId": 1291,
+          "ParameterText": "Supplier Device Package",
+          "ParameterType": "String",
+          "ValueId": "-",
+          "ValueText": "-"
+        },
+        {
+          "ParameterId": 46,
+          "ParameterText": "Size / Dimension",
+          "ParameterType": "String",
+          "ValueId": "0.079\" L x 0.049\" W (2.00mm x 1.25mm)",
+          "ValueText": "0.079\" L x 0.049\" W (2.00mm x 1.25mm)"
+        }
+      ],
+      "BaseProductNumber": {},
+      "Category": {
+        "CategoryId": 3,
+        "ParentId": 0,
+        "Name": "Capacitors",
+        "ProductCount": 0,
+        "NewProductCount": 0,
+        "ImageUrl": "",
+        "SeoDescription": ""
+      },
+      "ManufacturerLeadWeeks": "22",
+      "ManufacturerPublicQuantity": 15000,
+      "Series": {
+        "Id": 1,
+        "Name": "C"
+      },
+      "Classifications": {
+        "ReachStatus": "REACH Unaffected",
+        "RohsStatus": "ROHS3 Compliant",
+        "MoistureSensitivityLevel": "1  (Unlimited)",
+        "ExportControlClassNumber": "EAR99",
+        "HtsusCode": "8533.21.0030"
+      },
+      "OtherNames": [
+        "C0805C152K5RAC",
+        "C0805C152K5RACTU-ND"
+      ]
+    }
+  }
+}

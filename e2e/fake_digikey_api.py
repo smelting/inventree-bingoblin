@@ -7,7 +7,8 @@ scripts/run_inventree_server_with_fake_digikey.py, never by the plugin.
 
 Routes:
 - POST /v1/oauth2/token: a fake bearer token.
-- GET /products/v4/search/<number>/productdetails: product_details_<number>.json, or DigiKey's 404 problem.
+- GET /products/v4/search/<number>/productdetails: product_details_<number>.json, or DigiKey's 404 problem. Besides the
+  recordings, e2e/wiki_screenshot_digikey_responses/ holds hand-written products that only the wiki screenshots scan.
 - POST /products/v4/search/keyword: keyword_search_<Keywords>.json (or keyword_search_<Keywords>.<variant>.json), or an
   empty search result.
 - SKU_ANSWERED_WITH_SERVER_ERROR answers 503 and SKU_ANSWERED_WITH_NO_RESPONSE raises a connection error, every time.
@@ -25,6 +26,8 @@ from requests.structures import CaseInsensitiveDict
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 RECORDED_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'bingoblin' / 'tests' / 'digikey_api_responses'
+WIKI_SCREENSHOT_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'e2e' / 'wiki_screenshot_digikey_responses'
+PRODUCT_DETAILS_RESPONSE_DIRECTORIES = (RECORDED_RESPONSES_DIRECTORY, WIKI_SCREENSHOT_RESPONSES_DIRECTORY)
 DIGIKEY_API_HOSTS = frozenset({'api.digikey.com', 'sandbox-api.digikey.com'})
 DIGIKEY_PRODUCT_PHOTO_HOSTS = frozenset({'mm.digikey.com'})
 FAKE_PRODUCT_PHOTO_SIZE_PIXELS = (64, 48)
@@ -68,9 +71,10 @@ def product_details_response(product_number: str, url: str) -> requests.Response
         return fake_response(503, {'title': 'Service Unavailable', 'status': 503}, url, FAKE_RATE_LIMIT_HEADERS)
     if product_number == SKU_ANSWERED_WITH_NO_RESPONSE:
         raise requests.ConnectionError('fake DigiKey: no response')
-    fixture_path = RECORDED_RESPONSES_DIRECTORY / f'product_details_{product_number}.json'
-    if fixture_path.is_file():
-        return recorded_fixture_response(fixture_path, url)
+    for responses_directory in PRODUCT_DETAILS_RESPONSE_DIRECTORIES:
+        fixture_path = responses_directory / f'product_details_{product_number}.json'
+        if fixture_path.is_file():
+            return recorded_fixture_response(fixture_path, url)
     return not_found_problem_response(product_number, url)
 
 

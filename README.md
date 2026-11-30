@@ -10,6 +10,8 @@ Formerly named inventree-scan-import.
 
 Scan the bags from your component orders with a USB barcode scanner and receive them into InvenTree stock. No typing, no purchase order.
 
+![A scanned DigiKey bag on the Scan & Receive page: what Receive will create, the part parameters from DigiKey, category and quantity](docs/images/scan-and-receive.png)
+
 ## Why
 
 If you build a lot of boards, you order a lot of loose parts. Each order is a pile of small bags, and typing every one into InvenTree is slow and error-prone. The labels on those bags already carry everything InvenTree needs: the supplier part number, the manufacturer part number, the quantity and the lot. This plugin reads them.
