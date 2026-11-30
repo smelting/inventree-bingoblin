@@ -1,0 +1,121 @@
+name: Tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.14"
+
+jobs:
+  page-tests:
+    name: Page tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install page dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npx tsc -b
+      - name: Unit tests
+        run: npm test
+      - name: Build bundle into bingoblin/static
+        run: npx vite build --emptyOutDir
+      - name: Bundle drift check
+        working-directory: .
+        run: |
+          untracked_bundle_files="$(git ls-files --others --exclude-standard -- bingoblin/static)"
+          if ! git diff --exit-code --stat -- bingoblin/static || [ -n "$untracked_bundle_files" ]; then
+            if [ -n "$untracked_bundle_files" ]; then printf 'Untracked:\n%s\n' "$untracked_bundle_files"; fi
+            echo "::error title=Bundle out of date::bingoblin/static does not match the page sources. Run 'npm run build' in frontend/ and commit bingoblin/static."
+            exit 1
+          fi
+          echo "bingoblin/static matches a fresh build of the page sources"
+
+  server-tests:
+    name: Server tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-suffix: server-tests
+          cache-dependency-glob: |
+            scripts/create_inventree_test_environment.sh
+            pyproject.toml
+      # The pinned InvenTree version lives in create_inventree_test_environment.sh, so its hash keys the checkout.
+      - name: Cache InvenTree checkout
+        uses: actions/cache@v4
+        with:
+          path: .dev/InvenTree
+          key: inventree-checkout-server-${{ hashFiles('scripts/create_inventree_test_environment.sh') }}
+      - name: Build InvenTree test environment
+        run: ./scripts/create_inventree_test_environment.sh
+        env:
+          PROVIDE_PLAYWRIGHT_CHROMIUM: "false"
+      - name: Run server tests
+        run: ./scripts/run_tests.sh
+
+  browser-tests:
+    name: Browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-suffix: browser-tests
+          cache-dependency-glob: |
+            scripts/create_inventree_test_environment.sh
+            pyproject.toml
+      # Also keeps the InvenTree web frontend that start_inventree_dev_server.sh downloads into the checkout.
+      - name: Cache InvenTree checkout and web frontend
+        uses: actions/cache@v4
+        with:
+          path: .dev/InvenTree
+          key: inventree-checkout-browser-${{ hashFiles('scripts/create_inventree_test_environment.sh') }}
+      - name: Build InvenTree test environment
+        run: ./scripts/create_inventree_test_environment.sh
+        env:
+          PROVIDE_PLAYWRIGHT_CHROMIUM: "false"
+      - name: Install Playwright Chromium with system dependencies
+        run: .dev/venv/bin/playwright install --with-deps chromium
+      - name: Run browser tests
+        run: ./scripts/run_browser_tests.sh --tracing retain-on-failure --screenshot only-on-failure
+      - name: Upload Playwright traces, screenshots and server log
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: browser-test-results
+          path: |
+            e2e/test-results/
+            .dev/e2e-data/server.log
+          if-no-files-found: ignore
+          retention-days: 14
