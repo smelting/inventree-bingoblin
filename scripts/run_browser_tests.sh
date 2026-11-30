@@ -3,6 +3,7 @@
 # Reuses a server already answering on BROWSER_TEST_SERVER_PORT (default 8765); otherwise prepares and starts one,
 # and stops it afterwards. The server it starts answers DigiKey API calls from the recorded responses
 # (scripts/run_inventree_server_with_fake_digikey.py). Extra arguments go to pytest, e.g. -k recorded, --headed, -x.
+# BROWSER_TEST_PYTEST_TARGET (default e2e) is what pytest collects; scripts/take_wiki_screenshots.sh points it elsewhere.
 set -euo pipefail
 
 source "$(dirname "$0")/browser_test_server_environment.sh"
@@ -45,4 +46,4 @@ else
 fi
 
 cd "$repository_root"
-python -m pytest e2e --browser chromium --output "$repository_root/e2e/test-results" "$@"
+python -m pytest "${BROWSER_TEST_PYTEST_TARGET:-e2e}" --browser chromium --output "$repository_root/e2e/test-results" "$@"

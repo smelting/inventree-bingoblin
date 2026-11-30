@@ -5,7 +5,10 @@
  * Final outcomes are green (add stock) or blue (new part); questions are yellow and wait for the user; blocking
  * outcomes are red and lead nowhere but a rescan or another scan. Nothing is ever preselected for the user.
  */
+import type { CheckMode, ScanMode } from './checkEndpoint.ts';
 import type { DigiKeyRateLimit, IdentifyOutcome, IdentifyResponse } from './identifyEndpoint.ts';
+import { checkedSummaryText } from './checkPresentation.ts';
+import { checkOfAttempt, checkPlanOfAttempt } from './checkQueue.ts';
 import { receivedSummaryText } from './receiveOutcomePresentation.ts';
 import { receiveOfAttempt } from './receiveQueue.ts';
 import type { ScanAttempt } from './scanQueue.ts';
@@ -67,6 +70,49 @@ export function presentationOfOutcome(outcome: string): OutcomePresentation {
   );
 }
 
+const RECEIVE_ADD_STOCK_SENTENCE_ENDING = ': the stock is added to it.';
+
+const EXISTING_PART_WORDING_BY_CHECK_MODE: Record<CheckMode, { title: string; sentenceEnding: string }> = {
+  stock_check: {
+    title: 'Count stock of an existing part',
+    sentenceEnding: ': its stock count is updated, nothing else changes.',
+  },
+  part_check: {
+    title: 'Check an existing part',
+    sentenceEnding: ': only the changes you tick below are written.',
+  },
+};
+
+/**
+ * The outcome's look on a card scanned in mode. A check never adds stock, so on a stock or part check card the
+ * existing part box describes the check instead; every other outcome, and every receive card, looks as always.
+ */
+export function presentationOfOutcomeInMode(outcome: string, mode: ScanMode): OutcomePresentation {
+  const presentation = presentationOfOutcome(outcome);
+  if (mode === 'receive' || outcome !== 'add_stock_to_existing_part') {
+    return presentation;
+  }
+  return { ...presentation, title: EXISTING_PART_WORDING_BY_CHECK_MODE[mode].title };
+}
+
+/**
+ * The server's identify message as a card scanned in mode shows it. The server words an existing part for receiving
+ * ("…: the stock is added to it."); a check card ends that sentence with what the check writes instead.
+ */
+export function identifyMessageInMode(response: IdentifyResponse, mode: ScanMode): string {
+  if (
+    mode === 'receive' ||
+    response.outcome !== 'add_stock_to_existing_part' ||
+    !response.message.endsWith(RECEIVE_ADD_STOCK_SENTENCE_ENDING)
+  ) {
+    return response.message;
+  }
+  return (
+    response.message.slice(0, -RECEIVE_ADD_STOCK_SENTENCE_ENDING.length) +
+    EXISTING_PART_WORDING_BY_CHECK_MODE[mode].sentenceEnding
+  );
+}
+
 export function isOutcomeAQuestion(outcome: string): boolean {
   return presentationOfOutcome(outcome).kind === 'question';
 }
@@ -105,8 +151,36 @@ function withQuantity(text: string, attempt: ScanAttempt): string {
   return quantity === null || quantity === undefined ? text : `${text} · qty ${quantity}`;
 }
 
-/** The collapsed card: where the scan stands, and which part it is; a received bag says what went where. */
+const CHECK_BADGES = {
+  stock_check: { done: 'Counted', running: 'Counting', ready: 'Count it' },
+  part_check: { done: 'Checked', running: 'Checking', ready: 'Check it' },
+} as const;
+
+/** A check mode card once its lookup settled with a check plan, or its check is under way; else null. */
+function checkSummary(attempt: ScanAttempt): ScanSummary | null {
+  if (attempt.mode === 'receive') return null;
+  const badges = CHECK_BADGES[attempt.mode];
+  const check = checkOfAttempt(attempt);
+  if (check.status === 'done' && check.lastResponse) {
+    return { badge: badges.done, color: 'green', text: checkedSummaryText(check.lastResponse) };
+  }
+  if (check.status === 'queued' || check.status === 'checking') {
+    return { badge: badges.running, color: 'gray', text: withQuantity(labelText(attempt), attempt) };
+  }
+  const plan = checkPlanOfAttempt(attempt);
+  if (!plan || attempt.lookup?.status !== 'settled' || !attempt.lookup.response) return null;
+  const text = withQuantity(partIdentityText(attempt.lookup.response), attempt);
+  if (plan.blocked_reason) return { badge: 'Not checkable', color: 'orange', text };
+  return { badge: badges.ready, color: 'blue', text };
+}
+
+/**
+ * The collapsed card: where the scan stands, and which part it is; a received bag says what went where, a counted
+ * or checked one what changed.
+ */
 export function scanAttemptSummary(attempt: ScanAttempt): ScanSummary {
+  const checked = checkSummary(attempt);
+  if (checked) return checked;
   const receive = receiveOfAttempt(attempt);
   if (receive.status === 'received' && receive.lastResponse) {
     return { badge: 'Received', color: 'green', text: receivedSummaryText(receive.lastResponse) };

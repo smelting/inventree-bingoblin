@@ -142,7 +142,7 @@ describe('the session summary', () => {
     denied = attemptsWithReceiveStarted(denied, 2, 1);
     denied = attemptsWithReceiveAnswered(denied, 2, 1, receiveResponse('permission_denied', { missing_permissions: ['part.add'] }));
     const summary = sessionSummary([decoding, unrecognized, garbled, conflict, question, ready, received, denied[0]]);
-    assert.deepEqual(summary, { received: 1, waiting: 3, blocked: 4 });
+    assert.deepEqual(summary, { received: 1, checked: 0, waiting: 3, blocked: 4 });
     assert.equal(sessionSummaryText(summary), '1 received · 3 waiting · 4 blocked');
   });
 });

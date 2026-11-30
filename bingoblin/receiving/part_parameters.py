@@ -214,12 +214,34 @@ def certain_quantity_of(form: str) -> CertainQuantity | None:
     )
 
 
-def _magnitude_inventree_reads(stored_text: str, template_units: str) -> float | None:
+def magnitude_inventree_reads(stored_text: str, template_units: str) -> float | None:
     try:
         magnitude = convert_physical_value(stored_text, template_units)
     except Exception:
         return None
     return magnitude if isinstance(magnitude, float) and math.isfinite(magnitude) else None
+
+
+def magnitude_of_existing_text(stored_text: str, template_units: str) -> float | None:
+    """An existing parameter's text in template_units: as InvenTree reads it, else as BinGoblin reads a DigiKey value
+    form ("33 Ohms", "4.7 kOhms", which InvenTree cannot read and which parts received before 0.4.1 may hold); None
+    when neither reads it for certain."""
+    magnitude = magnitude_inventree_reads(stored_text, template_units)
+    if magnitude is not None:
+        return magnitude
+    quantity = certain_quantity_of(stored_text)
+    if quantity is None:
+        return None
+    try:
+        converted = float(
+            get_unit_registry()
+            .Quantity(float(quantity.exact_number), f'{quantity.unit_prefix}{quantity.unit_name}')
+            .to(template_units)
+            .magnitude
+        )
+    except Exception:
+        return None
+    return converted if math.isfinite(converted) else None
 
 
 def stored_text_that_round_trips(quantity: CertainQuantity, template_units: str) -> str | None:
@@ -231,7 +253,7 @@ def stored_text_that_round_trips(quantity: CertainQuantity, template_units: str)
         .magnitude
     )
     for candidate in quantity.stored_text_candidates:
-        if _magnitude_inventree_reads(candidate, template_units) == digikey_magnitude:
+        if magnitude_inventree_reads(candidate, template_units) == digikey_magnitude:
             return candidate
     return None
 

@@ -5,6 +5,7 @@ import {
   Code,
   Group,
   Paper,
+  SegmentedControl,
   Select,
   Stack,
   Table,
@@ -17,7 +18,23 @@ import {
 import type { InvenTreePluginContext } from '@inventreedb/ui';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { CheckAnswerNotice, CheckedDetails, CheckPlanPanel, type CheckPlanActions } from './CheckPlanPanel';
 import { IdentifyResultView, type IdentifyResultActions } from './IdentifyResultView';
+import { type ScanMode, checkEndpointOfMode } from './checkEndpoint';
+import {
+  attemptsSwitchedToReceive,
+  attemptsWithCheckAnswered,
+  attemptsWithCheckFormChanged,
+  attemptsWithCheckQueued,
+  attemptsWithCheckRequestFailed,
+  attemptsWithCheckStarted,
+  attemptsWithParameterTicked,
+  checkDecision,
+  checkOfAttempt,
+  checkPlanOfAttempt,
+  currentCheckResponse,
+  oldestAttemptAwaitingCheck,
+} from './checkQueue';
 import {
   ReceiveAnswerNotice,
   ReceivedDetails,
@@ -31,7 +48,7 @@ import { ParameterMappingTab } from './ParameterMappingTab';
 import { RememberedCategoriesTab } from './RememberedCategoriesTab';
 import { RememberedManufacturersTab } from './RememberedManufacturersTab';
 import { ScannerSetupTab } from './ScannerSetupTab';
-import { identifyRequestBody, parameterTemplateChoicesWithPick } from './identifyAnswers';
+import { identifyRequestBodyForMode, parameterTemplateChoicesWithPick } from './identifyAnswers';
 import { IDENTIFY_ENDPOINT, type IdentifyAnswers, rememberedManufacturerEndpoint } from './identifyEndpoint';
 import { isOutcomeAQuestion, scanAttemptSummary } from './identifyOutcomePresentation';
 import {
@@ -86,6 +103,13 @@ import {
   oldestAttemptAwaitingLookup,
 } from './scanQueue';
 import { ScannerBurstDetector, divertScannerBurstToScanInput } from './scannerBurstDiversion';
+import {
+  SCAN_MODES,
+  SCAN_MODE_TITLES,
+  isScanMode,
+  readRememberedScanMode,
+  writeRememberedScanMode,
+} from './scanModeMemory';
 import { NETUM_C750_SETUP_PROFILE } from './scannerSetupProfiles';
 import { sessionSummary, sessionSummaryText } from './sessionSummary';
 import {
@@ -237,10 +261,12 @@ function ScanDecodeView({ attempt }: { attempt: ScanAttempt }) {
  */
 function isExpandedByDefault(attempt: ScanAttempt, isNewest: boolean): boolean {
   const receive = receiveOfAttempt(attempt);
-  if (receive.status === 'received') return false;
-  if (isNewest || receive.status !== 'editing') return true;
+  const check = checkOfAttempt(attempt);
+  if (receive.status === 'received' || check.status === 'done') return false;
+  if (isNewest || receive.status !== 'editing' || check.status !== 'editing') return true;
   const response = attempt.lookup?.response;
   if (!response) return false;
+  if (attempt.mode !== 'receive') return isOutcomeAQuestion(response.outcome) || !!checkPlanOfAttempt(attempt);
   return isOutcomeAQuestion(response.outcome) || !!response.receive_plan;
 }
 
@@ -266,6 +292,7 @@ function ScanAttemptCard({
   toggleExpanded,
   actions,
   receiveActions,
+  checkActions,
   receiveContext,
 }: {
   attempt: ScanAttempt;
@@ -273,22 +300,30 @@ function ScanAttemptCard({
   toggleExpanded: () => void;
   actions: IdentifyResultActions;
   receiveActions: ReceivePlanActions;
+  checkActions: CheckPlanActions;
   receiveContext: ReceiveContext;
 }) {
   const summary = scanAttemptSummary(attempt);
   const lookup = attempt.lookup;
   const receive = receiveOfAttempt(attempt);
+  const check = checkOfAttempt(attempt);
+  const inCheckMode = attempt.mode !== 'receive';
   const receivedResponse = receive.status === 'received' ? receive.lastResponse : null;
+  const checkedResponse = check.status === 'done' ? check.lastResponse : null;
   const links = receivedResponse ? receivedLinks(receivedResponse) : null;
   const identify = lookup?.response ?? null;
-  const plan = identify?.receive_plan ?? null;
+  const plan = inCheckMode ? null : (identify?.receive_plan ?? null);
+  const checkPlan = checkPlanOfAttempt(attempt);
   const lookupInProgress = !!lookup && lookup.status !== 'settled';
   return (
     <Paper
       withBorder
       p='xs'
-      bg={receivedResponse ? 'var(--mantine-color-green-light)' : undefined}
+      bg={receivedResponse || checkedResponse ? 'var(--mantine-color-green-light)' : undefined}
       data-scan-attempt={attempt.attemptId}
+      data-scan-mode={attempt.mode}
+      data-check-status={check.status}
+      data-check-outcome={check.lastResponse?.outcome ?? ''}
       data-scan-summary-badge={summary.badge}
       data-scan-expanded={isExpanded ? 'true' : 'false'}
       data-lookup-outcome={lookup?.response?.outcome ?? ''}
@@ -313,6 +348,11 @@ function ScanAttemptCard({
             <Badge color={summary.color} variant='light' miw={110}>
               {summary.badge}
             </Badge>
+            {inCheckMode && (
+              <Badge color='grape' variant='outline' size='sm' data-scan-mode-badge={attempt.mode}>
+                {SCAN_MODE_TITLES[attempt.mode]}
+              </Badge>
+            )}
             <Text size='sm' truncate='end' style={{ flex: 1 }} data-scan-summary-text='true'>
               {withControlCharactersVisible(summary.text)}
             </Text>
@@ -326,17 +366,38 @@ function ScanAttemptCard({
       {isExpanded && (
         <Stack gap='sm' mt='sm'>
           {receivedResponse && <ReceivedDetails response={receivedResponse} />}
+          {checkedResponse && <CheckedDetails response={checkedResponse} />}
           {lookup && (
             <IdentifyResultView
               response={lookup.response}
               lookupInProgress={lookupInProgress}
               requestErrorMessage={lookup.requestErrorMessage}
               actions={actions}
+              scanMode={attempt.mode}
               receiveNotice={
-                <ReceiveAnswerNotice
-                  response={currentReceiveResponse(attempt)}
-                  requestErrorMessage={receive.requestErrorMessage}
-                />
+                inCheckMode ? (
+                  <CheckAnswerNotice
+                    response={currentCheckResponse(attempt)}
+                    requestErrorMessage={check.requestErrorMessage}
+                  />
+                ) : (
+                  <ReceiveAnswerNotice
+                    response={currentReceiveResponse(attempt)}
+                    requestErrorMessage={receive.requestErrorMessage}
+                  />
+                )
+              }
+              checkPanel={
+                checkPlan && !checkedResponse ? (
+                  <CheckPlanPanel
+                    plan={checkPlan}
+                    check={check}
+                    blockingReason={checkDecision(attempt).reason}
+                    parameterTemplates={receiveContext.parameterTemplates}
+                    lookupInProgress={lookupInProgress}
+                    actions={checkActions}
+                  />
+                ) : null
               }
               receivePanel={
                 identify && plan && !receivedResponse ? (
@@ -424,6 +485,10 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
   const decodeRequestInFlight = useRef(false);
   const identifyRequestInFlight = useRef(false);
   const receiveRequestInFlight = useRef(false);
+  const checkRequestInFlight = useRef(false);
+  const [scanMode, setScanMode] = useState<ScanMode>(() => readRememberedScanMode(browserLocalStorage()));
+  const scanModeForNewScans = useRef(scanMode);
+  scanModeForNewScans.current = scanMode;
   const [storedLocationId, setStoredLocationId] = useState<number | null>(() =>
     readRememberedStockLocationId(browserLocalStorage()),
   );
@@ -477,7 +542,8 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
 
   const enqueueScan = useCallback((typedText: string, requestBody: ScanRequestBody) => {
     const attemptId = nextAttemptId.current++;
-    setAttempts((previous) => [newScanAttempt(attemptId, typedText, requestBody), ...previous]);
+    const mode = scanModeForNewScans.current;
+    setAttempts((previous) => [newScanAttempt(attemptId, typedText, requestBody, mode), ...previous]);
   }, []);
 
   useEffect(() => {
@@ -508,7 +574,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     identifyRequestInFlight.current = true;
     setAttempts((previous) => attemptsWithLookupStarted(previous, attemptId, requestNumber));
     context.api
-      .post(IDENTIFY_ENDPOINT, identifyRequestBody(oldestQueued.requestBody, answersToSend))
+      .post(IDENTIFY_ENDPOINT, identifyRequestBodyForMode(oldestQueued.requestBody, answersToSend, oldestQueued.mode))
       .then((response: any) => {
         identifyRequestInFlight.current = false;
         setAttempts((previous) => attemptsWithLookupAnswered(previous, attemptId, requestNumber, response.data));
@@ -564,6 +630,39 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
         );
       });
   }, [attempts, context.api]);
+
+  useEffect(() => {
+    if (checkRequestInFlight.current) return;
+    const oldestQueued = oldestAttemptAwaitingCheck(attempts);
+    const bodyToSend = oldestQueued?.check?.bodyToSend;
+    if (!oldestQueued?.check || !bodyToSend || oldestQueued.mode === 'receive') return;
+    const { attemptId } = oldestQueued;
+    const { requestNumber } = oldestQueued.check;
+    checkRequestInFlight.current = true;
+    setAttempts((previous) => attemptsWithCheckStarted(previous, attemptId, requestNumber));
+    context.api
+      .post(checkEndpointOfMode(oldestQueued.mode), bodyToSend)
+      .then((response: any) => {
+        checkRequestInFlight.current = false;
+        if (response.data?.outcome === 'counted' || response.data?.outcome === 'checked') {
+          setExpandedOverrides(({ [attemptId]: _foldedNow, ...others }) => others);
+        }
+        setAttempts((previous) => attemptsWithCheckAnswered(previous, attemptId, requestNumber, response.data));
+      })
+      .catch((error: any) => {
+        checkRequestInFlight.current = false;
+        setAttempts((previous) =>
+          attemptsWithCheckRequestFailed(previous, attemptId, requestNumber, errorMessageFromFailedRequest(error)),
+        );
+      });
+  }, [attempts, context.api]);
+
+  const chooseScanMode = (mode: string) => {
+    if (!isScanMode(mode)) return;
+    setScanMode(mode);
+    writeRememberedScanMode(browserLocalStorage(), mode);
+    focusScanInput();
+  };
 
   const chooseLocation = (locationId: number | null) => {
     setStoredLocationId(locationId);
@@ -653,15 +752,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
       );
       focusScanInput();
     },
-    pickParameterTemplate: (digikeyParameterId, templateId) => {
-      setAttempts((previous) => {
-        const settledPicks = previous.find((each) => each.attemptId === attemptId)?.lookup?.settledAnswers
-          .parameter_template_choices;
-        const picks = parameterTemplateChoicesWithPick(settledPicks, digikeyParameterId, templateId);
-        return attemptsWithAnswerQueued(previous, attemptId, { parameter_template_choices: picks });
-      });
-      focusScanInput();
-    },
+    pickParameterTemplate: pickParameterTemplateForAttempt(attemptId),
     receive: (receiveDuplicateAnyway) => {
       setAttempts((previous) => {
         const attempt = previous.find((each) => each.attemptId === attemptId);
@@ -675,6 +766,31 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
         );
         return decision.body ? attemptsWithReceiveQueued(previous, attemptId, decision.body, newReceiveId()) : previous;
       });
+      focusScanInput();
+    },
+  });
+
+  const pickParameterTemplateForAttempt = (attemptId: number) => (digikeyParameterId: number, templateId: number | null | undefined) => {
+    setAttempts((previous) => {
+      const settledPicks = previous.find((each) => each.attemptId === attemptId)?.lookup?.settledAnswers
+        .parameter_template_choices;
+      const picks = parameterTemplateChoicesWithPick(settledPicks, digikeyParameterId, templateId);
+      return attemptsWithAnswerQueued(previous, attemptId, { parameter_template_choices: picks });
+    });
+    focusScanInput();
+  };
+
+  const checkActionsForAttempt = (attemptId: number): CheckPlanActions => ({
+    changeForm: (formChange) => setAttempts((previous) => attemptsWithCheckFormChanged(previous, attemptId, formChange)),
+    tickParameter: (parameterTemplateId, ticked) =>
+      setAttempts((previous) => attemptsWithParameterTicked(previous, attemptId, parameterTemplateId, ticked)),
+    pickParameterTemplate: pickParameterTemplateForAttempt(attemptId),
+    apply: () => {
+      setAttempts((previous) => attemptsWithCheckQueued(previous, attemptId, newReceiveId()));
+      focusScanInput();
+    },
+    switchToReceive: () => {
+      setAttempts((previous) => attemptsSwitchedToReceive(previous, attemptId));
       focusScanInput();
     },
   });
@@ -696,13 +812,36 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
 
   return (
     <Stack gap='md' pt='md'>
-      <StockLocationBar
-        locations={locations}
-        storedLocationId={storedLocationId}
-        pageLocationId={pageLocationId}
-        pickerErrorMessage={pickerErrorMessage}
-        chooseLocation={chooseLocation}
-      />
+      <Stack gap={4}>
+        <SegmentedControl
+          value={scanMode}
+          onChange={chooseScanMode}
+          data={SCAN_MODES.map((mode) => ({ value: mode, label: SCAN_MODE_TITLES[mode] }))}
+          data-scan-mode-toggle={scanMode}
+        />
+        {scanMode !== 'receive' && (
+          <Text size='xs' c='dimmed' data-scan-mode-explanation={scanMode}>
+            {scanMode === 'stock_check'
+              ? 'Stock check: scan a bag, count it, and record the count on its stock item. Nothing is received.'
+              : 'Part check: scan a bag to compare its part with DigiKey; only what you tick is written.'}
+          </Text>
+        )}
+      </Stack>
+      {scanMode === 'receive' ? (
+        <StockLocationBar
+          locations={locations}
+          storedLocationId={storedLocationId}
+          pageLocationId={pageLocationId}
+          pickerErrorMessage={pickerErrorMessage}
+          chooseLocation={chooseLocation}
+        />
+      ) : (
+        pickerErrorMessage && (
+          <Alert color='red' variant='light' p='xs' title='Could not load the parameter templates'>
+            <Text size='sm'>{pickerErrorMessage}</Text>
+          </Alert>
+        )
+      )}
       <TextInput
         ref={scanInputRef}
         size='xl'
@@ -749,6 +888,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
               c='dimmed'
               data-session-summary='true'
               data-session-received={summaryOfSession.received}
+              data-session-checked={summaryOfSession.checked}
               data-session-waiting={summaryOfSession.waiting}
               data-session-blocked={summaryOfSession.blocked}
             >
@@ -765,6 +905,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
                 toggleExpanded={() => toggleExpanded(attempt.attemptId, isExpanded)}
                 actions={actionsForAttempt(attempt.attemptId)}
                 receiveActions={receiveActionsForAttempt(attempt.attemptId)}
+                checkActions={checkActionsForAttempt(attempt.attemptId)}
                 receiveContext={receiveContext}
               />
             );

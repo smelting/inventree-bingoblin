@@ -1,0 +1,433 @@
+"""Takes the screenshots of the BinGoblin wiki on the real Scan & Receive page, from dummy data only.
+
+Not a test: pytest collects only test_*.py, so the browser tests in CI never run it, and it skips itself unless
+WIKI_SCREENSHOT_OUTPUT_DIRECTORY names the directory the PNGs go to. Run it with scripts/take_wiki_screenshots.sh.
+
+DigiKey is the recorded fake (e2e/fake_digikey_api.py), which also answers the hand-written 1500 pF capacitor in
+e2e/wiki_screenshot_digikey_responses/. The browser never reaches DigiKey's photo host either: the photo thumbnails
+are answered with a drawing of a chip capacitor. Order numbers 1K10000001 and 10K200000002 and the 12Z values are
+dummies; the user is the throwaway test admin. Everything arranged or written is deleted again afterwards.
+
+One scene follows the next, as on a shop floor: receive the capacitor bag (plan, then received card), a garbled scan,
+a stock check of the same bag, a part check after its parameters were aged by hand, a part check of a bag whose part
+does not exist, then the page's other tabs and the plugin's settings in InvenTree's admin center.
+"""
+
+import dataclasses
+import io
+import os
+from pathlib import Path
+
+import pytest
+from PIL import Image, ImageDraw
+from receive_page_driver import ReceivePageDriver
+from test_receive_page_check_mode import check_panel, choose_scan_mode, press_check_apply, wait_for_check_answer
+from test_receive_page_receive import (
+    choose_page_location,
+    pick_category,
+    pick_from_select,
+    press_receive,
+    received_stock_item_id,
+    receive_panel,
+    scan,
+    wait_for_receive_answer,
+)
+
+from bingoblin.tests import barcode_payloads
+
+OUTPUT_DIRECTORY_ENVIRONMENT_VARIABLE = 'WIKI_SCREENSHOT_OUTPUT_DIRECTORY'
+VIEWPORT = {'width': 1280, 'height': 900}
+DEVICE_SCALE_FACTOR = 1
+PNG_PALETTE_COLOR_COUNT = 256
+CROP_MARGIN_PIXELS = 12
+
+CAPACITOR_DIGIKEY_PART_NUMBER = '399-C0805C152K5RACTUCT-ND'
+CAPACITOR_MANUFACTURER_PART_NUMBER = 'C0805C152K5RACTU'
+CAPACITOR_MANUFACTURER_NAME = 'KEMET'
+CAPACITOR_LABEL_QUANTITY = 4000
+CAPACITOR_COUNTED_QUANTITY = 3650
+CAPACITOR_LABEL_FIELDS = (
+    f'P{CAPACITOR_DIGIKEY_PART_NUMBER}',
+    f'1P{CAPACITOR_MANUFACTURER_PART_NUMBER}',
+    f'30P{CAPACITOR_DIGIKEY_PART_NUMBER}',
+    'K',
+    '1K10000001',
+    '10K200000002',
+    '9D2436',
+    '1TE2436100001',
+    '11K1',
+    '4LMX',
+    f'Q{CAPACITOR_LABEL_QUANTITY}',
+    '11ZPICK',
+    '12Z1000001',
+    '13Z999999',
+    '20Z' + '0' * 64,
+)
+CAPACITOR_SCAN = (
+    '[)>' + barcode_payloads.RS + '06' + barcode_payloads.GS + barcode_payloads.GS.join(CAPACITOR_LABEL_FIELDS)
+    + barcode_payloads.RS + barcode_payloads.EOT
+)
+GARBLED_SCAN = barcode_payloads.SITE_DIGIKEY_RNCP_180R_TRUNCATED_SHIFTED_TAIL
+PART_NOT_IN_INVENTREE_SCAN = barcode_payloads.SITE_DIGIKEY_RMCF_33R0
+PART_NOT_IN_INVENTREE_MANUFACTURER_NAME = 'Stackpole Electronics Inc'
+PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER = 'RMCF0805FT33R0'
+
+DIGIKEY_SUPPLIER_NAME = 'DigiKey'
+DIGIKEY_SUPPLIER_SETTING_KEY = 'DIGIKEY_SUPPLIER_COMPANY'
+TOP_CATEGORY_NAME = 'Capacitors'
+CATEGORY_NAME = 'Ceramic'
+LOCATION_NAME = 'Shelf A'
+WIKI_TEMPLATE_UNITS_BY_NAME = {
+    'Capacitance': 'F',
+    'Voltage Rating': 'V',
+    'Tolerance': '',
+    'Temp Coefficient': '',
+    'Package': '',
+    'Mounting': '',
+    'ESR': 'ohm',
+}
+CATEGORY_TEMPLATE_NAMES = ('Capacitance', 'Voltage Rating', 'ESR')
+DIGIKEY_PARAMETER_MAPPINGS_PICKED_ON_THE_CARD = {
+    14: 'Voltage Rating',
+    17: 'Temp Coefficient',
+    16: 'Package',
+    69: 'Mounting',
+}
+PART_CHECK_AGED_VALUES = {'Capacitance': '1500 pF', 'Tolerance': '±20%'}
+PART_CHECK_MISSING_TEMPLATE_NAME = 'Voltage Rating'
+DIGIKEY_PHOTO_HOST_ROUTE = '**://mm.digikey.com/**'
+PARAMETERS_PATH = '/api/parameter/'
+USER_SETTINGS_PATH = '/api/settings/user/'
+DISPLAY_HISTORY_TAB_SETTING_KEY = 'DISPLAY_HISTORY_TAB'
+
+
+@dataclasses.dataclass
+class WikiCatalog:
+    """The REST client and what the scenes arranged: the category, location and part parameter templates by name."""
+
+    rest_api: object
+    category: dict
+    location: dict
+    templates_by_name: dict[str, dict]
+
+
+class ScreenshotWriter:
+    """Saves each screenshot as <output directory>/<name>.png, reduced to a 256-colour palette to keep files small."""
+
+    def __init__(self, output_directory: Path):
+        self.output_directory = output_directory
+        self.output_directory.mkdir(parents=True, exist_ok=True)
+
+    def save_image(self, image, name: str) -> Path:
+        palette_image = image.convert('RGB').quantize(
+            colors=PNG_PALETTE_COLOR_COUNT, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE
+        )
+        path = self.output_directory / f'{name}.png'
+        palette_image.save(path, format='PNG', optimize=True)
+        return path
+
+    def save(self, target, name: str) -> Path:
+        """target is a Playwright page (its viewport) or locator (cropped to its own box)."""
+        return self.save_image(Image.open(io.BytesIO(target.screenshot(animations='disabled'))), name)
+
+    def save_top_of(self, container, last_included, name: str) -> Path:
+        """The container from its top down to the bottom of last_included (inside it), plus a small margin, so the
+        long identify details below a card's action panel are left out."""
+        container.scroll_into_view_if_needed()
+        whole = Image.open(io.BytesIO(container.screenshot(animations='disabled')))
+        container_box = container.bounding_box()
+        last_included_box = last_included.bounding_box()
+        cropped_height = last_included_box['y'] + last_included_box['height'] - container_box['y'] + CROP_MARGIN_PIXELS
+        cropped_height_in_image = round(min(cropped_height * DEVICE_SCALE_FACTOR, whole.height))
+        return self.save_image(whole.crop((0, 0, whole.width, cropped_height_in_image)), name)
+
+
+HIDE_INVENTREE_NOTICES_STYLE = (
+    '.mantine-Notifications-root, [class*="Indicator-indicator"] { display: none !important; }'
+)
+HIDE_SUPERUSER_ALERT_SCRIPT = """
+for (const title of document.querySelectorAll('[class*="Alert-title"]')) {
+  if (title.textContent.includes('Superuser Mode')) title.closest('[class*="Alert-root"]').style.display = 'none';
+}
+"""
+
+
+def tidy_inventree_page(page) -> None:
+    """Hides InvenTree's toasts, the notification count and the superuser warning of the throwaway admin, and moves
+    the pointer away so no hover state shows."""
+    page.add_style_tag(content=HIDE_INVENTREE_NOTICES_STYLE)
+    page.evaluate(HIDE_SUPERUSER_ALERT_SCRIPT)
+    page.mouse.move(VIEWPORT['width'] - 5, VIEWPORT['height'] - 5)
+
+
+def chip_capacitor_photo_jpeg() -> bytes:
+    """A plain drawing of an 0805 chip capacitor, standing in for DigiKey's product photo in the browser."""
+    photo = Image.new('RGB', (300, 300), (255, 255, 255))
+    drawing = ImageDraw.Draw(photo)
+    drawing.rounded_rectangle((60, 105, 240, 195), radius=8, fill=(196, 160, 112))
+    drawing.rounded_rectangle((52, 100, 100, 200), radius=6, fill=(200, 200, 205), outline=(150, 150, 158), width=2)
+    drawing.rounded_rectangle((200, 100, 248, 200), radius=6, fill=(200, 200, 205), outline=(150, 150, 158), width=2)
+    encoded = io.BytesIO()
+    photo.save(encoded, format='JPEG', quality=90)
+    return encoded.getvalue()
+
+
+def answer_digikey_photos_with_a_drawing(context) -> None:
+    photo = chip_capacitor_photo_jpeg()
+    context.route(
+        DIGIKEY_PHOTO_HOST_ROUTE, lambda route: route.fulfill(status=200, body=photo, content_type='image/jpeg')
+    )
+
+
+def delete_everything_the_scenes_may_have_written(rest_api) -> None:
+    for manufacturer_part_number in (CAPACITOR_MANUFACTURER_PART_NUMBER, PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER):
+        rest_api.delete_parts_with_manufacturer_part_number(manufacturer_part_number)
+    rest_api.delete_companies_named(CAPACITOR_MANUFACTURER_NAME, PART_NOT_IN_INVENTREE_MANUFACTURER_NAME, DIGIKEY_SUPPLIER_NAME)
+    rest_api.delete_part_categories_named(TOP_CATEGORY_NAME, CATEGORY_NAME)
+    rest_api.delete_stock_locations_named(LOCATION_NAME)
+    rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, '')
+    rest_api.forget_every_remembered_category_choice()
+    rest_api.forget_every_remembered_manufacturer_choice()
+    rest_api.delete_parameter_templates_named(*WIKI_TEMPLATE_UNITS_BY_NAME)
+    rest_api.forget_every_remembered_parameter_mapping()
+
+
+@pytest.fixture
+def screenshot_writer() -> ScreenshotWriter:
+    output_directory = os.environ.get(OUTPUT_DIRECTORY_ENVIRONMENT_VARIABLE)
+    if not output_directory:
+        pytest.skip(f'wiki screenshots are taken only when {OUTPUT_DIRECTORY_ENVIRONMENT_VARIABLE} is set')
+    return ScreenshotWriter(Path(output_directory).resolve())
+
+
+@pytest.fixture
+def wiki_catalog(screenshot_writer, inventree_test_data, fake_digikey_credentials) -> WikiCatalog:
+    """A DigiKey supplier, the capacitor's and the resistor's manufacturers, Capacitors / Ceramic with Capacitance,
+    Voltage Rating and an ESR that a ceramic capacitor has no value for attached, the location Shelf A, and the part
+    parameter templates of the wiki's starter set for capacitors."""
+    rest_api = inventree_test_data
+    delete_everything_the_scenes_may_have_written(rest_api)
+    digikey_supplier = rest_api.create(
+        '/api/company/',
+        {'name': DIGIKEY_SUPPLIER_NAME, 'is_manufacturer': False, 'is_supplier': True, 'description': 'Distributor'},
+    )
+    rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, str(digikey_supplier['pk']))
+    rest_api.create_company(CAPACITOR_MANUFACTURER_NAME)
+    rest_api.create_company(PART_NOT_IN_INVENTREE_MANUFACTURER_NAME)
+    top_category = rest_api.create('/api/part/category/', {'name': TOP_CATEGORY_NAME, 'description': 'Capacitors'})
+    category = rest_api.create(
+        '/api/part/category/', {'name': CATEGORY_NAME, 'description': 'MLCC', 'parent': top_category['pk']}
+    )
+    templates_by_name = {
+        name: rest_api.create_part_parameter_template(name, units=units) for name, units in WIKI_TEMPLATE_UNITS_BY_NAME.items()
+    }
+    for template_name in CATEGORY_TEMPLATE_NAMES:
+        rest_api.create(
+            '/api/part/category/parameters/',
+            {'category': category['pk'], 'template': templates_by_name[template_name]['pk'], 'default_value': ''},
+        )
+    catalog = WikiCatalog(
+        rest_api=rest_api,
+        category=category,
+        location=rest_api.create('/api/stock/location/', {'name': LOCATION_NAME, 'description': 'Small parts drawers'}),
+        templates_by_name=templates_by_name,
+    )
+    yield catalog
+    delete_everything_the_scenes_may_have_written(rest_api)
+
+
+@pytest.fixture
+def wiki_page(wiki_catalog, browser, inventree_server_url, logged_in_storage_state) -> ReceivePageDriver:
+    context = browser.new_context(
+        storage_state=logged_in_storage_state, viewport=VIEWPORT, device_scale_factor=DEVICE_SCALE_FACTOR
+    )
+    answer_digikey_photos_with_a_drawing(context)
+    driver = ReceivePageDriver.open(context.new_page(), inventree_server_url)
+    yield driver
+    context.close()
+
+
+@pytest.fixture
+def stock_history_tab_shown(inventree_rest_api) -> None:
+    """InvenTree 1.7 shows a stock item's tracking entries on its History tab only while the user setting
+    DISPLAY_HISTORY_TAB is on; it is turned on for the screenshot and put back afterwards."""
+    setting_path = f'{USER_SETTINGS_PATH}{DISPLAY_HISTORY_TAB_SETTING_KEY}/'
+    value_before = inventree_rest_api.request('GET', setting_path)['value']
+    inventree_rest_api.request('PATCH', setting_path, json={'value': True})
+    yield
+    inventree_rest_api.request('PATCH', setting_path, json={'value': value_before})
+
+
+def save_card_down_to(receive_page, screenshot_writer, attempt_number: int, last_included_selector: str, name: str) -> None:
+    tidy_inventree_page(receive_page.page)
+    card = receive_page.scan_card(attempt_number)
+    screenshot_writer.save_top_of(card, card.locator(last_included_selector).first, name)
+
+
+def save_whole_card(receive_page, screenshot_writer, attempt_number: int, name: str) -> None:
+    tidy_inventree_page(receive_page.page)
+    card = receive_page.scan_card(attempt_number)
+    card.scroll_into_view_if_needed()
+    screenshot_writer.save(card, name)
+
+
+def save_viewport_from_the_top(page, screenshot_writer, name: str) -> None:
+    page.evaluate('window.scrollTo(0, 0)')
+    tidy_inventree_page(page)
+    screenshot_writer.save(page, name)
+
+
+def save_viewport_down_to(page, last_included, screenshot_writer, name: str) -> None:
+    """The viewport from the top of the page down to the bottom of last_included, so a short tab has no blank tail."""
+    page.evaluate('window.scrollTo(0, 0)')
+    tidy_inventree_page(page)
+    last_included_box = last_included.bounding_box()
+    clipped_height = min(last_included_box['y'] + last_included_box['height'] + CROP_MARGIN_PIXELS * 2, VIEWPORT['height'])
+    clip = {'x': 0, 'y': 0, 'width': VIEWPORT['width'], 'height': clipped_height}
+    screenshot_writer.save_image(Image.open(io.BytesIO(page.screenshot(clip=clip, animations='disabled'))), name)
+
+
+def visible_tab_panel(page):
+    return page.get_by_role('tabpanel').filter(visible=True).first
+
+
+def map_digikey_parameters_on_the_card(receive_page, attempt_number: int) -> None:
+    panel = receive_panel(receive_page, attempt_number)
+    panel.locator('button[data-plan-parameters-not-filled-toggle]').click()
+    for digikey_parameter_id, template_name in DIGIKEY_PARAMETER_MAPPINGS_PICKED_ON_THE_CARD.items():
+        template_units = WIKI_TEMPLATE_UNITS_BY_NAME[template_name]
+        pick_from_select(
+            receive_page.page,
+            panel.locator(f'input[data-plan-parameter-picker="{digikey_parameter_id}"]'),
+            f'Map to {template_name} ({template_units})' if template_units else f'Map to {template_name}',
+        )
+        panel.locator(f'[data-plan-parameter="{template_name}"][data-plan-parameter-resolution="chosen"]').wait_for(
+            state='visible', timeout=20_000
+        )
+    toggle = panel.locator('button[data-plan-parameters-not-filled-toggle]')
+    if toggle.count():
+        toggle.click()
+
+
+def receive_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> int:
+    """The scan page, the capacitor's receive plan and its received card; the received stock item's id."""
+    choose_page_location(receive_page, catalog.location)
+    look_up_button = receive_page.page.get_by_role('button', name='Look up')
+    save_viewport_down_to(receive_page.page, look_up_button, screenshot_writer, 'scan-page-receive-mode')
+    scan(receive_page, CAPACITOR_SCAN)
+    receive_page.wait_for_outcome(1, 'new_part')
+    map_digikey_parameters_on_the_card(receive_page, 1)
+    pick_category(receive_page, 1, catalog.category)
+    receive_page.scan_input.click()
+    save_viewport_from_the_top(receive_page.page, screenshot_writer, 'hero-scan-page-with-receive-plan')
+    save_card_down_to(receive_page, screenshot_writer, 1, 'button[data-receive-submit]', 'receive-plan-new-part')
+    press_receive(receive_page, 1)
+    wait_for_receive_answer(receive_page, 1, 'received')
+    save_card_down_to(receive_page, screenshot_writer, 1, '[data-received-details]', 'receive-received-card')
+    return received_stock_item_id(receive_page, 1)
+
+
+def garbled_scan_scene(receive_page, screenshot_writer) -> None:
+    receive_page.scan_input.click()
+    scan(receive_page, GARBLED_SCAN)
+    receive_page.page.get_by_text('Garbled scan — rescan this label').wait_for(timeout=10_000)
+    save_whole_card(receive_page, screenshot_writer, 2, 'garbled-scan-card')
+
+
+def stock_check_scenes(receive_page, screenshot_writer, stock_item_id: int) -> None:
+    choose_scan_mode(receive_page, 'Stock check', 'stock_check')
+    scan(receive_page, CAPACITOR_SCAN)
+    receive_page.wait_for_outcome(3, 'add_stock_to_existing_part')
+    panel = check_panel(receive_page, 3, 'stock_check')
+    panel.locator(f'input[data-stock-check-candidate="{stock_item_id}"]').wait_for()
+    panel.locator('input[data-stock-check-count-input]').fill(str(CAPACITOR_COUNTED_QUANTITY))
+    save_card_down_to(receive_page, screenshot_writer, 3, 'button[data-check-apply="stock_check"]', 'stock-check-count')
+    press_check_apply(receive_page, 3, 'stock_check')
+    wait_for_check_answer(receive_page, 3, 'counted')
+    save_card_down_to(receive_page, screenshot_writer, 3, '[data-check-result="counted"]', 'stock-check-counted')
+
+
+def stock_history_scene(receive_page, screenshot_writer, stock_item_id: int) -> None:
+    page = receive_page.page.context.new_page()
+    page.goto(f'{receive_page.server_url}/web/stock/item/{stock_item_id}/history')
+    page.get_by_text('Counted by the BinGoblin plugin').first.wait_for(timeout=30_000)
+    save_viewport_from_the_top(page, screenshot_writer, 'stock-check-inventree-history')
+    page.close()
+
+
+def age_the_received_part_for_a_part_check(catalog: WikiCatalog) -> None:
+    """Capacitance written the old way, another Tolerance, no Voltage Rating and no image, as on a part received
+    before 0.4.1."""
+    rest_api = catalog.rest_api
+    part = rest_api.parts_with_manufacturer_part_number(CAPACITOR_MANUFACTURER_PART_NUMBER)[0]
+    parameters = rest_api.request(
+        'GET', PARAMETERS_PATH, params={'model_type': 'part.part', 'model_id': part['pk'], 'template_detail': True}
+    )
+    for parameter in parameters:
+        template_name = parameter['template_detail']['name']
+        if template_name in PART_CHECK_AGED_VALUES:
+            rest_api.request('PATCH', f'{PARAMETERS_PATH}{parameter["pk"]}/', json={'data': PART_CHECK_AGED_VALUES[template_name]})
+        elif template_name == PART_CHECK_MISSING_TEMPLATE_NAME:
+            rest_api.request('DELETE', f'{PARAMETERS_PATH}{parameter["pk"]}/')
+    rest_api.request('PATCH', f'/api/part/{part["pk"]}/', json={'image': None})
+
+
+def part_check_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
+    age_the_received_part_for_a_part_check(catalog)
+    choose_scan_mode(receive_page, 'Part check', 'part_check')
+    scan(receive_page, CAPACITOR_SCAN)
+    receive_page.wait_for_outcome(4, 'add_stock_to_existing_part')
+    panel = check_panel(receive_page, 4, 'part_check')
+    panel.locator('[data-check-parameter="Capacitance"]').wait_for()
+    for folded_group_toggle in panel.locator('button[data-check-parameters-toggle]').all():
+        folded_group_toggle.click()
+    save_card_down_to(receive_page, screenshot_writer, 4, 'button[data-check-apply="part_check"]', 'part-check-preview')
+    press_check_apply(receive_page, 4, 'part_check')
+    wait_for_check_answer(receive_page, 4, 'checked')
+    save_card_down_to(receive_page, screenshot_writer, 4, '[data-check-result="checked"]', 'part-check-applied')
+
+
+def part_not_found_scene(receive_page, screenshot_writer) -> None:
+    scan(receive_page, PART_NOT_IN_INVENTREE_SCAN)
+    receive_page.scan_card(5).locator('[data-check-switch-to-receive]').wait_for(state='visible', timeout=20_000)
+    save_card_down_to(receive_page, screenshot_writer, 5, '[data-check-blocked-reason]', 'part-check-part-not-found')
+
+
+def tab_scenes(receive_page, screenshot_writer) -> None:
+    page = receive_page.page
+    receive_page.open_tab('Parameter mapping', tab_focuses_an_input=False)
+    page.locator('[data-remembered-parameter-mapping]').first.wait_for(state='visible')
+    save_viewport_down_to(page, visible_tab_panel(page), screenshot_writer, 'tab-parameter-mapping')
+    receive_page.open_tab('Remembered categories', tab_focuses_an_input=False)
+    page.get_by_text(CATEGORY_NAME).filter(visible=True).first.wait_for(state='visible')
+    save_viewport_down_to(page, visible_tab_panel(page), screenshot_writer, 'tab-remembered-categories')
+    receive_page.open_scanner_setup_tab()
+    save_viewport_down_to(page, visible_tab_panel(page), screenshot_writer, 'tab-scanner-setup')
+    page.get_by_role('button', name='Configure step by step').click()
+    page.locator('[data-wizard-phase="set"]').wait_for(timeout=10_000)
+    page.locator('svg[data-code128-content]:visible').first.wait_for()
+    save_viewport_down_to(page, visible_tab_panel(page), screenshot_writer, 'tab-scanner-setup-step')
+
+
+def plugin_settings_scene(receive_page, screenshot_writer) -> None:
+    """Only the Plugin Settings section of the plugin's drawer in InvenTree's admin center."""
+    page = receive_page.page
+    page.goto(f'{receive_page.server_url}/web/settings/admin/plugin/bingoblin/')
+    drawer = page.get_by_role('dialog')
+    drawer.get_by_text('Keep empty category parameters').wait_for(timeout=30_000)
+    drawer.get_by_text('Plugin Information').click()
+    drawer.get_by_text('Package Name:').wait_for(state='hidden')
+    tidy_inventree_page(page)
+    settings_section = drawer.locator('[class*="Accordion-item"]').filter(has_text='Keep empty category parameters')
+    screenshot_writer.save(settings_section, 'plugin-settings')
+
+
+def test_take_wiki_screenshots(wiki_catalog, wiki_page, screenshot_writer, stock_history_tab_shown):
+    stock_item_id = receive_scenes(wiki_page, wiki_catalog, screenshot_writer)
+    garbled_scan_scene(wiki_page, screenshot_writer)
+    stock_check_scenes(wiki_page, screenshot_writer, stock_item_id)
+    stock_history_scene(wiki_page, screenshot_writer, stock_item_id)
+    part_check_scenes(wiki_page, wiki_catalog, screenshot_writer)
+    part_not_found_scene(wiki_page, screenshot_writer)
+    tab_scenes(wiki_page, screenshot_writer)
+    plugin_settings_scene(wiki_page, screenshot_writer)

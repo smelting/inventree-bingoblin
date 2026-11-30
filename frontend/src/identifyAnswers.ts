@@ -5,6 +5,7 @@ import type {
   ParameterTemplateChoice,
   RejectedChoice,
 } from './identifyEndpoint.ts';
+import type { ScanMode } from './checkEndpoint.ts';
 import type { ScanRequestBody } from './scanEndpoint.ts';
 
 /**
@@ -121,4 +122,14 @@ export function identifyRequestBody(scanRequestBody: ScanRequestBody, answers: I
     Object.assign(body, { [name]: answer });
   }
   return body;
+}
+
+/** identifyRequestBody, plus check_mode for a scan taken in a check mode (Receive sends none). */
+export function identifyRequestBodyForMode(
+  scanRequestBody: ScanRequestBody,
+  answers: IdentifyAnswers,
+  mode: ScanMode,
+): IdentifyRequestBody {
+  const body = identifyRequestBody(scanRequestBody, answers);
+  return mode === 'receive' ? body : { ...body, check_mode: mode };
 }
