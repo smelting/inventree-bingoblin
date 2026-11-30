@@ -1,5 +1,6 @@
 """POST /plugin/bingoblin/identify/ and the remembered manufacturer choices endpoints (docs/api/identify.md, with
-the receive_plan of docs/api/receive.md).
+the receive_plan of docs/api/receive.md and, when check_mode is sent, the check_plan of docs/api/check.md; check_plan
+is null without check_mode).
 
 /identify/ takes the same scan input as /scan/ and decodes it again itself, so a client can never declare a garbled
 scan good. Every follow-up answer is checked against a fresh DigiKey lookup and the current InvenTree data. The answer
@@ -13,6 +14,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from users.permissions import check_user_role
 
+from ..checking.check_identification import CheckMode
+from ..checking.check_plan import add_check_plan_to_identify_json, check_plan_for
 from ..receiving.django_catalog import DjangoInventreeCatalog, RememberedManufacturerChoices
 from ..receiving.identify_label import IdentifyRequest, IdentifyResult, ParameterTemplateChoice, identify_label
 from ..receiving.identify_response_json import company_json, remembered_choice_json
@@ -59,6 +62,7 @@ class IdentifyRequestSerializer(ScanRequestSerializer):
     parameter_template_choices = ParameterTemplateChoiceSerializer(
         many=True, required=False, allow_null=True, max_length=MAXIMUM_PARAMETER_TEMPLATE_CHOICES
     )
+    check_mode = serializers.ChoiceField(choices=[each.value for each in CheckMode], required=False, allow_null=True)
 
     def validate_typed_manufacturer_part_number(self, value):
         typed = value.strip()
@@ -148,7 +152,14 @@ class IdentifyLabelView(APIView):
             now_iso8601=timezone.now().isoformat(),
         )
         plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
-        return Response(identify_response_json_with_receive_plan(result, plan))
+        identify_json = identify_response_json_with_receive_plan(result, plan)
+        check_mode = attributes.get('check_mode')
+        check_plan = (
+            check_plan_for(result, identify_request, CheckMode(check_mode), self.plugin, request.user)
+            if check_mode
+            else None
+        )
+        return Response(add_check_plan_to_identify_json(identify_json, check_plan))
 
 
 def remembered_choice_listing_json(choice, catalog: DjangoInventreeCatalog) -> dict:

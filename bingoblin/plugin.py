@@ -21,6 +21,7 @@ from .api.identify_views import (
     RememberedManufacturerChoiceDetailView,
     RememberedManufacturerChoiceListView,
 )
+from .api.check_views import PartCheckView, StockCheckView
 from .api.receive_views import ReceiveView
 from .api.scan_views import ScanBarcodeView
 from .suppliers.digikey_api.client_provider import DigiKeyClientProvider, digikey_client_provider
@@ -45,7 +46,7 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
     VERSION = PLUGIN_VERSION
     MIN_VERSION = '1.7.0'
     AUTHOR = 'Nick Sorensen'
-    PUBLISH_DATE = '2026-11-29'
+    PUBLISH_DATE = '2026-11-30'
     WEBSITE = 'https://github.com/smelting/inventree-bingoblin'
     LICENSE = 'MIT'
 
@@ -71,9 +72,9 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
             'model_filters': {'is_supplier': True},
         },
         DOWNLOAD_PART_PHOTOS_SETTING: {
-            'name': 'Add product photos to new parts',
+            'name': 'Add product photos to parts',
             'description': 'When a receive creates a new part, download the supplier\'s product photo and set it as '
-            'the part image. Existing parts are never changed',
+            'the part image. An existing part only gets one when a part check offers it and you tick it',
             'validator': bool,
             'default': True,
         },
@@ -128,6 +129,8 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
                 name='remembered-manufacturer',
             ),
             path('receive/', ReceiveView.as_view(plugin=self), name='receive'),
+            path('stock-check/', StockCheckView.as_view(plugin=self), name='stock-check'),
+            path('part-check/', PartCheckView.as_view(plugin=self), name='part-check'),
             path('part-categories/', PartCategoryListView.as_view(plugin=self), name='part-categories'),
             path('stock-locations/', StockLocationListView.as_view(plugin=self), name='stock-locations'),
             path(
