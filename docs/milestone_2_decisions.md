@@ -23,6 +23,8 @@ Milestone 2 adds the DigiKey lookup and matching to existing InvenTree data. The
 | 9 | A supplier part with this DigiKey part number exists, but its manufacturer or MPN disagrees with DigiKey | Show a conflict and block receiving. Manufacturer and MPN outrank the supplier part number. |
 | 10 | Nothing in InvenTree matches | Show "new part". Creating parts comes in milestone 3. |
 
-## Assumption to confirm
+## Remembered manufacturer choices
 
-When the user picks a manufacturer for a name that did not match exactly, the plugin remembers the choice for that DigiKey manufacturer ID, so later scans of the same manufacturer match automatically.
+| # | Situation | Decision |
+|---|---|---|
+| 12 | The user picks an existing manufacturer for a DigiKey manufacturer whose name did not match exactly | Confirmed by the project owner. The plugin remembers the choice under DigiKey's manufacturer ID (not the name), together with the DigiKey name as seen, who picked it and when. The choice is durable and can be deleted. Later scans with that DigiKey manufacturer ID use the company automatically, and the response says `matched_by_remembered_choice` and names the remembered DigiKey name. An exact name match still comes first. If several companies have the exact name, the user picks as before and nothing is remembered. If the remembered company no longer exists or is no longer a manufacturer, the choice is deleted and the user is asked again. Picking "new manufacturer" remembers nothing yet: once milestone 3 creates the company, it records the choice. |

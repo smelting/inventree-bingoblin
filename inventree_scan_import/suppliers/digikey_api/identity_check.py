@@ -9,8 +9,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from ...scanner.scanned_label import ScannedLabel, Supplier
-from .client import DigiKeyApiClient
-from .errors import DigiKeyProductNotFoundError
 from .products import DigiKeyProduct, DigiKeyProductVariation, KeywordSearchResult
 
 
@@ -88,7 +86,7 @@ class IdentityCheckResult:
     explanation: str = ''
 
 
-def _present(value: str | None) -> str | None:
+def present_or_none(value: str | None) -> str | None:
     stripped = value.strip() if value is not None else ''
     return stripped or None
 
@@ -119,7 +117,7 @@ def lifecycle_notices_for_product(product: DigiKeyProduct) -> tuple[str, ...]:
     return tuple(notices)
 
 
-def _candidate(product: DigiKeyProduct) -> CandidateProduct:
+def candidate_for_product(product: DigiKeyProduct) -> CandidateProduct:
     return CandidateProduct(
         manufacturer_name=product.manufacturer.name,
         manufacturer_id=product.manufacturer.manufacturer_id,
@@ -128,7 +126,7 @@ def _candidate(product: DigiKeyProduct) -> CandidateProduct:
     )
 
 
-def _verified_identity(
+def verified_identity_for_product(
     product: DigiKeyProduct, matched_variation: DigiKeyProductVariation | None
 ) -> VerifiedIdentity:
     return VerifiedIdentity(
@@ -142,8 +140,8 @@ def _verified_identity(
     )
 
 
-def _manufacturer_part_number_conflict(label_mpn: str, product: DigiKeyProduct) -> IdentityConflict | None:
-    if _present(product.manufacturer_product_number) == label_mpn:
+def manufacturer_part_number_conflict(label_mpn: str, product: DigiKeyProduct) -> IdentityConflict | None:
+    if present_or_none(product.manufacturer_product_number) == label_mpn:
         return None
     return IdentityConflict(
         kind=ConflictKind.MANUFACTURER_PART_NUMBER_DIFFERS,
@@ -165,7 +163,7 @@ def refusal_or_nothing_to_look_up(claim: LabelIdentityClaim) -> IdentityCheckRes
             looked_up_value=None,
             explanation='The scan is garbled, so nothing from it is looked up or verified. Rescan the label.',
         )
-    if _present(claim.digikey_sku) is None and _present(claim.manufacturer_part_number) is None:
+    if present_or_none(claim.digikey_sku) is None and present_or_none(claim.manufacturer_part_number) is None:
         return IdentityCheckResult(
             outcome=IdentityCheckOutcome.NOTHING_TO_LOOK_UP,
             looked_up_by=None,
@@ -183,10 +181,10 @@ def cross_check_sku_lookup(claim: LabelIdentityClaim, product: DigiKeyProduct | 
     """
     if (early_result := refusal_or_nothing_to_look_up(claim)) is not None:
         return early_result
-    label_sku = _present(claim.digikey_sku)
+    label_sku = present_or_none(claim.digikey_sku)
     if label_sku is None:
         raise ValueError('cross_check_sku_lookup needs a label with a DigiKey part number.')
-    label_mpn = _present(claim.manufacturer_part_number)
+    label_mpn = present_or_none(claim.manufacturer_part_number)
     if product is None:
         return IdentityCheckResult(
             outcome=IdentityCheckOutcome.NOT_FOUND,
@@ -196,7 +194,7 @@ def cross_check_sku_lookup(claim: LabelIdentityClaim, product: DigiKeyProduct | 
         )
 
     matched_variation = next(
-        (each for each in product.variations if _present(each.digikey_product_number) == label_sku), None
+        (each for each in product.variations if present_or_none(each.digikey_product_number) == label_sku), None
     )
     conflicts = []
     if matched_variation is None:
@@ -212,7 +210,7 @@ def cross_check_sku_lookup(claim: LabelIdentityClaim, product: DigiKeyProduct | 
                 ),
             )
         )
-    if label_mpn is not None and (mpn_conflict := _manufacturer_part_number_conflict(label_mpn, product)):
+    if label_mpn is not None and (mpn_conflict := manufacturer_part_number_conflict(label_mpn, product)):
         conflicts.append(mpn_conflict)
 
     lifecycle_notices = lifecycle_notices_for_product(product)
@@ -230,7 +228,7 @@ def cross_check_sku_lookup(claim: LabelIdentityClaim, product: DigiKeyProduct | 
         outcome=IdentityCheckOutcome.VERIFIED,
         looked_up_by=LookupKind.DIGIKEY_PART_NUMBER,
         looked_up_value=label_sku,
-        verified_identity=_verified_identity(product, matched_variation),
+        verified_identity=verified_identity_for_product(product, matched_variation),
         digikey_product=product,
         lifecycle_notices=lifecycle_notices,
         explanation=(
@@ -240,7 +238,7 @@ def cross_check_sku_lookup(claim: LabelIdentityClaim, product: DigiKeyProduct | 
     )
 
 
-def _distinct_products(products: tuple[DigiKeyProduct, ...]) -> tuple[DigiKeyProduct, ...]:
+def distinct_products(products: tuple[DigiKeyProduct, ...]) -> tuple[DigiKeyProduct, ...]:
     """A product listed in both ExactMatches and Products is one product only when manufacturer id, MPN and every
     DigiKey part number agree; DigiKey lists e.g. Diotec BAT54 twice under different SKU families, kept apart."""
     distinct_by_identity: dict[tuple[int, str, tuple[str, ...]], DigiKeyProduct] = {}
@@ -254,6 +252,24 @@ def _distinct_products(products: tuple[DigiKeyProduct, ...]) -> tuple[DigiKeyPro
     return tuple(distinct_by_identity.values())
 
 
+def returned_distinct_products(search_result: KeywordSearchResult | None) -> tuple[DigiKeyProduct, ...]:
+    if search_result is None:
+        return ()
+    return distinct_products(search_result.exact_matches + search_result.products)
+
+
+def exact_manufacturer_part_number_matches(
+    manufacturer_part_number: str, search_result: KeywordSearchResult | None
+) -> tuple[DigiKeyProduct, ...]:
+    """Distinct returned products whose ManufacturerProductNumber is exactly the (whitespace-trimmed) MPN."""
+    wanted = present_or_none(manufacturer_part_number)
+    return tuple(
+        each
+        for each in returned_distinct_products(search_result)
+        if present_or_none(each.manufacturer_product_number) == wanted
+    )
+
+
 def cross_check_manufacturer_part_number_search(
     claim: LabelIdentityClaim, search_result: KeywordSearchResult | None
 ) -> IdentityCheckResult:
@@ -263,22 +279,18 @@ def cross_check_manufacturer_part_number_search(
     """
     if (early_result := refusal_or_nothing_to_look_up(claim)) is not None:
         return early_result
-    label_mpn = _present(claim.manufacturer_part_number)
-    if label_mpn is None or _present(claim.digikey_sku) is not None:
+    label_mpn = present_or_none(claim.manufacturer_part_number)
+    if label_mpn is None or present_or_none(claim.digikey_sku) is not None:
         raise ValueError('cross_check_manufacturer_part_number_search needs a label with an MPN and no SKU.')
 
-    returned_products = (
-        _distinct_products(search_result.exact_matches + search_result.products) if search_result else ()
-    )
-    exact_products = tuple(
-        each for each in returned_products if _present(each.manufacturer_product_number) == label_mpn
-    )
+    returned_products = returned_distinct_products(search_result)
+    exact_products = exact_manufacturer_part_number_matches(label_mpn, search_result)
     common = dict(looked_up_by=LookupKind.MANUFACTURER_PART_NUMBER, looked_up_value=label_mpn)
 
     if not exact_products:
         return IdentityCheckResult(
             outcome=IdentityCheckOutcome.NOT_FOUND,
-            candidates=tuple(_candidate(each) for each in returned_products),
+            candidates=tuple(candidate_for_product(each) for each in returned_products),
             explanation=(
                 f'DigiKey has no product whose manufacturer part number is exactly "{label_mpn}".'
                 + (' The similar products it returned are listed; none was chosen.' if returned_products else '')
@@ -294,7 +306,7 @@ def cross_check_manufacturer_part_number_search(
         )
         return IdentityCheckResult(
             outcome=IdentityCheckOutcome.AMBIGUOUS,
-            candidates=tuple(_candidate(each) for each in exact_products),
+            candidates=tuple(candidate_for_product(each) for each in exact_products),
             explanation=(
                 f'{len(exact_products)} DigiKey product(s) have manufacturer part number "{label_mpn}"; '
                 f'none was chosen.{truncation_note} Scan the DigiKey part number or choose the manufacturer by hand.'
@@ -304,7 +316,7 @@ def cross_check_manufacturer_part_number_search(
     product = exact_products[0]
     return IdentityCheckResult(
         outcome=IdentityCheckOutcome.VERIFIED,
-        verified_identity=_verified_identity(product, None),
+        verified_identity=verified_identity_for_product(product, None),
         digikey_product=product,
         lifecycle_notices=lifecycle_notices_for_product(product),
         explanation=(
@@ -314,23 +326,3 @@ def cross_check_manufacturer_part_number_search(
         **common,
     )
 
-
-def verify_label_identity_with_digikey(claim: LabelIdentityClaim, client: DigiKeyApiClient) -> IdentityCheckResult:
-    """Looks up by SKU when the label has one (never falling back to the MPN), else by MPN.
-
-    A garbled scan makes no API call. Not-found becomes a NOT_FOUND result; every other DigiKeyApiError propagates.
-    """
-    if (early_result := refusal_or_nothing_to_look_up(claim)) is not None:
-        return early_result
-    label_sku = _present(claim.digikey_sku)
-    if label_sku is not None:
-        try:
-            product = client.product_details(label_sku).product
-        except DigiKeyProductNotFoundError:
-            product = None
-        return cross_check_sku_lookup(claim, product)
-    try:
-        search_result = client.keyword_search(_present(claim.manufacturer_part_number)).result
-    except DigiKeyProductNotFoundError:
-        search_result = None
-    return cross_check_manufacturer_part_number_search(claim, search_result)

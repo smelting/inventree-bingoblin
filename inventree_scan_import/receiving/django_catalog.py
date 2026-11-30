@@ -1,0 +1,239 @@
+"""InventreeCatalog over the InvenTree database, and the remembered manufacturer choices store.
+
+Database lookups are deliberately loose (icontains) and then narrowed in Python to exact equality after trimming
+whitespace, so the result never depends on the database's collation (MySQL compares case-insensitively).
+
+Remembered manufacturer choices live in this plugin's PluginConfig.metadata under REMEMBERED_CHOICES_METADATA_KEY,
+as {"<DigiKey manufacturer id>": {company_id, digikey_manufacturer_name, chosen_by_username, chosen_at}}. They survive
+restarts and plugin reloads, and are removed through DELETE /plugin/scan-import/remembered-manufacturers/<id>/.
+
+The DigiKey supplier company is the DIGIKEY_SUPPLIER_COMPANY plugin setting when set. Unset, it is the only supplier
+company whose name, case-folded with everything but letters and digits removed, contains "digikey" ("DigiKey",
+"Digi-Key Electronics"...); several such companies are reported as unclear rather than chosen between.
+"""
+
+import re
+
+from django.db import transaction
+
+from company.models import Company, ManufacturerPart, SupplierPart
+from part.models import Part
+from plugin.models import PluginConfig
+
+from .inventree_catalog import (
+    CompanyRecord,
+    DigiKeySupplierResolution,
+    ManufacturerPartRecord,
+    PartRecord,
+    RememberedManufacturerChoice,
+    SupplierPartRecord,
+)
+
+REMEMBERED_CHOICES_METADATA_KEY = 'remembered_manufacturer_choices'
+
+
+def _web_url(instance) -> str | None:
+    try:
+        return instance.get_absolute_url()
+    except Exception:
+        return None
+
+
+def company_record(company: Company) -> CompanyRecord:
+    return CompanyRecord(
+        company_id=company.pk,
+        name=company.name,
+        description=company.description or '',
+        website=company.website or '',
+        is_manufacturer=bool(company.is_manufacturer),
+        is_supplier=bool(company.is_supplier),
+        active=bool(company.active),
+        web_url=_web_url(company),
+    )
+
+
+def part_record(part: Part) -> PartRecord:
+    return PartRecord(
+        part_id=part.pk,
+        name=part.name,
+        full_name=part.full_name,
+        ipn=part.IPN or None,
+        description=part.description or '',
+        active=bool(part.active),
+        web_url=_web_url(part),
+    )
+
+
+def manufacturer_part_record(manufacturer_part: ManufacturerPart) -> ManufacturerPartRecord:
+    return ManufacturerPartRecord(
+        manufacturer_part_id=manufacturer_part.pk,
+        manufacturer=company_record(manufacturer_part.manufacturer),
+        manufacturer_part_number=manufacturer_part.MPN,
+        part=part_record(manufacturer_part.part),
+        web_url=_web_url(manufacturer_part),
+    )
+
+
+def supplier_part_record(supplier_part: SupplierPart) -> SupplierPartRecord:
+    return SupplierPartRecord(
+        supplier_part_id=supplier_part.pk,
+        supplier=company_record(supplier_part.supplier),
+        sku=supplier_part.SKU,
+        part=part_record(supplier_part.part),
+        manufacturer_part=manufacturer_part_record(supplier_part.manufacturer_part)
+        if supplier_part.manufacturer_part
+        else None,
+        active=bool(supplier_part.active),
+        web_url=_web_url(supplier_part),
+    )
+
+
+def _letters_and_digits_case_folded(text: str) -> str:
+    return re.sub(r'[^0-9a-z]', '', text.casefold())
+
+
+def remembered_choice_from_metadata(digikey_manufacturer_id: str, stored: object) -> RememberedManufacturerChoice | None:
+    """None for an entry that is not well formed; such an entry is never applied."""
+    if not isinstance(stored, dict) or not str(digikey_manufacturer_id).isdigit():
+        return None
+    company_id = stored.get('company_id')
+    if isinstance(company_id, bool) or not isinstance(company_id, int):
+        return None
+    return RememberedManufacturerChoice(
+        digikey_manufacturer_id=int(digikey_manufacturer_id),
+        digikey_manufacturer_name=str(stored.get('digikey_manufacturer_name') or ''),
+        company_id=company_id,
+        chosen_by_username=stored.get('chosen_by_username'),
+        chosen_at_iso8601=str(stored.get('chosen_at') or ''),
+    )
+
+
+class RememberedManufacturerChoices:
+    """Read and write the remembered choices on one PluginConfig row; each write holds a row lock."""
+
+    def __init__(self, plugin_slug: str):
+        self.plugin_slug = plugin_slug
+
+    def _stored_choices(self, plugin_config: PluginConfig | None) -> dict:
+        if plugin_config is None:
+            return {}
+        stored = plugin_config.get_metadata(REMEMBERED_CHOICES_METADATA_KEY, {})
+        return stored if isinstance(stored, dict) else {}
+
+    def _write_stored_choices(self, plugin_config: PluginConfig, stored: dict) -> None:
+        """Writes only the metadata column, so a concurrent change to the plugin's other fields is not overwritten."""
+        metadata = dict(plugin_config.metadata or {})
+        metadata[REMEMBERED_CHOICES_METADATA_KEY] = stored
+        PluginConfig.objects.filter(pk=plugin_config.pk).update(metadata=metadata)
+
+    def all_choices(self) -> tuple[RememberedManufacturerChoice, ...]:
+        stored = self._stored_choices(PluginConfig.objects.filter(key=self.plugin_slug).first())
+        choices = (remembered_choice_from_metadata(key, value) for key, value in stored.items())
+        return tuple(sorted((each for each in choices if each), key=lambda each: each.digikey_manufacturer_id))
+
+    def choice_for(self, digikey_manufacturer_id: int) -> RememberedManufacturerChoice | None:
+        stored = self._stored_choices(PluginConfig.objects.filter(key=self.plugin_slug).first())
+        key = str(digikey_manufacturer_id)
+        return remembered_choice_from_metadata(key, stored[key]) if key in stored else None
+
+    def remember(self, choice: RememberedManufacturerChoice) -> None:
+        with transaction.atomic():
+            plugin_config = PluginConfig.objects.select_for_update().get(key=self.plugin_slug)
+            stored = dict(self._stored_choices(plugin_config))
+            stored[str(choice.digikey_manufacturer_id)] = {
+                'company_id': choice.company_id,
+                'digikey_manufacturer_name': choice.digikey_manufacturer_name,
+                'chosen_by_username': choice.chosen_by_username,
+                'chosen_at': choice.chosen_at_iso8601,
+            }
+            self._write_stored_choices(plugin_config, stored)
+
+    def forget(self, digikey_manufacturer_id: int) -> bool:
+        """True when a choice was stored for that id."""
+        with transaction.atomic():
+            plugin_config = PluginConfig.objects.select_for_update().filter(key=self.plugin_slug).first()
+            stored = dict(self._stored_choices(plugin_config))
+            if stored.pop(str(digikey_manufacturer_id), None) is None:
+                return False
+            self._write_stored_choices(plugin_config, stored)
+            return True
+
+
+class DjangoInventreeCatalog:
+    """digikey_supplier_company_setting is the raw DIGIKEY_SUPPLIER_COMPANY setting value (a pk, or empty)."""
+
+    def __init__(self, remembered_choices: RememberedManufacturerChoices, digikey_supplier_company_setting: object):
+        self.remembered_choices = remembered_choices
+        self.digikey_supplier_company_setting = digikey_supplier_company_setting
+
+    def manufacturers(self) -> tuple[CompanyRecord, ...]:
+        return tuple(company_record(each) for each in Company.objects.filter(is_manufacturer=True).order_by('pk'))
+
+    def company(self, company_id: int) -> CompanyRecord | None:
+        company = Company.objects.filter(pk=company_id).first()
+        return company_record(company) if company else None
+
+    def manufacturer_parts_with_manufacturer_part_number(
+        self, manufacturer_part_number: str
+    ) -> tuple[ManufacturerPartRecord, ...]:
+        wanted = manufacturer_part_number.strip()
+        rows = ManufacturerPart.objects.filter(MPN__icontains=wanted).select_related('manufacturer', 'part')
+        return tuple(manufacturer_part_record(each) for each in rows.order_by('pk') if (each.MPN or '').strip() == wanted)
+
+    def supplier_parts_with_skus(
+        self, supplier_company_id: int, skus: tuple[str, ...]
+    ) -> tuple[SupplierPartRecord, ...]:
+        wanted = {each.strip() for each in skus if each and each.strip()}
+        found = {}
+        for sku in wanted:
+            rows = SupplierPart.objects.filter(supplier_id=supplier_company_id, SKU__icontains=sku).select_related(
+                'supplier', 'part', 'manufacturer_part__manufacturer', 'manufacturer_part__part'
+            )
+            for each in rows:
+                if (each.SKU or '').strip() in wanted:
+                    found[each.pk] = each
+        return tuple(supplier_part_record(found[pk]) for pk in sorted(found))
+
+    def digikey_supplier(self) -> DigiKeySupplierResolution:
+        raw_setting = self.digikey_supplier_company_setting
+        setting = str(getattr(raw_setting, 'pk', raw_setting) or '').strip()
+        if setting:
+            company = Company.objects.filter(pk=setting).first() if setting.isdigit() else None
+            if company is None or not company.is_supplier:
+                return DigiKeySupplierResolution(
+                    None,
+                    None,
+                    problem=(
+                        f'The DigiKey supplier company set in Admin Center > Plugins > Scan & Import (id {setting}) '
+                        'no longer exists or is not a supplier. Set it again.'
+                    ),
+                )
+            return DigiKeySupplierResolution(company_record(company), 'setting')
+        named_like_digikey = tuple(
+            company_record(each)
+            for each in Company.objects.filter(is_supplier=True).order_by('pk')
+            if 'digikey' in _letters_and_digits_case_folded(each.name)
+        )
+        if len(named_like_digikey) > 1:
+            return DigiKeySupplierResolution(
+                None,
+                None,
+                problem=(
+                    f'{len(named_like_digikey)} supplier companies are named like DigiKey '
+                    f'({", ".join(each.name for each in named_like_digikey)}). Choose the DigiKey supplier company '
+                    'in Admin Center > Plugins > Scan & Import.'
+                ),
+                unclear_between=named_like_digikey,
+            )
+        if named_like_digikey:
+            return DigiKeySupplierResolution(named_like_digikey[0], 'name')
+        return DigiKeySupplierResolution(None, None)
+
+    def remembered_manufacturer_choice(self, digikey_manufacturer_id: int) -> RememberedManufacturerChoice | None:
+        return self.remembered_choices.choice_for(digikey_manufacturer_id)
+
+    def remember_manufacturer_choice(self, choice: RememberedManufacturerChoice) -> None:
+        self.remembered_choices.remember(choice)
+
+    def forget_manufacturer_choice(self, digikey_manufacturer_id: int) -> bool:
+        return self.remembered_choices.forget(digikey_manufacturer_id)

@@ -13,8 +13,8 @@ from inventree_scan_import.suppliers.digikey_api.identity_check import (
     cross_check_manufacturer_part_number_search,
     cross_check_sku_lookup,
     label_identity_claim_from_scanned_label,
-    verify_label_identity_with_digikey,
 )
+from inventree_scan_import.suppliers.digikey_api.label_lookup import verify_label_identity_with_digikey
 from inventree_scan_import.suppliers.digikey_api.products import (
     KeywordSearchResult,
     digikey_product_from_json,
@@ -305,12 +305,25 @@ class VerifyThroughClientTest(unittest.TestCase):
         self.assertEqual(result.outcome, IdentityCheckOutcome.VERIFIED)
         self.assertEqual(result.verified_identity.manufacturer_part_number, 'RMCF0805FT51R0')
 
-    def test_sku_not_found_does_not_fall_back_to_mpn(self):
-        client, transport = client_answering(recorded_response('product_details_RMCF0805FT51R0CT-ND'))
+    def test_sku_not_found_falls_back_to_the_label_mpn(self):
+        renamed_product_json = recorded_body('product_details_738-RMCF0805FT51R0CT-ND')['Product']
+        client, transport = client_answering(
+            recorded_response('product_details_RMCF0805FT51R0CT-ND'),
+            json_response(200, {'Products': [renamed_product_json], 'ExactMatches': [], 'ProductsCount': 1}),
+        )
         result = verify_label_identity_with_digikey(
             LabelIdentityClaim('RMCF0805FT51R0CT-ND', 'RMCF0805FT51R0'), client
         )
+        self.assertEqual(result.outcome, IdentityCheckOutcome.VERIFIED)
+        self.assertEqual(result.looked_up_by, LookupKind.MANUFACTURER_PART_NUMBER)
+        self.assertIsNone(result.verified_identity.matched_variation)
+        self.assertEqual(transport.api_requests[1].json_body['Keywords'], 'RMCF0805FT51R0')
+
+    def test_sku_not_found_without_label_mpn_is_not_found(self):
+        client, transport = client_answering(recorded_response('product_details_RMCF0805FT51R0CT-ND'))
+        result = verify_label_identity_with_digikey(LabelIdentityClaim('RMCF0805FT51R0CT-ND', None), client)
         self.assertEqual(result.outcome, IdentityCheckOutcome.NOT_FOUND)
+        self.assertIn('DigiKey part number "RMCF0805FT51R0CT-ND" not found', result.explanation)
         self.assertEqual(len(transport.api_requests), 1)
 
     def test_mpn_only_label_uses_keyword_search(self):

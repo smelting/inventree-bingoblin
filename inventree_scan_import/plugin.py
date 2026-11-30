@@ -1,17 +1,28 @@
-"""Plugin registration: the scan endpoint, the receiving page route and its navigation entry."""
+"""Plugin registration: settings, the scan, identify and remembered-manufacturer endpoints, the receiving page route
+and its navigation entry."""
 
 from django.urls import path
 
 from plugin import InvenTreePlugin
-from plugin.mixins import UrlsMixin, UserInterfaceMixin
+from plugin.mixins import SettingsMixin, UrlsMixin, UserInterfaceMixin
 
 from . import PLUGIN_VERSION
+from .api.identify_views import (
+    IdentifyLabelView,
+    RememberedManufacturerChoiceDetailView,
+    RememberedManufacturerChoiceListView,
+)
 from .api.scan_views import ScanBarcodeView
+from .suppliers.digikey_api.client_provider import DigiKeyClientProvider, digikey_client_provider
+from .suppliers.digikey_api.credentials import DigiKeyCredentials
 
 RECEIVE_PAGE_ROUTE_PATH = 'receive'
+DIGIKEY_CLIENT_ID_SETTING = 'DIGIKEY_CLIENT_ID'
+DIGIKEY_CLIENT_SECRET_SETTING = 'DIGIKEY_CLIENT_SECRET'
+DIGIKEY_SUPPLIER_COMPANY_SETTING = 'DIGIKEY_SUPPLIER_COMPANY'
 
 
-class ScanImportPlugin(UrlsMixin, UserInterfaceMixin, InvenTreePlugin):
+class ScanImportPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlugin):
     """Receive loose DigiKey, Mouser and LCSC component bags into stock by USB barcode scanner, no purchase order."""
 
     NAME = 'ScanImport'
@@ -21,8 +32,59 @@ class ScanImportPlugin(UrlsMixin, UserInterfaceMixin, InvenTreePlugin):
     VERSION = PLUGIN_VERSION
     MIN_VERSION = '1.7.0'
 
+    SETTINGS = {
+        DIGIKEY_CLIENT_ID_SETTING: {
+            'name': 'DigiKey client ID',
+            'description': 'Client ID of your DigiKey API app (developer.digikey.com, Production, Product '
+            'Information v4)',
+            'default': '',
+            'protected': True,
+        },
+        DIGIKEY_CLIENT_SECRET_SETTING: {
+            'name': 'DigiKey client secret',
+            'description': 'Client secret of the same DigiKey API app',
+            'default': '',
+            'protected': True,
+        },
+        DIGIKEY_SUPPLIER_COMPANY_SETTING: {
+            'name': 'DigiKey supplier company',
+            'description': 'The supplier company that is DigiKey. Leave empty to use the only supplier named like '
+            'DigiKey',
+            'model': 'company.company',
+            'model_filters': {'is_supplier': True},
+        },
+    }
+
+    def digikey_credentials(self) -> DigiKeyCredentials | None:
+        """None unless both the client ID and the client secret are set (whitespace around them is ignored)."""
+        client_id = str(self.get_setting(DIGIKEY_CLIENT_ID_SETTING) or '').strip()
+        client_secret = str(self.get_setting(DIGIKEY_CLIENT_SECRET_SETTING) or '').strip()
+        if not client_id or not client_secret:
+            return None
+        return DigiKeyCredentials(client_id=client_id, client_secret=client_secret)
+
+    def digikey_client_provider(self) -> DigiKeyClientProvider:
+        """The process-wide provider; a plugin reload re-imports this module, so a new one (and token) comes with it."""
+        return digikey_client_provider
+
+    def digikey_supplier_company_setting(self) -> object:
+        return self.get_setting(DIGIKEY_SUPPLIER_COMPANY_SETTING)
+
     def setup_urls(self):
-        return [path('scan/', ScanBarcodeView.as_view(), name='scan')]
+        return [
+            path('scan/', ScanBarcodeView.as_view(), name='scan'),
+            path('identify/', IdentifyLabelView.as_view(plugin=self), name='identify'),
+            path(
+                'remembered-manufacturers/',
+                RememberedManufacturerChoiceListView.as_view(plugin=self),
+                name='remembered-manufacturers',
+            ),
+            path(
+                'remembered-manufacturers/<int:digikey_manufacturer_id>/',
+                RememberedManufacturerChoiceDetailView.as_view(plugin=self),
+                name='remembered-manufacturer',
+            ),
+        ]
 
     def get_ui_routes(self, request, context, **kwargs):
         return [

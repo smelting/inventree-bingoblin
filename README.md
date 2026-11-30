@@ -2,7 +2,7 @@
 
 InvenTree 1.7.x plugin (package `inventree-scan-import`, module `inventree_scan_import`, plugin slug `scan-import`). Scan DigiKey, Mouser and LCSC packaging with a USB barcode scanner and, eventually, receive the parts into stock without a purchase order.
 
-Status: Milestone 1 of 4. Decoding and review only. The plugin does not yet create stock or parts, and does not call any supplier API.
+Status: Milestone 2 of 4. Each DigiKey scan is identified through the DigiKey API and matched against existing InvenTree data. The plugin does not yet create stock, parts or companies.
 
 ## What it does now
 
@@ -18,6 +18,15 @@ Adds a **Scan & Receive** navigation item. The page is served at `/web/plugin/sc
 
 The decode endpoint is `POST /plugin/scan-import/scan/` (authenticated users only). It takes either `barcode`, or `supplier` plus `supplier_sku`.
 
+Identification (milestone 2, decisions in [docs/milestone_2_decisions.md](docs/milestone_2_decisions.md), contract in [docs/milestone_2_api.md](docs/milestone_2_api.md)):
+
+- `POST /plugin/scan-import/identify/` decodes the scan again on the server, looks the DigiKey part number up in DigiKey Product Information v4, and answers with exactly one `outcome`. A garbled scan is never looked up.
+- A DigiKey part number that DigiKey no longer knows falls back to a search by the label's MPN. Without one, the user is asked to type it. Up to 5 exact MPN matches are offered for the user to pick. More than that is "too many matches" until the user narrows it by manufacturer name. Nothing is chosen automatically.
+- A label whose MPN or DigiKey part number disagrees with DigiKey is blocked, showing both values.
+- The manufacturer matches by exact name. Otherwise the existing manufacturers are listed, similar names first, together with "new manufacturer". The user's pick is remembered under DigiKey's manufacturer ID and applied to later scans. Remembered choices are listed and deleted at `/plugin/scan-import/remembered-manufacturers/`.
+- An existing part with this manufacturer and MPN means "add stock" (the user picks when there are several). No match means "new part". An InvenTree DigiKey supplier part whose MPN or manufacturer disagrees with DigiKey blocks.
+- DigiKey failures (bad credentials, rate limit, timeout, server error, unreadable answer) are distinct outcomes with an operator message. They never cause a server error and never contain the credentials.
+
 ### Field identity rules
 
 | DataMatrix field | Meaning |
@@ -32,8 +41,8 @@ The decode endpoint is `POST /plugin/scan-import/scan/` (authenticated users onl
 
 | Milestone | Scope |
 |---|---|
-| 1 (this version) | Scan page, DigiKey decoding, manual entry, scan queue |
-| 2 | DigiKey API lookup and matching: manufacturer + MPN first, then supplier SKU, no fuzzy merging |
+| 1 | Scan page, DigiKey decoding, manual entry, scan queue |
+| 2 (this version) | DigiKey API lookup and matching: manufacturer + MPN first, then supplier SKU, no fuzzy merging |
 | 3 | Atomic creation of Part, ManufacturerPart, SupplierPart and StockItem, and stock add |
 | 4 | Mouser and LCSC labels |
 
@@ -91,6 +100,18 @@ Install from the menu fails with "plugin installation is disabled" when `INVENTR
 4. Reload the web page. **Scan & Receive** appears as a tab in the top navigation bar.
 
 To pin a version instead of tracking `main`, append a tag or commit hash to the URL, for example `git+https://github.com/smelting/inventree-scan-import.git@v0.1.0`.
+
+## DigiKey API setup
+
+Identification needs your own DigiKey API app. The plugin uses client credentials (2-legged OAuth), so there is no DigiKey login or callback.
+
+1. Sign in at [developer.digikey.com](https://developer.digikey.com/), open **My Organizations**, and create an organization if you have none.
+2. Under **Production Apps**, create an app and subscribe it to **Product Information v4**. Sandbox apps return test data, so use a Production app.
+3. Copy the app's **Client ID** and **Client Secret**.
+4. In InvenTree, open **Admin Center > Plugins > Scan & Import** and enter them as **DigiKey client ID** and **DigiKey client secret**. Both are protected settings: InvenTree shows them as `***` and never sends them back to the browser. A change applies at the next scan, with no restart.
+5. Optional: set **DigiKey supplier company** to the InvenTree supplier company that is DigiKey. When it is empty, the plugin uses the only supplier whose name contains "DigiKey" (ignoring case and punctuation). It asks you to set the company when several suppliers match.
+
+Lookups use DigiKey US, English and USD, with no account ID (public pricing). Until both credentials are set, every scan answers "DigiKey API credentials are not set — add them in Admin Center > Plugins > Scan & Import". DigiKey's daily request limit and the remaining count are returned with every lookup.
 
 ## Scanner setup
 
@@ -158,11 +179,16 @@ scripts/run_tests.sh inventree_scan_import.tests.test_plugin_integration   # one
 
 Override with `INVENTREE_TARGET_VERSION` or `PYTHON_VERSION` when creating the environment.
 
-Decoding unit tests only (pure Python, no InvenTree database):
+Unit tests that need no InvenTree database (decoding, the DigiKey client and lookup, matching):
 
 ```bash
-.dev/venv/bin/python -m unittest inventree_scan_import.tests.test_barcode_decoding
+.dev/venv/bin/python -m unittest inventree_scan_import.tests.test_barcode_decoding \
+    inventree_scan_import.tests.test_digikey_api_client inventree_scan_import.tests.test_digikey_api_identity_check \
+    inventree_scan_import.tests.test_digikey_label_lookup inventree_scan_import.tests.test_inventree_matching \
+    inventree_scan_import.tests.test_identify_label
 ```
+
+No test reaches DigiKey: they answer from the recorded responses in `inventree_scan_import/tests/digikey_api_responses/` through a scripted transport.
 
 Build the frontend (writes into `inventree_scan_import/static`):
 
@@ -208,9 +234,11 @@ To add a recording, log a scan in Windows Chrome with a page that writes `+Xms k
 
 ### Layout
 
-- `inventree_scan_import/plugin.py`: plugin registration, scan URL, receive page route and navigation item.
+- `inventree_scan_import/plugin.py`: plugin registration, settings, the scan, identify and remembered-manufacturer URLs, the receive page route and the navigation item.
 - `inventree_scan_import/scanner/`: pure-Python decoding with no Django dependency (keyboard-wedge normalization, ISO/IEC 15434 envelope, DigiKey parsing).
-- `inventree_scan_import/api/scan_views.py`: the scan endpoint.
+- `inventree_scan_import/suppliers/digikey_api/`: the DigiKey Product Information v4 client with no Django dependency. It covers the token, transport, rate limit, products, the label-versus-DigiKey identity check (`identity_check.py`), the full lookup with follow-up answers (`label_lookup.py`), and the one-client-per-process provider (`client_provider.py`).
+- `inventree_scan_import/receiving/`: identification without Django (`identify_label.py`, `inventree_matching.py`, `manufacturer_similarity.py`), the response JSON (`identify_response_json.py`), and the InvenTree database adapter with the remembered manufacturer choices (`django_catalog.py`).
+- `inventree_scan_import/api/scan_views.py`: the scan endpoint. `api/identify_views.py`: the identify and remembered-manufacturer endpoints.
 - `inventree_scan_import/tests/barcode_payloads.py`: real captures from a USB scanner, byte for byte (dropped separators, shifted header, dropped characters, truncated tails), plus separator-intact scans from InvenTree's own supplier barcode tests. Add new misbehaving scans here with a test.
 - `frontend/src/`: the receive page (`ReceivePage.tsx`), keyboard-wedge capture (`keyboardWedgeCapture.ts`), the Scanner setup tab (`ScannerSetupTab.tsx`), scanner profiles as data (`scannerSetupProfiles.ts`; add a scanner model there), test-scan diagnosis (`testScanDiagnosis.ts`) and a Code 128 Code Set B encoder (`code128.ts`, `Code128Barcode.tsx`). Unit tests: `cd frontend && npm test`.
 - `e2e/`: Playwright browser tests, keystroke recordings and the CDP keystroke replay.
