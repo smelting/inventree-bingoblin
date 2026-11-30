@@ -110,6 +110,15 @@ DIGIKEY_ERROR_OUTCOMES: tuple[tuple[type[DigiKeyApiError], IdentifyOutcome, str]
 
 
 @dataclass(frozen=True)
+class ParameterTemplateChoice:
+    """The user's pick for one DigiKey parameter (by ParameterId): an InvenTree parameter template's id, or None to
+    skip it always (receiving/part_parameters.py)."""
+
+    digikey_parameter_id: int
+    parameter_template_id: int | None
+
+
+@dataclass(frozen=True)
 class IdentifyRequest:
     """label is the server's own decode; everything else is the user's follow-up answers, all re-validated."""
 
@@ -121,6 +130,7 @@ class IdentifyRequest:
     manufacturer_part_choice: int | None = None
     username: str | None = None
     digikey_variant_product_number: str | None = None
+    parameter_template_choices: tuple[ParameterTemplateChoice, ...] = ()
 
 
 @dataclass(frozen=True)

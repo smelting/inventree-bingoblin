@@ -6,7 +6,9 @@
  * before matching ran, or when it was a retry answered with what an earlier attempt of the same submission wrote). A
  * receive carries the card's receive_id, kept across retries of one submission, so a retry after a lost answer is
  * answered with the earlier result instead of writing twice. The pickers list every category and stock location;
- * remembered category picks are listed and deleted like remembered manufacturers.
+ * remembered category picks are listed and deleted like remembered manufacturers. A new part's plan lists which
+ * InvenTree parameters its DigiKey parameters fill; the template picker lists the templates a part parameter may use,
+ * and remembered parameter mappings are listed and deleted the same way.
  */
 import type {
   IdentifyRequestBody,
@@ -21,6 +23,12 @@ export const RECEIVE_ENDPOINT = '/plugin/bingoblin/receive/';
 export const PART_CATEGORIES_ENDPOINT = '/plugin/bingoblin/part-categories/';
 export const STOCK_LOCATIONS_ENDPOINT = '/plugin/bingoblin/stock-locations/';
 export const REMEMBERED_CATEGORIES_ENDPOINT = '/plugin/bingoblin/remembered-categories/';
+export const PARAMETER_TEMPLATES_ENDPOINT = '/plugin/bingoblin/parameter-templates/';
+export const REMEMBERED_PARAMETER_MAPPINGS_ENDPOINT = '/plugin/bingoblin/remembered-parameter-mappings/';
+
+export function rememberedParameterMappingEndpoint(digikeyParameterId: number): string {
+  return `${REMEMBERED_PARAMETER_MAPPINGS_ENDPOINT}${digikeyParameterId}/`;
+}
 
 export function rememberedCategoryEndpoint(digikeyCategoryId: number): string {
   return `${REMEMBERED_CATEGORIES_ENDPOINT}${digikeyCategoryId}/`;
@@ -68,6 +76,67 @@ export type ReceivePlanVariantOption = { digikey_product_number: string; package
 
 export type ReceivePlanKind = 'new_part' | 'add_stock';
 
+/** choices are the only values the template takes ([] = any); model_type null means the template is for every model. */
+export type ParameterTemplate = {
+  parameter_template_id: number;
+  name: string;
+  units: string;
+  description: string;
+  checkbox: boolean;
+  choices: string[];
+  model_type: string | null;
+};
+
+export type ParameterTemplatesResponse = { parameter_templates: ParameterTemplate[] };
+
+export type RememberedParameterMapping = {
+  digikey_parameter_id: number;
+  digikey_parameter_name: string;
+  skip: boolean;
+  template: ParameterTemplate | null;
+  template_is_usable: boolean;
+  chosen_by_username: string | null;
+  chosen_at: string;
+};
+
+export type RememberedParameterMappingsResponse = { remembered_parameter_mappings: RememberedParameterMapping[] };
+
+export type ParameterResolution =
+  | 'name_match'
+  | 'chosen'
+  | 'chosen_skip'
+  | 'remembered'
+  | 'remembered_skip'
+  | 'unmatched';
+
+/** One DigiKey parameter of a new part: value is what will be stored when will_fill, else skip_reason says why not. */
+export type ReceivePlanParameter = {
+  digikey_parameter_id: number | null;
+  digikey_name: string;
+  digikey_value: string;
+  resolution: ParameterResolution;
+  template: ParameterTemplate | null;
+  remembered_choice: RememberedParameterMapping | null;
+  value: string | null;
+  will_fill: boolean;
+  skip_reason: string | null;
+};
+
+export type ParameterFilled = {
+  digikey_parameter_id: number | null;
+  digikey_name: string;
+  template: { parameter_template_id: number; name: string };
+  value: string;
+};
+
+export type ParameterSkipped = {
+  digikey_parameter_id: number | null;
+  digikey_name: string;
+  digikey_value: string;
+  template: { parameter_template_id: number; name: string } | null;
+  reason: string;
+};
+
 export type ReceivePlan = {
   kind: ReceivePlanKind;
   part: InvenTreePart | null;
@@ -95,6 +164,8 @@ export type ReceivePlan = {
   blocked_reason: string | null;
   /** True only for new_part when the supplier has a photo on an allowed host and DOWNLOAD_PART_PHOTOS is on. */
   photo_will_be_added: boolean;
+  /** new_part only (else []): every DigiKey parameter, in DigiKey's order, and what it will fill. */
+  parameters: ReceivePlanParameter[];
 };
 
 export type ReceiveRequestBody = IdentifyRequestBody & {
@@ -134,6 +205,8 @@ export type ReceiveResponse = {
   notices?: string[];
   /** received: the created part got the supplier's photo as its image; when not, notices say why. */
   part_photo_attached?: boolean;
+  parameters_filled?: ParameterFilled[];
+  parameters_skipped?: ParameterSkipped[];
   previous_receipts?: PreviousReceipt[];
   missing_permissions?: string[];
 };

@@ -13,6 +13,13 @@ records this receive created go there too, so a retried submission is answered w
 (stock_item_written_by_receive_id, created_record_ids_of). Its creation tracking entry (InvenTree's
 audit log) names the user as actor and the plugin and the user in its note. The label quantity counts pieces, so the
 stock quantity is the received quantity as is, whatever the supplier part's pack quantity.
+
+Part parameters, only on a part this receive creates: first the category's parameter templates are copied onto it, as
+InvenTree's own part form does (only while the PART_CATEGORY_PARAMETERS setting is on; Part.copy_category_parameters
+takes the templates of the category and of its parents, each once). Then the plan's DigiKey values are written
+(receiving/part_parameters.py), updating such a copied parameter rather than adding a second one. What was filled and
+skipped goes to the receipt metadata too, so a replayed receive can answer with it. The user's template picks are
+remembered only here, so only a receive that commits remembers them.
 """
 
 from dataclasses import dataclass, field
@@ -21,6 +28,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from common.models import Attachment
+from common.settings import get_global_setting
 from company.models import Company, ManufacturerPart, SupplierPart
 from part.models import Part, PartCategory
 from stock.models import StockItem, StockLocation
@@ -36,7 +44,9 @@ from .receive_plan import (
     ReceivePlan,
     prepack_license_plate_of,
 )
+from .part_parameters import PartParametersWritten, remember_parameter_picks, write_part_parameters
 from .remembered_categories import RememberedCategoryChoices
+from .remembered_parameter_mappings import RememberedParameterMappings
 
 TRACKING_NOTE_MAXIMUM_LENGTH = 512
 DATASHEET_ATTACHMENT_COMMENT = 'Datasheet (link from DigiKey, added by BinGoblin)'
@@ -59,6 +69,8 @@ class ReceivedRecords:
     datasheet_attachment: Attachment | None = None
     notices: list[str] = field(default_factory=list)
     part_photo_attached: bool = False
+    parameters_filled: list[dict] = field(default_factory=list)
+    parameters_skipped: list[dict] = field(default_factory=list)
 
 
 def absolute_url_or_none(url: str | None) -> str | None:
@@ -104,12 +116,27 @@ def created_record_ids_of(stock_item: StockItem) -> dict[str, int | None]:
     }
 
 
+def recorded_part_parameters_of(stock_item: StockItem) -> tuple[list[dict], list[dict]]:
+    """(parameters_filled, parameters_skipped) the receive that wrote stock_item recorded; empty lists when none."""
+    recorded = ((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get('part_parameters') or {}
+    filled, skipped = recorded.get('filled'), recorded.get('skipped')
+    return (filled if isinstance(filled, list) else []), (skipped if isinstance(skipped, list) else [])
+
+
 def receipt_metadata(
-    plan: ReceivePlan, username: str, received_at_iso8601: str, receive_id: str | None, records_created: dict
+    plan: ReceivePlan,
+    username: str,
+    received_at_iso8601: str,
+    receive_id: str | None,
+    records_created: dict,
+    parameters_written: PartParametersWritten | None = None,
 ) -> dict:
     label = plan.label
     license_plate = prepack_license_plate_of(label)
     return {
+        'part_parameters': {'filled': parameters_written.filled, 'skipped': parameters_written.skipped}
+        if parameters_written is not None
+        else None,
         'receive_id': receive_id,
         'created_record_ids': {
             name: records_created[name].pk if records_created.get(name) is not None else None
@@ -179,6 +206,11 @@ def _datasheet_attachment(part: Part, plan: ReceivePlan, user, notices: list[str
     return attachment
 
 
+def copy_category_parameters_like_inventree(part: Part, part_category: PartCategory | None) -> None:
+    if part_category is not None and get_global_setting('PART_CATEGORY_PARAMETERS', True, cache=False):
+        part.copy_category_parameters(part_category)
+
+
 def write_received_bag(
     plan: ReceivePlan,
     *,
@@ -189,6 +221,7 @@ def write_received_bag(
     plugin,
     catalog: DjangoInventreeCatalog,
     remembered_categories: RememberedCategoryChoices,
+    remembered_parameter_mappings: RememberedParameterMappings,
     now_iso8601: str,
     receive_id: str | None = None,
 ) -> ReceivedRecords:
@@ -198,6 +231,7 @@ def write_received_bag(
     username = user.get_username()
     created: dict = {}
     notices: list[str] = []
+    parameters_written = None
 
     digikey_supplier = _digikey_supplier_company(plan, plugin, user, created)
     manufacturer = _manufacturer_company(plan, catalog, username, now_iso8601, created)
@@ -223,6 +257,9 @@ def write_received_bag(
             )
         )
         created['part'], created['manufacturer_part'] = part, manufacturer_part
+        copy_category_parameters_like_inventree(part, part_category)
+        parameters_written = write_part_parameters(part, plan.part_parameters.entries, user)
+        notices.extend(parameters_written.notices)
     else:
         manufacturer_part = ManufacturerPart.objects.select_related('part').get(
             pk=plan.existing_manufacturer_part.manufacturer_part_id
@@ -256,7 +293,8 @@ def write_received_bag(
         packaging=supplier_part.packaging or '',
     )
     stock_item.set_metadata(
-        RECEIPT_METADATA_KEY, receipt_metadata(plan, username, now_iso8601, receive_id, created), commit=False
+        RECEIPT_METADATA_KEY, receipt_metadata(plan, username, now_iso8601, receive_id, created, parameters_written),
+        commit=False,
     )
     stock_item.full_clean()
     stock_item.save(user=user, notes=stock_tracking_note(plan, username))
@@ -267,6 +305,8 @@ def write_received_bag(
         and (plan.remembered_category is None or plan.remembered_category.pk != part_category.pk)
     ):
         remembered_categories.remember(plan.digikey_category.category_id, plan.digikey_category.name, part_category, user)
+    if plan.creates_part:
+        remember_parameter_picks(plan.part_parameters.entries, remembered_parameter_mappings, user)
 
     return ReceivedRecords(
         stock_item=stock_item,
@@ -280,4 +320,6 @@ def write_received_bag(
         created_digikey_supplier=created.get('digikey_supplier'),
         datasheet_attachment=datasheet_attachment,
         notices=notices,
+        parameters_filled=parameters_written.filled if parameters_written is not None else [],
+        parameters_skipped=parameters_written.skipped if parameters_written is not None else [],
     )

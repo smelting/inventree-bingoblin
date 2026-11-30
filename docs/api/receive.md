@@ -10,6 +10,8 @@ The JSON examples below were produced by the backend code in the test environmen
 
 Request: one new optional answer, `digikey_variant_product_number` (string, at most 100 characters): which DigiKey part number the bag is, when the label's own number was unknown to DigiKey. It is checked against the product's variants. An answer that is not one of them, or that is sent when no choice is needed, is ignored and listed in `rejected_choices` (`choice: "digikey_variant_product_number"`).
 
+Request: a second new optional answer, `parameter_template_choices`: at most 200 picks `{digikey_parameter_id: int >= 0, parameter_template_id: int >= 1 | null}`, one per DigiKey parameter of a new part, saying which InvenTree parameter template it fills (null: skip it, always). A pick is ignored and listed in `rejected_choices` (`choice: "parameter_template_choices"`, `sent_value`: the DigiKey ParameterId as text) when DigiKey sent no parameter with that id for this product, when that parameter already fills a template by name, or when the template does not exist, is disabled or is not for parts. Picks are remembered only when a receive that creates the part commits (see section 5).
+
 Identify never writes anything.
 
 Response: `digikey.product` gains
@@ -53,9 +55,36 @@ New top-level key `receive_plan`, null unless `outcome` is `new_part` or `add_st
   "receipt_key": "digikey:picked:RMCF0805FT33R0CT-ND|10000001|E2243101460|100",
   "previous_receipts": [],
   "blocked_reason": null,
-  "photo_will_be_added": true
+  "photo_will_be_added": true,
+  "parameters": [
+    {
+      "digikey_parameter_id": 2085, "digikey_name": "Resistance", "digikey_value": "33 Ohms",
+      "resolution": "name_match",
+      "template": {"parameter_template_id": 1, "name": "Resistance", "units": "ohm", "description": "", "checkbox": false, "choices": [], "model_type": "part"},
+      "remembered_choice": null, "value": "33 ohm", "will_fill": true, "skip_reason": null
+    },
+    {
+      "digikey_parameter_id": 3, "digikey_name": "Tolerance", "digikey_value": "±1%",
+      "resolution": "name_match",
+      "template": {"parameter_template_id": 2, "name": "Tolerance", "units": "", "description": "", "checkbox": false, "choices": [], "model_type": "part"},
+      "remembered_choice": null, "value": "±1%", "will_fill": true, "skip_reason": null
+    },
+    {
+      "digikey_parameter_id": 16, "digikey_name": "Package / Case", "digikey_value": "0805 (2012 Metric)",
+      "resolution": "unmatched", "template": null, "remembered_choice": null, "value": null, "will_fill": false,
+      "skip_reason": "No parameter template is named \"Package / Case\"; map it to one, or skip it."
+    },
+    {
+      "digikey_parameter_id": 707, "digikey_name": "Ratings", "digikey_value": "-",
+      "resolution": "remembered_skip", "template": null,
+      "remembered_choice": {"digikey_parameter_id": 707, "digikey_parameter_name": "Ratings", "skip": true, "template": null, "template_is_usable": true, "chosen_by_username": "testuser", "chosen_at": "2026-11-30T01:30:32.873439+00:00"},
+      "value": null, "will_fill": false, "skip_reason": "Skipped, as remembered for this DigiKey parameter."
+    }
+  ]
 }
 ```
+
+(`parameters` shortened: DigiKey sends 14 for this resistor, and every one is listed.)
 
 - `kind` is `new_part` or `add_stock`. `part` is the existing part for `add_stock`; `proposed_part` is set for `new_part`.
 - `manufacturer.company`, `manufacturer_part.existing`, `supplier_part.existing` and `digikey_supplier.company` are the identify company, manufacturer part and supplier part objects when an existing record is used.
@@ -66,6 +95,13 @@ New top-level key `receive_plan`, null unless `outcome` is `new_part` or `add_st
 - `previous_receipts` is non-empty when this bag was already received. A prepacked bag matches on its license plate (`J`). A picked bag matches on DigiKey number, lot and label quantity, and on the sales order unless either scan lacks one (separator-less scans lose the sales order).
 - `blocked_reason`: string or null. Set when the bag cannot be received even though identify found a part. Today that is one case: DigiKey's supplier part for this number already belongs to another InvenTree part. `receive/` answers `not_receivable` while it is set.
 - `photo_will_be_added`: true when `kind` is `new_part`, the `DOWNLOAD_PART_PHOTOS` setting is on and the supplier gave a `photo_url` on an allowed host over https. It is a promise to try, not that the download will succeed. Always false for `add_stock`: an existing part's image is never changed.
+- `parameters`: `[]` for `add_stock` (an existing part's parameters are never touched). For `new_part`, every DigiKey parameter in DigiKey's order with what it will fill:
+  - `resolution`: `name_match` (a template has DigiKey's parameter name, compared trimmed and case-insensitively; it always wins), `chosen` / `chosen_skip` (this request's `parameter_template_choices`), `remembered` / `remembered_skip` (a remembered mapping, then in `remembered_choice`), or `unmatched`.
+  - `template`: the template it fills, `{parameter_template_id, name, units, description, checkbox, choices, model_type}` (`choices`: the allowed values, `[]` = any; `model_type`: `"part"` or null), or null.
+  - `value`: the text that will be stored, when `will_fill`; otherwise `skip_reason` says why not. Only templates that exist, are enabled and have model type Part or none are used; BinGoblin never creates a template.
+  - Values are stored only when certain (see *Parameter values*). When two DigiKey parameters land on one template, the first that has a value fills it (name matches first, then DigiKey's order) and the other gets `skip_reason` '"T" is already filled from DigiKey\'s "N".'
+  - Without the `part.change` permission every parameter has `will_fill: false` and says so; the receive itself is not refused.
+  - Parameters never change which part is matched, and a pick never re-identifies anything but the plan.
 - A stock item is `{stock_item_id, quantity, location: {location_id, pathstring}, batch, part_id, web_url}`. A category is `{category_id, pathstring, structural}`. A location is `{location_id, pathstring, structural}`.
 
 ## 2. `POST receive/`
@@ -92,13 +128,14 @@ What is written, as the plan says:
 - Its ManufacturerPart.
 - The DigiKey SupplierPart (SKU, packaging, DigiKey product link, description), unless one is reused.
 - The new Part's image, when `photo_will_be_added` (see *Part image*).
+- The new Part's parameters: first InvenTree's category parameters (when the global setting `PART_CATEGORY_PARAMETERS` is on, as the part form does: the templates attached to the picked category and its parent categories, with their default values), then every plan entry with `will_fill`. A template the category already put on the part is updated, never duplicated. Each parameter is written in its own savepoint inside the receive's transaction: when InvenTree's validation refuses one (for example a template marked unique that another part already uses with that value), only that parameter is skipped and `notices` says 'Parameter "T" was not filled from DigiKey\'s "N": InvenTree refused "v": …'. Any other error rolls the whole receive back (`receive_failed`).
 - Always a new StockItem: quantity, location, supplier part, packaging, and batch = the label's lot. Date code, country of origin, sales order, invoice, prepack license plate, label quantity, the raw scan, user and time go to the stock item's metadata under `bingoblin`. Its creation entry in InvenTree's stock history names the user. The note reads "Received by the BinGoblin plugin (bingoblin) for <user>: DigiKey <sku>, lot …, date code …".
 
 Response 200, always with `outcome`, `message`, `identify` (the full identify response as of this request, including `receive_plan`; null when the request failed before matching ran, or when a retried `receive_id` was answered with its earlier result), and:
 
 | `outcome` | Meaning | Extra keys |
 |---|---|---|
-| `received` | Written. | `created`: `{manufacturer, part, manufacturer_part, supplier_part, digikey_supplier}` each the created record or null when reused; `stock_item`; `notices`: list of strings; `part_photo_attached`: bool, true when the part created by this receive now has the supplier's photo as its image (false for `add_stock`, and when the photo was not added: a notice then says why) |
+| `received` | Written. | `created`: `{manufacturer, part, manufacturer_part, supplier_part, digikey_supplier}` each the created record or null when reused; `stock_item`; `notices`: list of strings; `part_photo_attached`: bool, true when the part created by this receive now has the supplier's photo as its image (false for `add_stock`, and when the photo was not added: a notice then says why); `parameters_filled`: `[{digikey_parameter_id, digikey_name, template: {parameter_template_id, name}, value}]`; `parameters_skipped`: `[{digikey_parameter_id, digikey_name, digikey_value, template: {parameter_template_id, name} \| null, reason}]` (both `[]` for `add_stock`) |
 | `not_receivable` | The identify outcome is not `new_part`/`add_stock_to_existing_part` (a question or a block, possibly because the data changed since the card was shown), or `receive_plan.blocked_reason` is set, or `expected_receive_plan_kind` no longer holds. The UI shows `identify` as the card's new state. | |
 | `variant_choice_needed` | `digikey_variant_product_number` missing or invalid. | |
 | `category_needed` | Category missing, unknown or structural. | |
@@ -113,11 +150,20 @@ Checks run in this order, and the first that fails answers: `not_receivable`, `p
 Permissions (InvenTree roles):
 - `stock.add`: always.
 - `part.add`: when a part, manufacturer part or supplier part is created.
+- `part.change`: to fill the new part's parameters. Missing it skips the parameters (each says why) but does not refuse the receive. InvenTree 1.7 grants `part.change` with `part.add`, so in practice everyone who may create a part may fill its parameters.
 - Creating a company (new manufacturer, or the DigiKey supplier) needs a role that may add companies. In InvenTree that is `purchase_order.add`, `sales_order.add` or `return_order.add`; any one is enough, and the missing permission is reported as `purchase_order.add`.
 
 400 only for a malformed body (for example, a non-boolean `receive_duplicate_anyway`, an `expected_receive_plan_kind` that is not one of the two kinds, or a `receive_id` over 100 characters) or a scan that is not a supported label, exactly as `identify/`. Never 500 for DigiKey trouble: those come back as `not_receivable` with the DigiKey outcome inside `identify` (whose `receive_plan` is null).
 
-**Idempotency.** The Receive page generates a `receive_id` (a random version 4 UUID) per card submission and keeps it across retries of that submission: a request that failed without an answer (network or HTTP error) may have been written, so pressing the same button again resends the same id. Any answer settles the submission; the next press (for example a deliberate "Receive again anyway" after `duplicate_receipt`) gets a new id. The server stores the id in the stock item's metadata, `bingoblin.receive_id`, along with `bingoblin.created_record_ids` (`{manufacturer, part, manufacturer_part, supplier_part, digikey_supplier}`, each a primary key or null). A receive whose id already wrote a stock item for the same user answers `received` for that item: `stock_item` is that item as it is now, `created` the records it created (still existing), `notices` says it was already written, `part_photo_attached` tells whether the part it created has an image, and `identify` is null. Nothing is written, DigiKey is not asked and no photo is downloaded again. The id is looked up before DigiKey is asked, and again under the lock, so a retry that overtakes its own first attempt waits for it and then finds its stock item. An id that already wrote a stock item for a different scan (another raw scan text) answers `receive_failed` and writes nothing.
+**Idempotency.** The Receive page generates a `receive_id` (a random version 4 UUID) per card submission and keeps it across retries of that submission: a request that failed without an answer (network or HTTP error) may have been written, so pressing the same button again resends the same id. Any answer settles the submission; the next press (for example a deliberate "Receive again anyway" after `duplicate_receipt`) gets a new id. The server stores the id in the stock item's metadata, `bingoblin.receive_id`, along with `bingoblin.created_record_ids` (`{manufacturer, part, manufacturer_part, supplier_part, digikey_supplier}`, each a primary key or null). A receive whose id already wrote a stock item for the same user answers `received` for that item: `stock_item` is that item as it is now, `created` the records it created (still existing), `notices` says it was already written, `part_photo_attached` tells whether the part it created has an image, `parameters_filled` / `parameters_skipped` are what that receive recorded in the stock item's metadata (`bingoblin.part_parameters`), and `identify` is null. Nothing is written, DigiKey is not asked and no photo is downloaded again. The id is looked up before DigiKey is asked, and again under the lock, so a retry that overtakes its own first attempt waits for it and then finds its stock item. An id that already wrote a stock item for a different scan (another raw scan text) answers `receive_failed` and writes nothing.
+
+**Parameter values.** A wrong number is never stored; when in doubt the parameter is skipped with a reason.
+- A template without units stores DigiKey's text trimmed (at most 500 characters), conditions and all: "±1%", "0805 (2012 Metric)", "33mOhm @ 100kHz".
+- A template with units takes only one certain quantity: a number (`51`, `0.125`, `.5`, `1/8`), an optional SI prefix (p n µ μ u m k K M G) and a unit BinGoblin knows (Ohm, Ohms, Ω → ohm; F; H; A, Amp, Amps → A; V; W; Hz). It must convert to the template's units (InvenTree's own unit check). "51 Ohms" is stored as "51 ohm", "2 Amps" as "2 A", "0.1 µF" as "0.1 uF".
+- Comma-separated equivalent forms ("0.125W, 1/8W") are used only when every form converts to the same value; the first form is stored.
+- Skipped into a template with units: a value with "@" (a test condition), "±", a range ("~", "to", "1-2"), "Variable", a bare number, an unknown unit word, a unit of the wrong kind, or template units InvenTree does not know.
+- Skipped always: "", "-", "Not Applicable", "N/A", "NA".
+- A checkbox template takes only Yes/No/True/False (stored as True/False). A template with choices takes exactly one of them (case-sensitive, as InvenTree checks).
 
 **Part image.** After the receive's transaction has committed and its lock is released, the server downloads the supplier's `photo_url` and sets it as the new Part's image (InvenTree also makes its thumbnail and preview). A receive that failed or rolled back never downloads anything, so no media file is left behind. A photo problem never changes the outcome: the answer is still `received`, `part_photo_attached` is false and `notices` gets "DigiKey's product photo was not added to the new part: <reason>". Rules:
 - https only, on the supplier's photo hosts (DigiKey: `mm.digikey.com`); a protocol-relative `//` link is read as https; links with user info are refused. Redirects are followed only to https on the same host, at most 3.
@@ -143,7 +189,14 @@ Examples (`identify` left out):
   },
   "stock_item": {"stock_item_id": 1, "quantity": 100, "location": {"location_id": 1, "pathstring": "Shelf A"}, "batch": "E2243101460", "part_id": 1, "web_url": "/web/stock/item/1"},
   "notices": [],
-  "part_photo_attached": true
+  "part_photo_attached": true,
+  "parameters_filled": [
+    {"digikey_parameter_id": 2085, "digikey_name": "Resistance", "template": {"parameter_template_id": 1, "name": "Resistance"}, "value": "33 ohm"},
+    {"digikey_parameter_id": 3, "digikey_name": "Tolerance", "template": {"parameter_template_id": 2, "name": "Tolerance"}, "value": "±1%"}
+  ],
+  "parameters_skipped": [
+    {"digikey_parameter_id": 16, "digikey_name": "Package / Case", "digikey_value": "0805 (2012 Metric)", "template": null, "reason": "No parameter template is named \"Package / Case\"; map it to one, or skip it."}
+  ]
 }
 ```
 
@@ -196,6 +249,27 @@ Examples (`identify` left out):
     "category_is_usable": true,
     "chosen_by_username": "testuser",
     "chosen_at": "2026-11-30T01:30:32.873439"
+  }
+]}
+```
+
+## 5. Parameter templates and remembered parameter mappings
+
+- `GET parameter-templates/` → `{"parameter_templates": [{parameter_template_id, name, units, description, checkbox, choices, model_type}]}`, sorted by name: the enabled templates with model type Part or none, the ones a part parameter may use. The receive card offers them in the picker of each DigiKey parameter that is not filled.
+- `GET remembered-parameter-mappings/` → `{"remembered_parameter_mappings": [{digikey_parameter_id, digikey_parameter_name, skip, template | null, template_is_usable, chosen_by_username, chosen_at}]}`, sorted by DigiKey ParameterId. `skip` is true for "skip always" (then `template` is null and `template_is_usable` true). A mapping to a template that was deleted, disabled or moved off parts has `template: null` and `template_is_usable: false`; it is dropped the next time that DigiKey parameter is planned.
+- `DELETE remembered-parameter-mappings/<digikey_parameter_id>/` → 204, or 404.
+- A mapping is remembered under DigiKey's ParameterId (stable across products, unlike its text) when a receive that creates a part commits with a `chosen` or `chosen_skip` entry; a later pick for the same id replaces it. It is stored in the plugin's configuration metadata, `remembered_parameter_mappings`.
+
+```json
+{"remembered_parameter_mappings": [
+  {
+    "digikey_parameter_id": 16,
+    "digikey_parameter_name": "Package / Case",
+    "skip": false,
+    "template": {"parameter_template_id": 3, "name": "Package", "units": "", "description": "", "checkbox": false, "choices": [], "model_type": "part"},
+    "template_is_usable": true,
+    "chosen_by_username": "testuser",
+    "chosen_at": "2026-11-30T01:30:32.873439+00:00"
   }
 ]}
 ```

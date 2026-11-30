@@ -6,12 +6,17 @@
  *
  * A bag already received leads with its earlier stock items (to adjust or check out there); receiving it again is the
  * secondary "Receive again anyway" button. A plan the server blocked shows why, and Receive stays disabled.
+ *
+ * A new part's DigiKey parameters are listed as the InvenTree parameters they fill, then a collapsed list of the ones
+ * that will not be filled, with why and a template picker for each one that can be mapped. A pick re-identifies the
+ * card and is remembered only when the bag is received.
  */
 import { Alert, Anchor, Badge, Button, Group, Image, Select, Stack, Table, Text, TextInput } from '@mantine/core';
-import React from 'react';
+import React, { useState } from 'react';
 
 import type { IdentifyResponse } from './identifyEndpoint.ts';
 import type {
+  ParameterTemplate,
   PartCategory,
   PreviousReceipt,
   ReceivePlan,
@@ -27,6 +32,16 @@ import {
   quantityTextShown,
   receiveBlockers,
 } from './receiveForm.ts';
+import {
+  notFilledSummary,
+  parameterCanBeMapped,
+  parameterPickerOptions,
+  parameterPickerValue,
+  parameterTemplatePickFromPickerValue,
+  planParameterGroups,
+  plannedParameterResolutionNote,
+  receivedParametersLine,
+} from './partParameterPresentation.ts';
 import { planPhotoLine, receivedDetailLines } from './partPhotoPresentation.ts';
 import { missingPermissionText, receiveOutcomePresentation } from './receiveOutcomePresentation.ts';
 import type { ReceiveForm, ScanReceive } from './receiveQueue.ts';
@@ -36,6 +51,8 @@ export const PICKER_OPTIONS_SHOWN_AT_ONCE = 100;
 export type ReceivePlanActions = {
   changeForm: (formChange: Partial<ReceiveForm>) => void;
   pickVariant: (digikeyProductNumber: string) => void;
+  /** templateId null = skip it always; undefined = drop this card's pick. */
+  pickParameterTemplate: (digikeyParameterId: number, templateId: number | null | undefined) => void;
   receive: (receiveDuplicateAnyway: boolean) => void;
 };
 
@@ -186,6 +203,123 @@ function VariantPicker({
           </Button>
         ))}
       </Group>
+    </Stack>
+  );
+}
+
+function PlanParametersSection({
+  plan,
+  parameterTemplates,
+  disabled,
+  actions,
+}: {
+  plan: ReceivePlan;
+  parameterTemplates: readonly ParameterTemplate[] | null;
+  disabled: boolean;
+  actions: ReceivePlanActions;
+}) {
+  const [notFilledShown, setNotFilledShown] = useState(false);
+  const { filled, notFilled } = planParameterGroups(plan);
+  if (filled.length === 0 && notFilled.length === 0) return null;
+  return (
+    <Stack gap={4} data-plan-parameters='true'>
+      <Text size='sm' fw={600}>
+        Part parameters from DigiKey
+      </Text>
+      {filled.length === 0 && (
+        <Text size='xs' c='dimmed'>
+          None of DigiKey's parameters fill an InvenTree parameter yet.
+        </Text>
+      )}
+      {filled.length > 0 && (
+        <Table withRowBorders={false} verticalSpacing={0}>
+          <Table.Tbody>
+            {filled.map((parameter) => (
+              <Table.Tr
+                key={`${parameter.digikey_parameter_id}:${parameter.digikey_name}`}
+                data-plan-parameter={parameter.template?.name ?? ''}
+                data-plan-parameter-value={parameter.value ?? ''}
+                data-plan-parameter-resolution={parameter.resolution}
+              >
+                <Table.Td w={180}>
+                  <Text size='sm'>{parameter.template?.name}</Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size='sm' fw={500}>
+                    {parameter.value}
+                  </Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text size='xs' c='dimmed'>
+                    from DigiKey's {parameter.digikey_name}
+                    {plannedParameterResolutionNote(parameter) ? ` (${plannedParameterResolutionNote(parameter)})` : ''}
+                  </Text>
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      )}
+      {notFilled.length > 0 && (
+        <Stack gap={4}>
+          <Button
+            variant='subtle'
+            size='compact-xs'
+            onClick={() => setNotFilledShown((shown) => !shown)}
+            style={{ alignSelf: 'flex-start' }}
+            data-plan-parameters-not-filled-toggle={notFilled.length}
+          >
+            {notFilledShown ? '▾' : '▸'} {notFilledSummary(notFilled.length)}
+          </Button>
+          {notFilledShown && (
+            <Stack gap={6} data-plan-parameters-not-filled='true'>
+              {notFilled.map((parameter) => (
+                <Group
+                  key={`${parameter.digikey_parameter_id}:${parameter.digikey_name}`}
+                  gap='xs'
+                  wrap='nowrap'
+                  align='center'
+                  data-plan-parameter-not-filled={parameter.digikey_parameter_id ?? ''}
+                  data-plan-parameter-digikey-name={parameter.digikey_name}
+                  data-plan-parameter-resolution={parameter.resolution}
+                >
+                  <Stack gap={0} style={{ flexGrow: 1 }}>
+                    <Text size='sm'>
+                      {parameter.digikey_name}: {parameter.digikey_value || '(empty)'}
+                    </Text>
+                    <Text size='xs' c='dimmed' data-plan-parameter-skip-reason='true'>
+                      {parameter.skip_reason}
+                    </Text>
+                  </Stack>
+                  {parameterCanBeMapped(parameter) && (
+                    <Select
+                      aria-label={`InvenTree parameter for DigiKey's ${parameter.digikey_name}`}
+                      data={parameterPickerOptions(parameter, parameterTemplates)}
+                      value={parameterPickerValue(parameter)}
+                      onChange={(value) =>
+                        actions.pickParameterTemplate(
+                          parameter.digikey_parameter_id as number,
+                          parameterTemplatePickFromPickerValue(value),
+                        )
+                      }
+                      searchable
+                      allowDeselect={false}
+                      limit={PICKER_OPTIONS_SHOWN_AT_ONCE}
+                      nothingFoundMessage='No template matches'
+                      disabled={disabled}
+                      size='xs'
+                      w={240}
+                      autoComplete='off'
+                      spellCheck={false}
+                      data-plan-parameter-picker={parameter.digikey_parameter_id ?? ''}
+                    />
+                  )}
+                </Group>
+              ))}
+            </Stack>
+          )}
+        </Stack>
+      )}
     </Stack>
   );
 }
@@ -421,6 +555,7 @@ export function ReceivePlanPanel({
   pageLocationId,
   locations,
   categories,
+  parameterTemplates,
   listings,
   lookupInProgress,
   actions,
@@ -433,6 +568,7 @@ export function ReceivePlanPanel({
   pageLocationId: number | null;
   locations: readonly StockLocation[] | null;
   categories: readonly PartCategory[] | null;
+  parameterTemplates: readonly ParameterTemplate[] | null;
   listings: PickerListings;
   lookupInProgress: boolean;
   actions: ReceivePlanActions;
@@ -471,6 +607,12 @@ export function ReceivePlanPanel({
       )}
       <CreatedAndReusedTable plan={plan} />
       <PlanPhotoNote plan={plan} identify={identify} />
+      <PlanParametersSection
+        plan={plan}
+        parameterTemplates={parameterTemplates}
+        disabled={formDisabled}
+        actions={actions}
+      />
       {plan.variant_choice_needed && <VariantPicker plan={plan} actions={actions} disabled={formDisabled} />}
       {planNeedsCategory(plan) && (
         <CategoryPicker
@@ -585,6 +727,15 @@ export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
       <Stack gap={2}>
         <Text size='sm'>{response.message}</Text>
         {created.length === 0 && <Text size='sm'>Only the stock item was created; everything else was reused.</Text>}
+        {receivedParametersLine(response) && (
+          <Text
+            size='sm'
+            data-received-parameters-filled={(response.parameters_filled ?? []).length}
+            data-received-parameters-skipped={(response.parameters_skipped ?? []).length}
+          >
+            {receivedParametersLine(response)}
+          </Text>
+        )}
         {receivedDetailLines(response).map((line) =>
           line.kind === 'part_photo_attached' ? (
             <Text key={`photo:${line.text}`} size='sm' data-received-part-photo='attached'>

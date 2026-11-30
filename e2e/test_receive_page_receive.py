@@ -33,6 +33,8 @@ MANUFACTURER_PART_NUMBERS_RECEIVED = (RMCF_33R0_MANUFACTURER_PART_NUMBER, RMCF_5
 E2E_CATEGORY_NAME = 'E2E Chip resistors'
 E2E_LOCATION_NAME = 'E2E Receiving shelf'
 E2E_OTHER_LOCATION_NAME = 'E2E Overflow shelf'
+E2E_PARAMETER_TEMPLATE_NAMES = ('Resistance', 'Tolerance', 'Package')
+DIGIKEY_PACKAGE_CASE_PARAMETER_ID = 16
 SCANNER_INTER_KEY_DELAY_MS = 1.0
 VERSION_4_UUID_PATTERN = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 
@@ -64,6 +66,8 @@ def delete_everything_a_receive_may_have_written(rest_api) -> None:
     rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, '')
     rest_api.forget_every_remembered_category_choice()
     rest_api.forget_every_remembered_manufacturer_choice()
+    rest_api.delete_parameter_templates_named(*E2E_PARAMETER_TEMPLATE_NAMES)
+    rest_api.forget_every_remembered_parameter_mapping()
 
 
 def arranged_receiving_catalog(rest_api, with_digikey_supplier: bool) -> ReceivingCatalog:
@@ -215,6 +219,71 @@ def test_new_part_is_received_into_the_chosen_location_and_category(receiving_ca
     assert card.locator('[data-received-notice]').count() == 0
     assert re.search(r'/media/part_images/RMCF0805FT33R0\w*\.jpg$', part['image']), part['image']
     assert part['thumbnail'], part
+
+
+@pytest.fixture
+def part_parameter_templates(receiving_catalog) -> dict[str, dict]:
+    """Resistance (ohm), Tolerance and Package (no units) for parts, by name; before the page, which lists them on load."""
+    rest_api = receiving_catalog.rest_api
+    return {
+        'Resistance': rest_api.create_part_parameter_template('Resistance', units='ohm'),
+        'Tolerance': rest_api.create_part_parameter_template('Tolerance'),
+        'Package': rest_api.create_part_parameter_template('Package'),
+    }
+
+
+def test_new_part_gets_its_parameters_and_a_parameter_mapped_on_the_card_is_remembered(
+    receiving_catalog, part_parameter_templates, receive_page
+):
+    """Resistance and Tolerance match DigiKey's parameter names; DigiKey's "Package / Case" matches no template, so it
+    is mapped to Package on the card, filled on the new part and remembered by its ParameterId when received."""
+    rest_api = receiving_catalog.rest_api
+    rest_api.create_company(DIGIKEY_MANUFACTURER_NAME)
+    package_template = part_parameter_templates['Package']
+    choose_page_location(receive_page, receiving_catalog.location)
+    scan(receive_page, RMCF_33R0_SCAN)
+    receive_page.wait_for_outcome(1, 'new_part')
+
+    panel = receive_panel(receive_page, 1)
+    assert panel.locator('[data-plan-parameter="Resistance"]').get_attribute('data-plan-parameter-value') == '33 ohm'
+    assert panel.locator('[data-plan-parameter="Tolerance"]').get_attribute('data-plan-parameter-value') == '±1%'
+    assert panel.locator('[data-plan-parameter="Package"]').count() == 0
+    panel.locator('button[data-plan-parameters-not-filled-toggle]').click()
+    package_case_row = panel.locator(f'[data-plan-parameter-not-filled="{DIGIKEY_PACKAGE_CASE_PARAMETER_ID}"]')
+    assert package_case_row.get_attribute('data-plan-parameter-resolution') == 'unmatched'
+    assert 'Package / Case' in package_case_row.inner_text()
+    pick_from_select(
+        receive_page.page,
+        package_case_row.locator(f'input[data-plan-parameter-picker="{DIGIKEY_PACKAGE_CASE_PARAMETER_ID}"]'),
+        'Map to Package',
+    )
+    mapped_package = panel.locator('[data-plan-parameter="Package"][data-plan-parameter-resolution="chosen"]')
+    mapped_package.wait_for(state='visible', timeout=20_000)
+    assert mapped_package.get_attribute('data-plan-parameter-value') == '0805 (2012 Metric)'
+    assert rest_api.remembered_parameter_mappings() == []
+
+    pick_category(receive_page, 1, receiving_catalog.category)
+    press_receive(receive_page, 1)
+    card = wait_for_receive_answer(receive_page, 1, 'received')
+    assert card.locator('[data-received-parameters-filled="3"]').is_visible()
+
+    part = receiving_catalog.only_part_with_manufacturer_part_number(RMCF_33R0_MANUFACTURER_PART_NUMBER)
+    assert rest_api.part_parameter_values_by_template_name(part['pk']) == {
+        'Resistance': '33 ohm',
+        'Tolerance': '±1%',
+        'Package': '0805 (2012 Metric)',
+    }
+    assert [
+        (each['digikey_parameter_id'], each['digikey_parameter_name'], each['template']['parameter_template_id'])
+        for each in rest_api.remembered_parameter_mappings()
+    ] == [(DIGIKEY_PACKAGE_CASE_PARAMETER_ID, 'Package / Case', package_template['pk'])]
+
+    receive_page.open_tab('Parameter mapping', tab_focuses_an_input=False)
+    mapping_row = receive_page.page.locator(
+        f'[data-remembered-parameter-mapping="{DIGIKEY_PACKAGE_CASE_PARAMETER_ID}"][data-mapped-template="Package"]'
+    )
+    mapping_row.wait_for(state='visible')
+    assert 'Package / Case' in mapping_row.inner_text()
 
 
 def test_rescanned_bag_points_to_its_stock_item_and_receiving_again_anyway_makes_a_second_one(

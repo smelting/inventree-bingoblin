@@ -38,6 +38,7 @@ The server never trusts the page. It decodes the scan itself, so the page cannot
 | `narrow_by_manufacturer_name` | no | Narrows `too_many_matches`. It keeps exact matches whose DigiKey manufacturer name contains this text (case-insensitive), and applies only when there are more than 5 exact matches. |
 | `manufacturer_choice` | no | Answers `choose_manufacturer`: either `{"company_id": <id from manufacturer.options>}` or `{"new_manufacturer": true}` (only when `manufacturer.new_manufacturer_allowed`). Sending both, or neither, gives a 400. |
 | `manufacturer_part_choice` | no | Answers `choose_existing_part`: a `manufacturer_part_id` from `inventree.matched_parts`. |
+| `digikey_variant_product_number`, `parameter_template_choices` | no | Answers to the receive plan's questions (which DigiKey variant the bag is; which InvenTree parameter template each unmatched DigiKey parameter of a new part fills). See [receive.md](receive.md), section 1. |
 
 Blank strings and `null` mean "not sent".
 
@@ -65,7 +66,7 @@ Every 200 response has all of these top-level keys. A section that does not appl
 | `inventree` | object or null | Matching InvenTree parts, supplier parts and the DigiKey supplier company. Present once DigiKey verified the part. |
 | `inventree_conflicts` | list | InvenTree supplier parts that disagree with DigiKey, each showing both sides. |
 | `notices` | list of strings | Things the user should know that do not block, for example that a label's DigiKey part number has been renamed. |
-| `rejected_choices` | list | Answers that were sent but not used: `{"choice", "sent_value", "message"}`. `choice` is one of `typed_manufacturer_part_number`, `digikey_candidate_key`, `narrow_by_manufacturer_name`, `manufacturer_choice`, `manufacturer_part_choice`. |
+| `rejected_choices` | list | Answers that were sent but not used: `{"choice", "sent_value", "message"}`. `choice` is one of `typed_manufacturer_part_number`, `digikey_candidate_key`, `narrow_by_manufacturer_name`, `manufacturer_choice`, `manufacturer_part_choice`, `digikey_variant_product_number`, `parameter_template_choices` (the last two are in [receive.md](receive.md); a rejected parameter pick has the DigiKey ParameterId as `sent_value`, one entry per pick). |
 | `digikey_error` | object or null | Set for the `digikey_*` failure outcomes: `error_type`, `error_text` (no credentials or tokens, ever), `http_status` (null when no HTTP answer arrived, or when the answer could not be read), `request_id`, `retry_after_seconds`. |
 | `rate_limit` | object or null | DigiKey's limit headers from the last call: `daily_limit`, `daily_remaining`, `burst_limit_per_minute`, `burst_remaining`, `retry_after_seconds`. Any of them can be null. |
 

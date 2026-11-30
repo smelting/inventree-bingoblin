@@ -23,6 +23,11 @@ FAKE_DIGIKEY_SERVER_LAUNCHER_NAME = 'run_inventree_server_with_fake_digikey.py'
 PLUGIN_SETTINGS_PATH = '/api/plugins/bingoblin/settings/'
 REMEMBERED_MANUFACTURERS_PATH = '/plugin/bingoblin/remembered-manufacturers/'
 REMEMBERED_CATEGORIES_PATH = '/plugin/bingoblin/remembered-categories/'
+REMEMBERED_PARAMETER_MAPPINGS_PATH = '/plugin/bingoblin/remembered-parameter-mappings/'
+PARAMETER_TEMPLATES_PATH = '/api/parameter/template/'
+PARAMETERS_PATH = '/api/parameter/'
+PART_MODEL_TYPE = 'part.part'
+E2E_DESCRIPTION = 'e2e'
 DIGIKEY_SUPPLIER_COMPANY_SETTING_KEY = 'DIGIKEY_SUPPLIER_COMPANY'
 REQUEST_TIMEOUT_SECONDS = 15
 TREE_NODE_DELETE_FIELDS = {
@@ -95,6 +100,27 @@ class InvenTreeRestApi:
 
     def create_part_category(self, name: str) -> dict:
         return self.create('/api/part/category/', {'name': name, 'description': 'e2e category'})
+
+    def create_part_parameter_template(self, name: str, units: str = '') -> dict:
+        return self.create(
+            PARAMETER_TEMPLATES_PATH,
+            {'name': name, 'units': units, 'description': E2E_DESCRIPTION, 'model_type': PART_MODEL_TYPE},
+        )
+
+    def delete_parameter_templates_named(self, *names: str) -> None:
+        """Only the templates an e2e test made (description e2e), so a real template of the same name is never lost."""
+        for name in names:
+            for template in self.request('GET', PARAMETER_TEMPLATES_PATH, params={'name': name}):
+                if template['name'] == name and template['description'] == E2E_DESCRIPTION:
+                    self.delete_object(f'{PARAMETER_TEMPLATES_PATH}{template["pk"]}/')
+
+    def part_parameter_values_by_template_name(self, part_id: int) -> dict[str, str]:
+        parameters = self.request(
+            'GET',
+            PARAMETERS_PATH,
+            params={'model_type': PART_MODEL_TYPE, 'model_id': part_id, 'template_detail': True},
+        )
+        return {each['template_detail']['name']: each['data'] for each in parameters}
 
     def create_stock_location(self, name: str) -> dict:
         return self.create('/api/stock/location/', {'name': name, 'description': 'e2e location'})
@@ -196,4 +222,15 @@ class InvenTreeRestApi:
         for choice in self.remembered_category_choices():
             self.request(
                 'DELETE', f'{REMEMBERED_CATEGORIES_PATH}{choice["digikey_category_id"]}/', expected_statuses=(204, 404)
+            )
+
+    def remembered_parameter_mappings(self) -> list[dict]:
+        return self.request('GET', REMEMBERED_PARAMETER_MAPPINGS_PATH)['remembered_parameter_mappings']
+
+    def forget_every_remembered_parameter_mapping(self) -> None:
+        for mapping in self.remembered_parameter_mappings():
+            self.request(
+                'DELETE',
+                f'{REMEMBERED_PARAMETER_MAPPINGS_PATH}{mapping["digikey_parameter_id"]}/',
+                expected_statuses=(204, 404),
             )

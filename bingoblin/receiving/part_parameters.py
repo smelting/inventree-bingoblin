@@ -1,0 +1,439 @@
+"""DigiKey's product parameters as InvenTree part parameters of a part the receive creates (never of an existing part).
+
+Which template: only existing templates that are enabled and offered for parts (model type Part, or none) are filled;
+none is ever created. First rule that applies, per DigiKey parameter:
+1. name_match: a template whose name equals DigiKey's ParameterText, case-insensitive and trimmed.
+2. chosen / chosen_skip: the user's pick in this request's parameter_template_choices (a template, or null = skip).
+3. remembered / remembered_skip: the mapping remembered for DigiKey's ParameterId (remembered_parameter_mappings.py).
+4. unmatched: nothing; the card offers a template picker.
+A pick for a parameter that matches by name, that DigiKey did not send, or of a template that is not offered is
+ignored and reported in rejected_choices. A template is filled once: exact name matches claim their template first,
+then picks and mappings in DigiKey's order; a later parameter for a claimed template is skipped and says which one won.
+
+Which value (stored_value_for_template; anything uncertain is skipped with a reason, never guessed):
+- "-", "", "Not Applicable", "N/A" are skipped for every template.
+- Checkbox template: exactly Yes / No / True / False. Choices or selection-list template: exactly one allowed value.
+- Template with units: ValueText must be one quantity BinGoblin reads for certain: a plain or fractional number and a
+  known unit (ohm in DigiKey's spellings Ohm/Ohms/Ω, F, H, A/Amp/Amps, V, W, Hz, each with an optional p n µ u m k M G
+  prefix). A "@" condition, "±", a range, "Variable", a bare number and any other unit are skipped. Comma-separated
+  equivalent forms ("0.125W, 1/8W") are kept only when every form reads and all convert to the same value. The
+  quantity must have the template units' dimension; InvenTree's own convert_physical_value then gives the number. The
+  stored text is the first form rewritten with a pint unit name ("51 ohm", "100 nF", "0.125 W").
+- Template without units: ValueText as it is, trimmed, when it fits the 500 characters of a parameter.
+
+Writing (write_part_parameters) runs in the receive's locked transaction, one savepoint per parameter: the template's
+parameter on the part is updated when one exists (a category parameter copied when the part was created), else
+created; then full_clean and save. A ValidationError rolls back only that savepoint and skips that parameter with a
+notice; any other error propagates and rolls back the whole receive. Parameters need part.change, the permission
+InvenTree's own API asks for; without it nothing is filled and every parameter says so.
+"""
+
+import math
+import re
+from dataclasses import dataclass
+from enum import StrEnum
+from fractions import Fraction
+
+from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
+from django.db import transaction
+
+from common.models import Parameter, ParameterTemplate
+from InvenTree.conversion import convert_physical_value, get_unit_registry
+from part.models import Part
+
+from ..suppliers.digikey_api.products import DigiKeyProductParameter
+from .identify_label import ParameterTemplateChoice
+from .inventree_matching import MatchRejectedChoice
+from .remembered_parameter_mappings import (
+    RememberedParameterMappings,
+    parameter_template_json,
+    part_parameter_templates,
+)
+
+PARAMETER_TEMPLATE_CHOICES_ANSWER = 'parameter_template_choices'
+PARAMETER_DATA_MAXIMUM_LENGTH = 500
+PARAMETERS_NEED_PERMISSION_NAME = 'part.change'
+
+NOT_APPLICABLE_VALUE_TEXTS = frozenset({'', '-', 'not applicable', 'n/a', 'na'})
+CHECKBOX_VALUE_TEXTS = {'Yes': True, 'No': False, 'True': True, 'False': False}
+UNIT_PREFIX_BY_DIGIKEY_SPELLING = {
+    '': '',
+    'p': 'p',
+    'n': 'n',
+    'µ': 'u',
+    'μ': 'u',
+    'u': 'u',
+    'm': 'm',
+    'k': 'k',
+    'K': 'k',
+    'M': 'M',
+    'G': 'G',
+}
+UNIT_NAME_BY_DIGIKEY_SPELLING = {
+    'Ohm': 'ohm',
+    'Ohms': 'ohm',
+    'ohm': 'ohm',
+    'ohms': 'ohm',
+    'Ω': 'ohm',
+    'F': 'F',
+    'H': 'H',
+    'A': 'A',
+    'Amp': 'A',
+    'Amps': 'A',
+    'V': 'V',
+    'W': 'W',
+    'Hz': 'Hz',
+}
+_UNIT_SPELLINGS_LONGEST_FIRST = '|'.join(
+    re.escape(each) for each in sorted(UNIT_NAME_BY_DIGIKEY_SPELLING, key=len, reverse=True)
+)
+_PREFIX_SPELLINGS = ''.join(re.escape(each) for each in UNIT_PREFIX_BY_DIGIKEY_SPELLING if each)
+CERTAIN_QUANTITY_PATTERN = re.compile(
+    rf'^(?P<number>\d+(?:\.\d+)?|\.\d+|\d+/\d+)\s*'
+    rf'(?P<prefix>[{_PREFIX_SPELLINGS}]?)(?P<unit>{_UNIT_SPELLINGS_LONGEST_FIRST})$'
+)
+RANGE_PATTERN = re.compile(r'~|\bto\b|\d\s*[-–]\s*\.?\d', re.IGNORECASE)
+
+
+class ParameterResolution(StrEnum):
+    NAME_MATCH = 'name_match'
+    CHOSEN = 'chosen'
+    CHOSEN_SKIP = 'chosen_skip'
+    REMEMBERED = 'remembered'
+    REMEMBERED_SKIP = 'remembered_skip'
+    UNMATCHED = 'unmatched'
+
+
+@dataclass(frozen=True)
+class StoredValueDecision:
+    """Exactly one of value (the text to store) and skip_reason is set."""
+
+    value: str | None = None
+    skip_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class PlannedPartParameter:
+    """template is where the value goes (None when unmatched or skipped by choice); value is what would be stored,
+    None with skip_reason when nothing is; remembered_choice is the mapping's listing row when one was used."""
+
+    digikey_parameter: DigiKeyProductParameter
+    resolution: ParameterResolution
+    template: ParameterTemplate | None
+    value: str | None
+    skip_reason: str | None
+    remembered_choice: dict | None = None
+
+    @property
+    def will_fill(self) -> bool:
+        return self.template is not None and self.value is not None
+
+    @property
+    def chosen_in_this_request(self) -> bool:
+        return self.resolution in (ParameterResolution.CHOSEN, ParameterResolution.CHOSEN_SKIP)
+
+
+@dataclass(frozen=True)
+class PartParameterPlan:
+    entries: tuple[PlannedPartParameter, ...] = ()
+    rejected_choices: tuple[MatchRejectedChoice, ...] = ()
+
+
+@dataclass
+class PartParametersWritten:
+    """filled and skipped are the received response's parameters_filled and parameters_skipped rows."""
+
+    filled: list[dict]
+    skipped: list[dict]
+    notices: list[str]
+
+
+def _skip(reason: str) -> StoredValueDecision:
+    return StoredValueDecision(skip_reason=reason)
+
+
+def _number_text(number_text: str) -> str:
+    if '/' not in number_text:
+        return number_text
+    numerator, denominator = number_text.split('/')
+    if int(denominator) == 0:
+        raise ValueError('division by zero')
+    return format(float(Fraction(int(numerator), int(denominator))), 'g')
+
+
+def certain_quantity_text(form: str) -> str | None:
+    """One DigiKey value form as "<number> <pint unit>", or None unless it is exactly a number and a known unit."""
+    matched = CERTAIN_QUANTITY_PATTERN.match(form.strip())
+    if matched is None:
+        return None
+    try:
+        number_text = _number_text(matched['number'])
+    except ValueError:
+        return None
+    prefix = UNIT_PREFIX_BY_DIGIKEY_SPELLING[matched['prefix']]
+    return f'{number_text} {prefix}{UNIT_NAME_BY_DIGIKEY_SPELLING[matched["unit"]]}'
+
+
+def _quantity_value_or_skip(value_text: str, template_units: str) -> StoredValueDecision:
+    if '@' in value_text:
+        return _skip(f'"{value_text}" has a test condition (@), so it is not one value in {template_units}.')
+    if '±' in value_text:
+        return _skip(f'"{value_text}" is a tolerance (±), not one value in {template_units}.')
+    if RANGE_PATTERN.search(value_text):
+        return _skip(f'"{value_text}" is a range, not one value in {template_units}.')
+    if 'variable' in value_text.lower():
+        return _skip(f'"{value_text}" is variable, not one value in {template_units}.')
+    registry = get_unit_registry()
+    try:
+        template_dimensionality = registry.Quantity(1, registry.Unit(template_units)).dimensionality
+    except Exception:
+        return _skip(f'The template\'s units "{template_units}" are not units InvenTree knows.')
+    forms = [each.strip() for each in value_text.split(',')]
+    converted_magnitudes = []
+    stored_text = None
+    for form in forms:
+        quantity_text = certain_quantity_text(form)
+        if quantity_text is None:
+            return _skip(f'"{form}" is not a number with a unit BinGoblin reads for certain.')
+        try:
+            quantity = registry.Quantity(quantity_text)
+            if quantity.dimensionality != template_dimensionality or quantity.unitless:
+                return _skip(f'"{form}" is not in units that convert to {template_units}.')
+            magnitude = convert_physical_value(quantity_text, template_units)
+        except Exception:
+            return _skip(f'"{form}" could not be converted to {template_units}.')
+        if not isinstance(magnitude, float) or not math.isfinite(magnitude):
+            return _skip(f'"{form}" could not be converted to {template_units}.')
+        converted_magnitudes.append(magnitude)
+        stored_text = stored_text or quantity_text
+    if any(not math.isclose(each, converted_magnitudes[0], rel_tol=1e-9) for each in converted_magnitudes[1:]):
+        return _skip(f'The equivalent forms of "{value_text}" are not the same value.')
+    return StoredValueDecision(value=stored_text)
+
+
+def stored_value_for_template(
+    value_text: str, *, template_units: str, template_is_checkbox: bool, template_choices: list[str]
+) -> StoredValueDecision:
+    """What a parameter of such a template would store for DigiKey's ValueText, or why nothing is stored."""
+    value_text = (value_text or '').strip()
+    if value_text.lower() in NOT_APPLICABLE_VALUE_TEXTS:
+        return _skip(f'DigiKey has no value ("{value_text}").' if value_text else 'DigiKey has no value.')
+    if template_is_checkbox:
+        if value_text not in CHECKBOX_VALUE_TEXTS:
+            return _skip(f'"{value_text}" is not Yes or No, which the checkbox template needs.')
+        return StoredValueDecision(value=str(CHECKBOX_VALUE_TEXTS[value_text]))
+    if template_choices:
+        if value_text not in template_choices:
+            return _skip(f'"{value_text}" is not one of the template\'s allowed values.')
+        return StoredValueDecision(value=value_text)
+    if template_units:
+        return _quantity_value_or_skip(value_text, template_units)
+    if len(value_text) > PARAMETER_DATA_MAXIMUM_LENGTH:
+        return _skip(f'The value is longer than the {PARAMETER_DATA_MAXIMUM_LENGTH} characters a parameter holds.')
+    return StoredValueDecision(value=value_text)
+
+
+def stored_value_for(value_text: str, template: ParameterTemplate) -> StoredValueDecision:
+    return stored_value_for_template(
+        value_text,
+        template_units=(template.units or '').strip(),
+        template_is_checkbox=bool(template.checkbox),
+        template_choices=list(template.get_choices()),
+    )
+
+
+def _comparable_name(name: str) -> str:
+    return (name or '').strip().casefold()
+
+
+def _checked_choices(
+    choices: tuple[ParameterTemplateChoice, ...],
+    product_parameters: tuple[DigiKeyProductParameter, ...],
+    name_matched_ids: set[int],
+    offered_templates: dict[int, ParameterTemplate],
+) -> tuple[dict[int, ParameterTemplate | None], tuple[MatchRejectedChoice, ...]]:
+    sent_ids = {each.parameter_id for each in product_parameters if each.parameter_id is not None}
+    accepted: dict[int, ParameterTemplate | None] = {}
+    rejected = []
+    for choice in choices:
+        parameter_id, template_id = choice.digikey_parameter_id, choice.parameter_template_id
+        if parameter_id not in sent_ids:
+            message = f'DigiKey sends no parameter with id {parameter_id} for this product, so the pick was ignored.'
+        elif parameter_id in name_matched_ids:
+            message = 'This DigiKey parameter already fills the template with its exact name, so the pick was ignored.'
+        elif template_id is not None and template_id not in offered_templates:
+            message = (
+                f'Parameter template {template_id} does not exist, is disabled or is not for parts; pick again.'
+            )
+        else:
+            accepted.setdefault(parameter_id, offered_templates[template_id] if template_id is not None else None)
+            continue
+        rejected.append(MatchRejectedChoice(PARAMETER_TEMPLATE_CHOICES_ANSWER, str(parameter_id), message))
+    return accepted, tuple(rejected)
+
+
+def _resolved_template(
+    parameter: DigiKeyProductParameter,
+    templates_by_name: dict[str, ParameterTemplate],
+    accepted_choices: dict[int, ParameterTemplate | None],
+    remembered: dict,
+) -> tuple[ParameterResolution, ParameterTemplate | None, dict | None]:
+    name_matched = templates_by_name.get(_comparable_name(parameter.parameter_text))
+    if name_matched is not None:
+        return ParameterResolution.NAME_MATCH, name_matched, None
+    if parameter.parameter_id in accepted_choices:
+        template = accepted_choices[parameter.parameter_id]
+        return (ParameterResolution.CHOSEN if template else ParameterResolution.CHOSEN_SKIP), template, None
+    mapping = remembered.get(parameter.parameter_id)
+    if mapping is not None:
+        resolution = ParameterResolution.REMEMBERED_SKIP if mapping.skips else ParameterResolution.REMEMBERED
+        return resolution, mapping.template, mapping.entry
+    return ParameterResolution.UNMATCHED, None, None
+
+
+def _unfilled_reason(resolution: ParameterResolution, parameter: DigiKeyProductParameter) -> str:
+    if resolution is ParameterResolution.CHOSEN_SKIP:
+        return 'Skipped, as you picked.'
+    if resolution is ParameterResolution.REMEMBERED_SKIP:
+        return 'Skipped, as remembered for this DigiKey parameter.'
+    if parameter.parameter_id is None:
+        return f'No parameter template is named "{parameter.parameter_text}", and DigiKey sent no id to map it by.'
+    return f'No parameter template is named "{parameter.parameter_text}"; map it to one, or skip it.'
+
+
+def part_parameter_plan_for(
+    product_parameters: tuple[DigiKeyProductParameter, ...],
+    choices: tuple[ParameterTemplateChoice, ...],
+    remembered_mappings: RememberedParameterMappings,
+    *,
+    may_write_part_parameters: bool,
+) -> PartParameterPlan:
+    """One entry per DigiKey parameter, in DigiKey's order. Reading never writes, except that remembered mappings
+    of templates that are gone, disabled or no longer for parts are dropped."""
+    offered_templates = part_parameter_templates().in_bulk()
+    templates_by_name = {_comparable_name(each.name): each for each in offered_templates.values()}
+    name_matched_ids = {
+        each.parameter_id
+        for each in product_parameters
+        if each.parameter_id is not None and _comparable_name(each.parameter_text) in templates_by_name
+    }
+    accepted_choices, rejected = _checked_choices(choices, product_parameters, name_matched_ids, offered_templates)
+    unresolved_ids = {
+        each.parameter_id
+        for each in product_parameters
+        if each.parameter_id is not None
+        and each.parameter_id not in name_matched_ids
+        and each.parameter_id not in accepted_choices
+    }
+    remembered = remembered_mappings.usable_mappings_for(unresolved_ids) if unresolved_ids else {}
+
+    resolved = [
+        (parameter, *_resolved_template(parameter, templates_by_name, accepted_choices, remembered))
+        for parameter in product_parameters
+    ]
+    claim_order = sorted(
+        range(len(resolved)), key=lambda index: (resolved[index][1] is not ParameterResolution.NAME_MATCH, index)
+    )
+    claimed_by_template_id: dict[int, DigiKeyProductParameter] = {}
+    entries: list[PlannedPartParameter | None] = [None] * len(resolved)
+    for index in claim_order:
+        parameter, resolution, template, remembered_entry = resolved[index]
+        value, skip_reason = None, None
+        if template is None:
+            skip_reason = _unfilled_reason(resolution, parameter)
+        elif not may_write_part_parameters:
+            skip_reason = f'You need the InvenTree permission {PARAMETERS_NEED_PERMISSION_NAME} to fill parameters.'
+        elif template.pk in claimed_by_template_id:
+            winner = claimed_by_template_id[template.pk]
+            skip_reason = f'"{template.name}" is already filled from DigiKey\'s "{winner.parameter_text}".'
+        else:
+            decision = stored_value_for(parameter.value_text, template)
+            value, skip_reason = decision.value, decision.skip_reason
+            if value is not None:
+                claimed_by_template_id[template.pk] = parameter
+        entries[index] = PlannedPartParameter(parameter, resolution, template, value, skip_reason, remembered_entry)
+    return PartParameterPlan(entries=tuple(entries), rejected_choices=rejected)
+
+
+def planned_part_parameter_json(entry: PlannedPartParameter) -> dict:
+    return {
+        'digikey_parameter_id': entry.digikey_parameter.parameter_id,
+        'digikey_name': entry.digikey_parameter.parameter_text,
+        'digikey_value': entry.digikey_parameter.value_text,
+        'resolution': entry.resolution.value,
+        'template': parameter_template_json(entry.template) if entry.template is not None else None,
+        'remembered_choice': entry.remembered_choice,
+        'value': entry.value,
+        'will_fill': entry.will_fill,
+        'skip_reason': entry.skip_reason,
+    }
+
+
+def _filled_row(entry: PlannedPartParameter) -> dict:
+    return {
+        'digikey_parameter_id': entry.digikey_parameter.parameter_id,
+        'digikey_name': entry.digikey_parameter.parameter_text,
+        'template': {'parameter_template_id': entry.template.pk, 'name': entry.template.name},
+        'value': entry.value,
+    }
+
+
+def _skipped_row(entry: PlannedPartParameter, reason: str) -> dict:
+    return {
+        'digikey_parameter_id': entry.digikey_parameter.parameter_id,
+        'digikey_name': entry.digikey_parameter.parameter_text,
+        'digikey_value': entry.digikey_parameter.value_text,
+        'template': {'parameter_template_id': entry.template.pk, 'name': entry.template.name}
+        if entry.template is not None
+        else None,
+        'reason': reason,
+    }
+
+
+def _validation_text(error: ValidationError) -> str:
+    return '; '.join(str(each) for each in error.messages) or 'InvenTree refused the value.'
+
+
+def _written_parameter(part: Part, part_content_type, template: ParameterTemplate, value: str, user) -> None:
+    parameter = Parameter.objects.filter(model_type=part_content_type, model_id=part.pk, template=template).first()
+    if parameter is None:
+        parameter = Parameter(model_type=part_content_type, model_id=part.pk, template=template)
+    parameter.data = value
+    parameter.full_clean()
+    parameter.save(updated_by=user)
+
+
+def write_part_parameters(part: Part, entries: tuple[PlannedPartParameter, ...], user) -> PartParametersWritten:
+    """Must run inside the receive's transaction; a ValidationError skips only its parameter (savepoint rolled back),
+    any other exception propagates."""
+    part_content_type = ContentType.objects.get_for_model(Part)
+    written = PartParametersWritten(filled=[], skipped=[], notices=[])
+    for entry in entries:
+        if not entry.will_fill:
+            written.skipped.append(_skipped_row(entry, entry.skip_reason))
+            continue
+        try:
+            with transaction.atomic():
+                _written_parameter(part, part_content_type, entry.template, entry.value, user)
+        except ValidationError as error:
+            reason = f'InvenTree refused "{entry.value}": {_validation_text(error)}'
+            written.skipped.append(_skipped_row(entry, reason))
+            written.notices.append(
+                f'Parameter "{entry.template.name}" was not filled from DigiKey\'s '
+                f'"{entry.digikey_parameter.parameter_text}": {reason}'
+            )
+            continue
+        written.filled.append(_filled_row(entry))
+    return written
+
+
+def remember_parameter_picks(
+    entries: tuple[PlannedPartParameter, ...], remembered_mappings: RememberedParameterMappings, user
+) -> None:
+    """Remembers every pick made in this request (template or skip); called only once the receive is written."""
+    for entry in entries:
+        if entry.chosen_in_this_request and entry.digikey_parameter.parameter_id is not None:
+            remembered_mappings.remember(
+                entry.digikey_parameter.parameter_id, entry.digikey_parameter.parameter_text, entry.template, user
+            )

@@ -8,9 +8,12 @@ from plugin.mixins import SettingsMixin, UrlsMixin, UserInterfaceMixin
 
 from . import PLUGIN_VERSION
 from .api.catalog_views import (
+    ParameterTemplateListView,
     PartCategoryListView,
     RememberedCategoryDetailView,
     RememberedCategoryListView,
+    RememberedParameterMappingDetailView,
+    RememberedParameterMappingListView,
     StockLocationListView,
 )
 from .api.identify_views import (
@@ -126,6 +129,21 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
                 'remembered-categories/<int:digikey_category_id>/',
                 RememberedCategoryDetailView.as_view(plugin=self),
                 name='remembered-category',
+            ),
+            path(
+                'parameter-templates/',
+                ParameterTemplateListView.as_view(plugin=self),
+                name='parameter-templates',
+            ),
+            path(
+                'remembered-parameter-mappings/',
+                RememberedParameterMappingListView.as_view(plugin=self),
+                name='remembered-parameter-mappings',
+            ),
+            path(
+                'remembered-parameter-mappings/<int:digikey_parameter_id>/',
+                RememberedParameterMappingDetailView.as_view(plugin=self),
+                name='remembered-parameter-mapping',
             ),
         ]
 

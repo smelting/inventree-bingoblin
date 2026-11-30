@@ -11,17 +11,22 @@ from django.utils import timezone
 from rest_framework import permissions, serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from users.permissions import check_user_role
 
 from ..receiving.django_catalog import DjangoInventreeCatalog, RememberedManufacturerChoices
-from ..receiving.identify_label import IdentifyRequest, identify_label
+from ..receiving.identify_label import IdentifyRequest, IdentifyResult, ParameterTemplateChoice, identify_label
 from ..receiving.identify_response_json import company_json, remembered_choice_json
 from ..receiving.inventree_matching import ManufacturerChoice
 from ..receiving.receive_plan import identify_response_json_with_receive_plan, receive_plan_for
 from ..receiving.remembered_categories import RememberedCategoryChoices
+from ..receiving.remembered_parameter_mappings import RememberedParameterMappings
 from ..scanner.garbled_scan_detection import MANUFACTURER_PART_NUMBER_RULE, ScanAudit
 from ..scanner.identify import decode_scanned_barcode, label_from_manually_entered_sku
 from ..scanner.scanned_label import ScannedLabel, Supplier, UnrecognizedBarcodeError
 from .scan_views import ScanRequestSerializer
+
+
+MAXIMUM_PARAMETER_TEMPLATE_CHOICES = 200
 
 
 class ManufacturerChoiceSerializer(serializers.Serializer):
@@ -35,6 +40,13 @@ class ManufacturerChoiceSerializer(serializers.Serializer):
         return attributes
 
 
+class ParameterTemplateChoiceSerializer(serializers.Serializer):
+    """parameter_template_id null means: skip this DigiKey parameter, now and on every later receive."""
+
+    digikey_parameter_id = serializers.IntegerField(min_value=0)
+    parameter_template_id = serializers.IntegerField(min_value=1, allow_null=True)
+
+
 class IdentifyRequestSerializer(ScanRequestSerializer):
     typed_manufacturer_part_number = serializers.CharField(required=False, allow_blank=True, max_length=100)
     digikey_candidate_key = serializers.CharField(required=False, allow_blank=True, max_length=2000)
@@ -43,6 +55,9 @@ class IdentifyRequestSerializer(ScanRequestSerializer):
     manufacturer_part_choice = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     digikey_variant_product_number = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, max_length=100
+    )
+    parameter_template_choices = ParameterTemplateChoiceSerializer(
+        many=True, required=False, allow_null=True, max_length=MAXIMUM_PARAMETER_TEMPLATE_CHOICES
     )
 
     def validate_typed_manufacturer_part_number(self, value):
@@ -87,6 +102,23 @@ def identify_request_from_attributes(attributes: dict, label: ScannedLabel, user
         manufacturer_part_choice=attributes.get('manufacturer_part_choice'),
         username=username,
         digikey_variant_product_number=_blank_to_none(attributes.get('digikey_variant_product_number')),
+        parameter_template_choices=tuple(
+            ParameterTemplateChoice(each['digikey_parameter_id'], each.get('parameter_template_id'))
+            for each in attributes.get('parameter_template_choices') or ()
+        ),
+    )
+
+
+def receive_plan_for_request(result: IdentifyResult, identify_request: IdentifyRequest, plugin, user):
+    """The receive plan with the plugin's settings, its remembered choices and the user's part parameter rights."""
+    return receive_plan_for(
+        result,
+        RememberedCategoryChoices(plugin.SLUG),
+        identify_request.digikey_variant_product_number,
+        download_part_photos=plugin.download_part_photos_setting(),
+        remembered_parameter_mappings=RememberedParameterMappings(plugin.SLUG),
+        parameter_template_choices=identify_request.parameter_template_choices,
+        may_write_part_parameters=check_user_role(user, 'part', 'change'),
     )
 
 
@@ -115,12 +147,7 @@ class IdentifyLabelView(APIView):
             catalog=inventree_catalog_for(self.plugin),
             now_iso8601=timezone.now().isoformat(),
         )
-        plan = receive_plan_for(
-            result,
-            RememberedCategoryChoices(self.plugin.SLUG),
-            identify_request.digikey_variant_product_number,
-            download_part_photos=self.plugin.download_part_photos_setting(),
-        )
+        plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
         return Response(identify_response_json_with_receive_plan(result, plan))
 
 
