@@ -122,6 +122,19 @@ class InvenTreeRestApi:
         )
         return {each['template_detail']['name']: each['data'] for each in parameters}
 
+    def create_part_parameter(self, part_id: int, template_id: int, data: str) -> dict:
+        return self.create(
+            PARAMETERS_PATH, {'template': template_id, 'model_type': PART_MODEL_TYPE, 'model_id': part_id, 'data': data}
+        )
+
+    def stock_tracking_entries_of(self, stock_item_id: int) -> list[dict]:
+        """The stock item's own history entries (InvenTree keeps them in its audit log), newest first."""
+        return self.request(
+            'GET',
+            '/api/audit/',
+            params={'model_type': 'stock.stockitem', 'model_id': stock_item_id, 'include_children': False},
+        )
+
     def create_stock_location(self, name: str) -> dict:
         return self.create('/api/stock/location/', {'name': name, 'description': 'e2e location'})
 

@@ -28,8 +28,10 @@ It is built around one rule: **the component's identity must be right.** The man
 - **DigiKey lookup.** Every good scan is checked against DigiKey's Product Information API. A label that disagrees with DigiKey is blocked, with both values shown.
 - **Matching to your InvenTree data.** Existing manufacturers, parts and DigiKey supplier parts are found by exact values. Similar manufacturer names are suggested, never picked for you.
 - **One-click receive.** Creates whatever is missing (manufacturer, part, manufacturer part, supplier part) plus a new stock item for the bag, in one all-or-nothing transaction. Or adds a stock item to an existing part.
-- **Product photos.** A new part gets DigiKey's product photo as its part image, checked and re-encoded first. A photo problem never stops a receive; the card says why it was skipped. Existing parts are never changed.
-- **Part parameters.** A new part gets DigiKey's parameters (resistance, tolerance, package, ...) in the InvenTree parameter templates you made. A template with DigiKey's parameter name is filled; any other DigiKey parameter can be mapped to a template once, on the card. Numbers with units are stored only when certain, never guessed. Existing parts are never changed.
+- **Product photos.** A new part gets DigiKey's product photo as its part image, checked and re-encoded first. A photo problem never stops a receive; the card says why it was skipped. A receive never changes an existing part; Part check can (below).
+- **Part parameters.** A new part gets DigiKey's parameters (resistance, tolerance, package, ...) in the InvenTree parameter templates you made. A template with DigiKey's parameter name is filled; any other DigiKey parameter can be mapped to a template once, on the card. Numbers with units are stored only when certain, never guessed. A receive never changes an existing part; Part check can (below).
+- **Stock check mode.** Scan a bag you already have, type what you counted, and BinGoblin records it on the stock item that bag was received into, through InvenTree's own stock count (with a tracking entry). Before and after quantities are shown.
+- **Part check mode.** Scan a bag of an existing part to compare its parameters and photo with DigiKey. Missing values are ticked, values that differ are shown side by side and left unticked, and only what you tick is written. Use it to fix parts received before 0.4.1, whose values had doubled units.
 - **Remembered choices.** Your manufacturer, category and parameter-mapping picks are remembered and reused on later scans. You can list and forget them.
 - **Sticky stock location.** Choose a location once; each card can override it.
 - **Retry safety.** A retried Receive (after a lost network answer) returns the earlier result instead of saving the bag twice.
@@ -90,7 +92,7 @@ Details, version pinning and troubleshooting: [Installation](https://github.com/
 
 Both are protected settings: InvenTree shows them as `***` and never sends them back to the browser. A change applies at the next scan, with no restart. The plugin uses client credentials only, so there is no DigiKey login or callback URL.
 
-Optional: turn off **Add product photos to new parts** (`DOWNLOAD_PART_PHOTOS`, on by default) if new parts should not get DigiKey's product photo as their image. Photos are downloaded only over https from `mm.digikey.com`.
+Optional: turn off **Add product photos to parts** (`DOWNLOAD_PART_PHOTOS`, on by default) if new parts should not get DigiKey's product photo as their image, and Part check should not offer it. Photos are downloaded only over https from `mm.digikey.com`.
 
 Optional: set **DigiKey supplier company** to the supplier in InvenTree that is DigiKey. If it is empty, the plugin uses the only supplier named like "DigiKey", or creates one called "DigiKey" on the first receive.
 
@@ -118,6 +120,15 @@ Templates attached to the part's category (Admin Center > Part Categories, categ
 
 Card outcomes and what to do about each: [Scanning and Receiving](https://github.com/smelting/inventree-bingoblin/wiki/Scanning-and-Receiving).
 
+## Stock check and part check
+
+The toggle at the top of the **Receive** tab picks what a scan does: **Receive** (the default), **Stock check** or **Part check**. The browser remembers the choice, and each card keeps the mode it was scanned in. A check finds the part as a receive does (by the DigiKey supplier part, otherwise by MPN and manufacturer); when that is not certain, or the part does not exist, the card says why and nothing is written (a missing part can be switched to Receive on the card).
+
+- **Stock check** needs the InvenTree permission `stock.change`. The stock item this bag was received into is chosen; otherwise pick one from the part's stock items. Type the count (or press *Use label quantity*) and press **Record count**.
+- **Part check** needs `part.change`. Nothing is written until **Apply ticked changes**. Missing parameters and a reformat of the same value are ticked; a different value is not. A part without an image is offered DigiKey's photo, ticked; replacing an existing image is offered unticked.
+
+Details: [Check Mode](https://github.com/smelting/inventree-bingoblin/wiki/Check-Mode).
+
 ## Supported scanners
 
 Any USB 2D scanner that works as a keyboard (HID keyboard-wedge) and ends each scan with Enter should work.
@@ -141,7 +152,8 @@ More: [Scanner Setup](https://github.com/smelting/inventree-bingoblin/wiki/Scann
 | 2 | DigiKey API lookup, matching to InvenTree, remembered manufacturers | Done |
 | 3 | Receive: create records and stock atomically, remembered categories, duplicate detection | Done in 0.3.0 |
 | 4 | Mouser and LCSC labels | Planned |
-| Later | Adjust or check out stock from a rescan, on the scan page | Planned |
+| 5 | Stock check and part check modes on the scan page | Done in 0.5.0 |
+| Later | Part check button on the part page, bulk part check, check out stock from a rescan | Planned |
 
 ## Documentation
 

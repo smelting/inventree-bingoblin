@@ -10,6 +10,7 @@ All endpoints sit under `/plugin/bingoblin/`, need a signed-in InvenTree user (a
 | POST | `/plugin/bingoblin/identify/` | Decode, look the part up at DigiKey, and match it to InvenTree. |
 | GET | `/plugin/bingoblin/remembered-manufacturers/` | List remembered manufacturer choices. |
 | DELETE | `/plugin/bingoblin/remembered-manufacturers/<digikey_manufacturer_id>/` | Forget one remembered choice. |
+| POST | `/plugin/bingoblin/stock-check/`, `/plugin/bingoblin/part-check/` | Check mode writes; see [check.md](check.md). |
 
 ## How the page uses `/identify/`
 
@@ -38,6 +39,7 @@ The server never trusts the page. It decodes the scan itself, so the page cannot
 | `narrow_by_manufacturer_name` | no | Narrows `too_many_matches`. It keeps exact matches whose DigiKey manufacturer name contains this text (case-insensitive), and applies only when there are more than 5 exact matches. |
 | `manufacturer_choice` | no | Answers `choose_manufacturer`: either `{"company_id": <id from manufacturer.options>}` or `{"new_manufacturer": true}` (only when `manufacturer.new_manufacturer_allowed`). Sending both, or neither, gives a 400. |
 | `manufacturer_part_choice` | no | Answers `choose_existing_part`: a `manufacturer_part_id` from `inventree.matched_parts`. |
+| `check_mode` | no | `"stock_check"` or `"part_check"`: also answer `check_plan`, what a check of this bag would do. See [check.md](check.md), section 1. Null or absent: `check_plan` is null. |
 | `digikey_variant_product_number`, `parameter_template_choices` | no | Answers to the receive plan's questions (which DigiKey variant the bag is; which InvenTree parameter template each unmatched DigiKey parameter of a new part fills). See [receive.md](receive.md), section 1. |
 
 Blank strings and `null` mean "not sent".
@@ -67,6 +69,7 @@ Every 200 response has all of these top-level keys. A section that does not appl
 | `inventree_conflicts` | list | InvenTree supplier parts that disagree with DigiKey, each showing both sides. |
 | `notices` | list of strings | Things the user should know that do not block, for example that a label's DigiKey part number has been renamed. |
 | `rejected_choices` | list | Answers that were sent but not used: `{"choice", "sent_value", "message"}`. `choice` is one of `typed_manufacturer_part_number`, `digikey_candidate_key`, `narrow_by_manufacturer_name`, `manufacturer_choice`, `manufacturer_part_choice`, `digikey_variant_product_number`, `parameter_template_choices` (the last two are in [receive.md](receive.md); a rejected parameter pick has the DigiKey ParameterId as `sent_value`, one entry per pick). |
+| `receive_plan`, `check_plan` | object or null | What a receive would write ([receive.md](receive.md)) and, with `check_mode`, what a check would do ([check.md](check.md)). |
 | `digikey_error` | object or null | Set for the `digikey_*` failure outcomes: `error_type`, `error_text` (no credentials or tokens, ever), `http_status` (null when no HTTP answer arrived, or when the answer could not be read), `request_id`, `retry_after_seconds`. |
 | `rate_limit` | object or null | DigiKey's limit headers from the last call: `daily_limit`, `daily_remaining`, `burst_limit_per_minute`, `burst_remaining`, `retry_after_seconds`. Any of them can be null. |
 
@@ -1270,6 +1273,6 @@ The settings are in Admin Center > Plugins > BinGoblin.
 |---|---|
 | `DIGIKEY_CLIENT_ID`, `DIGIKEY_CLIENT_SECRET` | The DigiKey API app credentials. They are protected, so the settings API shows `***`. The plugin uses one client per server process and reuses its token. Changing either setting takes effect at the next scan. |
 | `DIGIKEY_SUPPLIER_COMPANY` | The InvenTree supplier company that is DigiKey. When it is empty, the plugin uses the only supplier whose name, ignoring case and punctuation, contains "digikey". If there are several, the result is `digikey_supplier_company_unclear`. If there are none, the supplier part check is skipped and a notice says so. |
-| `DOWNLOAD_PART_PHOTOS` | Bool, default true. When a receive creates a part, the supplier's product photo becomes its image (`receive_plan.photo_will_be_added`, see receive.md, *Part image*). Existing parts are never changed. |
+| `DOWNLOAD_PART_PHOTOS` | Bool, default true. When a receive creates a part, the supplier's product photo becomes its image (`receive_plan.photo_will_be_added`, see receive.md, *Part image*). A receive never changes an existing part's image; a part check offers adding or replacing it (check.md). Off: neither happens. |
 
 Lookups use DigiKey US, English and USD, with no account ID.

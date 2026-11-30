@@ -19,7 +19,11 @@ from stock.models import StockItem
 
 from InvenTree.conversion import convert_physical_value
 
-from bingoblin.receiving.part_parameters import certain_quantity_of, stored_value_for_template
+from bingoblin.receiving.part_parameters import (
+    certain_quantity_of,
+    magnitude_of_existing_text,
+    stored_value_for_template,
+)
 from bingoblin.receiving.remembered_parameter_mappings import (
     REMEMBERED_PARAMETER_MAPPINGS_METADATA_KEY,
     RememberedParameterMappings,
@@ -139,6 +143,23 @@ class StoredValueTest(TestCase):
         self.assertSkipped(value_into('yes, mostly', checkbox=True), 'not Yes or No')
         self.assertEqual(value_into('Thick Film', choices=('Thick Film', 'Thin Film')), 'Thick Film')
         self.assertSkipped(value_into('thick film', choices=('Thick Film', 'Thin Film')), 'allowed values')
+
+
+class MagnitudeOfExistingTextTest(TestCase):
+    """A part check compares a stored text by the number it means: as InvenTree reads it, else as a DigiKey value."""
+
+    def test_text_inventree_reads(self):
+        self.assertAlmostEqual(magnitude_of_existing_text('33', 'ohm'), 33.0)
+        self.assertAlmostEqual(magnitude_of_existing_text('1500p', 'F'), 1.5e-9)
+
+    def test_digikey_spellings_inventree_cannot_read(self):
+        self.assertAlmostEqual(magnitude_of_existing_text('33 Ohms', 'ohm'), 33.0)
+        self.assertAlmostEqual(magnitude_of_existing_text('4.7 kOhms', 'ohm'), 4700.0)
+
+    def test_no_number_for_certain_is_none(self):
+        self.assertIsNone(magnitude_of_existing_text('thick film', 'ohm'))
+        self.assertIsNone(magnitude_of_existing_text('33 Ohms', 'F'))
+        self.assertIsNone(magnitude_of_existing_text('', 'ohm'))
 
 
 def product_33r0_with_parameter_values(**value_text_by_parameter_id):
