@@ -699,6 +699,7 @@ export function IdentifyResultView({
   actions,
   receiveNotice,
   receivePanel,
+  checkPanel,
 }: {
   response: IdentifyResponse | null;
   lookupInProgress: boolean;
@@ -706,6 +707,8 @@ export function IdentifyResultView({
   actions: IdentifyResultActions;
   receiveNotice?: React.ReactNode;
   receivePanel?: React.ReactNode;
+  /** A check mode card's panel; when given it stands in for the receive panel and the question form. */
+  checkPanel?: React.ReactNode;
 }) {
   if (!response) {
     return (
@@ -769,8 +772,9 @@ export function IdentifyResultView({
           {requestErrorMessage}
         </Alert>
       )}
-      {presentation.kind === 'final' && receivePanel}
-      {presentation.kind === 'question' && (
+      {checkPanel}
+      {!checkPanel && presentation.kind === 'final' && receivePanel}
+      {!checkPanel && presentation.kind === 'question' && (
         <div style={lookupInProgress ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
           <QuestionForm response={response} actions={actions} />
         </div>

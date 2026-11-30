@@ -6,6 +6,8 @@
  * outcomes are red and lead nowhere but a rescan or another scan. Nothing is ever preselected for the user.
  */
 import type { DigiKeyRateLimit, IdentifyOutcome, IdentifyResponse } from './identifyEndpoint.ts';
+import { checkedSummaryText } from './checkPresentation.ts';
+import { checkOfAttempt, checkPlanOfAttempt } from './checkQueue.ts';
 import { receivedSummaryText } from './receiveOutcomePresentation.ts';
 import { receiveOfAttempt } from './receiveQueue.ts';
 import type { ScanAttempt } from './scanQueue.ts';
@@ -105,8 +107,36 @@ function withQuantity(text: string, attempt: ScanAttempt): string {
   return quantity === null || quantity === undefined ? text : `${text} · qty ${quantity}`;
 }
 
-/** The collapsed card: where the scan stands, and which part it is; a received bag says what went where. */
+const CHECK_BADGES = {
+  stock_check: { done: 'Counted', running: 'Counting', ready: 'Count it' },
+  part_check: { done: 'Checked', running: 'Checking', ready: 'Check it' },
+} as const;
+
+/** A check mode card once its lookup settled with a check plan, or its check is under way; else null. */
+function checkSummary(attempt: ScanAttempt): ScanSummary | null {
+  if (attempt.mode === 'receive') return null;
+  const badges = CHECK_BADGES[attempt.mode];
+  const check = checkOfAttempt(attempt);
+  if (check.status === 'done' && check.lastResponse) {
+    return { badge: badges.done, color: 'green', text: checkedSummaryText(check.lastResponse) };
+  }
+  if (check.status === 'queued' || check.status === 'checking') {
+    return { badge: badges.running, color: 'gray', text: withQuantity(labelText(attempt), attempt) };
+  }
+  const plan = checkPlanOfAttempt(attempt);
+  if (!plan || attempt.lookup?.status !== 'settled' || !attempt.lookup.response) return null;
+  const text = withQuantity(partIdentityText(attempt.lookup.response), attempt);
+  if (plan.blocked_reason) return { badge: 'Not checkable', color: 'orange', text };
+  return { badge: badges.ready, color: 'blue', text };
+}
+
+/**
+ * The collapsed card: where the scan stands, and which part it is; a received bag says what went where, a counted
+ * or checked one what changed.
+ */
 export function scanAttemptSummary(attempt: ScanAttempt): ScanSummary {
+  const checked = checkSummary(attempt);
+  if (checked) return checked;
   const receive = receiveOfAttempt(attempt);
   if (receive.status === 'received' && receive.lastResponse) {
     return { badge: 'Received', color: 'green', text: receivedSummaryText(receive.lastResponse) };

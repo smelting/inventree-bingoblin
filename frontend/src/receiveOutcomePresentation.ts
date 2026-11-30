@@ -29,11 +29,16 @@ export function receiveOutcomePresentation(outcome: string): ReceiveOutcomePrese
   );
 }
 
-/** The names receive/ reports in missing_permissions; purchase_order.add stands for "may add companies". */
+/**
+ * The names receive/ and the check endpoints report in missing_permissions; purchase_order.add stands for "may add
+ * companies".
+ */
 const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   'part.add': 'add parts, manufacturer parts and supplier parts',
   'stock.add': 'add stock',
   'purchase_order.add': 'add companies: the new manufacturer or the DigiKey supplier',
+  'stock.change': 'change stock: record a stock count',
+  'part.change': 'change parts: their parameters and image',
 };
 
 export function missingPermissionText(permission: string): string {

@@ -4,9 +4,12 @@
  * Decodes run one at a time, oldest first; so do lookups. A request's answer is applied by attempt id and request
  * number, so it can only ever land on the scan it was sent for, and an answer to a superseded request is dropped.
  * A scan is looked up automatically once it decodes and is not garbled (decision 6); a garbled scan never is.
- * A scan whose receive is queued, running or done is never looked up again: its identification is what was written.
+ * A scan whose receive or check is queued, running or done is never looked up again: its identification is what was
+ * written. Each scan keeps the page mode it was scanned in (mode); a check mode scan sends it as check_mode.
  */
 import { answersWithNewAnswer, answersWithoutRejectedChoices } from './identifyAnswers.ts';
+import type { ScanCheck } from './checkQueue.ts';
+import type { ScanMode } from './checkEndpoint.ts';
 import type { IdentifyAnswers, IdentifyResponse } from './identifyEndpoint.ts';
 import type { ScanReceive } from './receiveQueue.ts';
 import type { ScanRequestBody, ScannedLabel } from './scanEndpoint.ts';
@@ -36,14 +39,24 @@ export type ScanAttempt = {
   errorMessage?: string;
   lookup: ScanLookup | null;
   receive: ScanReceive | null;
+  mode: ScanMode;
+  check: ScanCheck | null;
 };
 
-export function newScanAttempt(attemptId: number, typedText: string, requestBody: ScanRequestBody): ScanAttempt {
-  return { attemptId, typedText, requestBody, state: 'waiting', lookup: null, receive: null };
+export function newScanAttempt(
+  attemptId: number,
+  typedText: string,
+  requestBody: ScanRequestBody,
+  mode: ScanMode = 'receive',
+): ScanAttempt {
+  return { attemptId, typedText, requestBody, state: 'waiting', lookup: null, receive: null, mode, check: null };
 }
 
 export function receiveLocksLookup(attempt: ScanAttempt): boolean {
-  return attempt.receive !== null && attempt.receive.status !== 'editing';
+  return (
+    (attempt.receive !== null && attempt.receive.status !== 'editing') ||
+    (attempt.check !== null && attempt.check.status !== 'editing')
+  );
 }
 
 function oldestAttemptMatching(

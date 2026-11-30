@@ -2,8 +2,10 @@
  * The milestone 2 contract (docs/api/identify.md): POST /identify/ is stateless, so the page re-sends the scan input
  * with every answer given so far, and every outcome is a 200 with the same top-level keys. The remembered
  * manufacturer choices (decision 12) are listed and deleted through their own endpoints. Milestone 3 adds the DigiKey
- * variant answer, the product's category path and photo, and the receive plan of a final outcome (receiveEndpoint.ts).
+ * variant answer, the product's category path and photo, and the receive plan of a final outcome (receiveEndpoint.ts);
+ * check mode adds check_mode to the request and the check_plan to the answer (checkEndpoint.ts).
  */
+import type { CheckMode, CheckPlan } from './checkEndpoint.ts';
 import type { DigiKeyCategory, ReceivePlan } from './receiveEndpoint.ts';
 import type { ScanRequestBody, ScannedLabel } from './scanEndpoint.ts';
 
@@ -216,6 +218,8 @@ export type IdentifyResponse = {
   digikey_error: DigiKeyError | null;
   rate_limit: DigiKeyRateLimit | null;
   receive_plan?: ReceivePlan | null;
+  /** Set when the request had a check_mode and the identification names one part (or says why it cannot). */
+  check_plan?: CheckPlan | null;
 };
 
 export type ManufacturerChoice = { company_id: number } | { new_manufacturer: true };
@@ -233,7 +237,7 @@ export type IdentifyAnswers = {
 
 export type ParameterTemplateChoice = { digikey_parameter_id: number; parameter_template_id: number | null };
 
-export type IdentifyRequestBody = ScanRequestBody & IdentifyAnswers;
+export type IdentifyRequestBody = ScanRequestBody & IdentifyAnswers & { check_mode?: CheckMode };
 
 export type RememberedManufacturerChoiceListing = RememberedManufacturerChoice & {
   company: InvenTreeCompany | null;
