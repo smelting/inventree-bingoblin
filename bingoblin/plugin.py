@@ -32,6 +32,7 @@ DIGIKEY_CLIENT_ID_SETTING = 'DIGIKEY_CLIENT_ID'
 DIGIKEY_CLIENT_SECRET_SETTING = 'DIGIKEY_CLIENT_SECRET'
 DIGIKEY_SUPPLIER_COMPANY_SETTING = 'DIGIKEY_SUPPLIER_COMPANY'
 DOWNLOAD_PART_PHOTOS_SETTING = 'DOWNLOAD_PART_PHOTOS'
+KEEP_EMPTY_CATEGORY_PARAMETERS_SETTING = 'KEEP_EMPTY_CATEGORY_PARAMETERS'
 
 
 class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlugin):
@@ -76,6 +77,12 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
             'validator': bool,
             'default': True,
         },
+        KEEP_EMPTY_CATEGORY_PARAMETERS_SETTING: {
+            'name': 'Keep empty category parameters',
+            'description': 'Keep category parameters that DigiKey has no value for (empty) on new parts',
+            'validator': bool,
+            'default': False,
+        },
     }
 
     def digikey_credentials(self) -> DigiKeyCredentials | None:
@@ -95,6 +102,9 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
 
     def download_part_photos_setting(self) -> bool:
         return bool(self.get_setting(DOWNLOAD_PART_PHOTOS_SETTING))
+
+    def keep_empty_category_parameters_setting(self) -> bool:
+        return bool(self.get_setting(KEEP_EMPTY_CATEGORY_PARAMETERS_SETTING))
 
     def product_photo_downloader(self) -> ProductPhotoDownloader:
         """The process-wide downloader; tests replace its session_factory so no photo is fetched from the network."""

@@ -109,7 +109,11 @@ export type ParameterResolution =
   | 'remembered_skip'
   | 'unmatched';
 
-/** One DigiKey parameter of a new part: value is what will be stored when will_fill, else skip_reason says why not. */
+/**
+ * One DigiKey parameter of a new part: value is the text that will be stored when will_fill (for a template with units,
+ * the number with at most an SI prefix, e.g. "1500p"; InvenTree shows it followed by the template's units), else
+ * skip_reason says why not.
+ */
 export type ReceivePlanParameter = {
   digikey_parameter_id: number | null;
   digikey_name: string;
@@ -128,6 +132,9 @@ export type ParameterFilled = {
   template: { parameter_template_id: number; name: string };
   value: string;
 };
+
+/** A category parameter copied with an empty default that DigiKey had no value for, deleted again. */
+export type ParameterLeftOutEmpty = { parameter_template_id: number; name: string };
 
 export type ParameterSkipped = {
   digikey_parameter_id: number | null;
@@ -207,6 +214,7 @@ export type ReceiveResponse = {
   part_photo_attached?: boolean;
   parameters_filled?: ParameterFilled[];
   parameters_skipped?: ParameterSkipped[];
+  parameters_left_out_empty?: ParameterLeftOutEmpty[];
   previous_receipts?: PreviousReceipt[];
   missing_permissions?: string[];
 };

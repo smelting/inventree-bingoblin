@@ -17,7 +17,9 @@ from part.models import Part, PartCategoryParameterTemplate
 from plugin.models import PluginConfig
 from stock.models import StockItem
 
-from bingoblin.receiving.part_parameters import stored_value_for_template
+from InvenTree.conversion import convert_physical_value
+
+from bingoblin.receiving.part_parameters import certain_quantity_of, stored_value_for_template
 from bingoblin.receiving.remembered_parameter_mappings import (
     REMEMBERED_PARAMETER_MAPPINGS_METADATA_KEY,
     RememberedParameterMappings,
@@ -46,25 +48,69 @@ class StoredValueTest(TestCase):
         self.assertIsInstance(outcome, tuple, outcome)
         self.assertIn(reason_part, outcome[1])
 
-    def test_digikey_unit_spellings_become_pint_units(self):
-        self.assertEqual(value_into('51 Ohms', 'ohm'), '51 ohm')
-        self.assertEqual(value_into('4.7 kOhms', 'ohm'), '4.7 kohm')
-        self.assertEqual(value_into('1 MOhms', 'ohm'), '1 Mohm')
-        self.assertEqual(value_into('100mOhm', 'ohm'), '100 mohm')
-        self.assertEqual(value_into('10 Ω', 'ohm'), '10 ohm')
-        self.assertEqual(value_into('100nF', 'F'), '100 nF')
-        self.assertEqual(value_into('0.1 µF', 'F'), '0.1 uF')
-        self.assertEqual(value_into('22 μF', 'uF'), '22 uF')
-        self.assertEqual(value_into('10 mH', 'H'), '10 mH')
-        self.assertEqual(value_into('2 Amps', 'A'), '2 A')
-        self.assertEqual(value_into('500mA', 'A'), '500 mA')
-        self.assertEqual(value_into('50V', 'V'), '50 V')
-        self.assertEqual(value_into('32.768 kHz', 'Hz'), '32.768 kHz')
+    def test_a_unit_template_stores_the_number_with_at_most_an_si_prefix(self):
+        self.assertEqual(value_into('51 Ohms', 'ohm'), '51')
+        self.assertEqual(value_into('4.7 kOhms', 'ohm'), '4.7k')
+        self.assertEqual(value_into('1 MOhms', 'ohm'), '1M')
+        self.assertEqual(value_into('10 mOhm', 'ohm'), '10m')
+        self.assertEqual(value_into('100mOhm', 'ohm'), '100m')
+        self.assertEqual(value_into('10 Ω', 'ohm'), '10')
+        self.assertEqual(value_into('1500 pF', 'F'), '1500p')
+        self.assertEqual(value_into('100nF', 'F'), '100n')
+        self.assertEqual(value_into('0.1 µF', 'F'), '0.1u')
+        self.assertEqual(value_into('0.1 μF', 'F'), '0.1u')
+        self.assertEqual(value_into('0.1 uF', 'F'), '0.1u')
+        self.assertEqual(value_into('10 mH', 'H'), '10m')
+        self.assertEqual(value_into('2 Amps', 'A'), '2')
+        self.assertEqual(value_into('500 mA', 'A'), '500m')
+        self.assertEqual(value_into('100V', 'V'), '100')
+        self.assertEqual(value_into('100 V', 'V'), '100')
+        self.assertEqual(value_into('32.768 kHz', 'Hz'), '32.768k')
+        self.assertEqual(value_into('2.4 GHz', 'Hz'), '2.4G')
+
+    def test_prefixes_that_are_also_units_are_read_as_prefixes_next_to_the_template_units(self):
+        self.assertEqual(value_into('10 mOhm', 'Ω'), '10m')
+        self.assertEqual(value_into('4.7 kOhms', 'Ω'), '4.7k')
+        self.assertEqual(value_into('1 MOhms', 'Ω'), '1M')
+        self.assertEqual(value_into('3.3 mH', 'H'), '3.3m')
+
+    def test_a_template_with_prefixed_units_takes_the_bare_number_of_the_same_prefix_only(self):
+        self.assertEqual(value_into('1500 pF', 'pF'), '1500')
+        self.assertEqual(value_into('22 μF', 'uF'), '22')
+        self.assertEqual(value_into('500 mA', 'mA'), '500')
+        self.assertSkipped(value_into('1.5 nF', 'pF'), 'without changing DigiKey\'s number')
+        self.assertSkipped(value_into('2 Amps', 'mA'), 'without changing DigiKey\'s number')
+
+    def test_every_stored_text_reads_back_in_inventree_as_exactly_the_digikey_value(self):
+        for digikey_value, template_units in (
+            ('1500 pF', 'F'),
+            ('100V', 'V'),
+            ('51 Ohms', 'ohm'),
+            ('4.7 kOhms', 'ohm'),
+            ('10 mOhm', 'ohm'),
+            ('1 MOhms', 'ohm'),
+            ('0.1 µF', 'F'),
+            ('2 Amps', 'A'),
+            ('500 mA', 'A'),
+            ('0.125W, 1/8W', 'W'),
+            ('1500 pF', 'pF'),
+        ):
+            stored = value_into(digikey_value, template_units)
+            digikey_quantity = certain_quantity_of(digikey_value.split(',')[0]).quantity_text
+            self.assertEqual(
+                convert_physical_value(stored, template_units),
+                convert_physical_value(digikey_quantity, template_units),
+                (digikey_value, template_units, stored),
+            )
 
     def test_equivalent_forms_must_all_agree(self):
-        self.assertEqual(value_into('0.125W, 1/8W', 'W'), '0.125 W')
+        self.assertEqual(value_into('0.125W, 1/8W', 'W'), '0.125')
         self.assertSkipped(value_into('0.125W, 1/4W', 'W'), 'are not the same value')
         self.assertSkipped(value_into('0.125W, 1/8 Horsepower', 'W'), 'with a unit BinGoblin reads for certain')
+
+    def test_a_fraction_that_a_short_decimal_cannot_hold_is_skipped(self):
+        self.assertEqual(value_into('1/8W', 'W'), '0.125')
+        self.assertSkipped(value_into('1/3W', 'W'), 'without changing DigiKey\'s number')
 
     def test_uncertain_values_are_skipped_into_a_unit_template(self):
         self.assertSkipped(value_into('1 V @ 1 A', 'V'), 'test condition (@)')
@@ -153,7 +199,7 @@ class PartParameterPlanTest(PartParameterTestCase):
         self.assertEqual(resistance['resolution'], 'name_match')
         self.assertEqual(resistance['template']['parameter_template_id'], self.resistance.pk)
         self.assertEqual(resistance['template']['units'], 'ohm')
-        self.assertEqual((resistance['value'], resistance['will_fill']), ('33 ohm', True))
+        self.assertEqual((resistance['value'], resistance['will_fill']), ('33', True))
         self.assertEqual(planned[TOLERANCE_PARAMETER_ID]['value'], '±1%')
         power = planned[POWER_PARAMETER_ID]
         self.assertEqual((power['resolution'], power['template'], power['will_fill']), ('unmatched', None, False))
@@ -239,7 +285,7 @@ class PartParameterReceiveTest(PartParameterTestCase):
         self.digikey_answers(product_33r0_with_category_chain())
         data = self.received()
         part_id = data['created']['part']['part_id']
-        self.assertEqual(self.parameters_of(part_id), {'resistance': '33 ohm', 'Tolerance': '±1%'})
+        self.assertEqual(self.parameters_of(part_id), {'resistance': '33', 'Tolerance': '±1%'})
         resistance = Parameter.objects.get(model_id=part_id, template=self.resistance)
         self.assertAlmostEqual(resistance.data_numeric, 33.0)
         self.assertEqual(resistance.updated_by, self.user)
@@ -250,7 +296,7 @@ class PartParameterReceiveTest(PartParameterTestCase):
                 'digikey_parameter_id': RESISTANCE_PARAMETER_ID,
                 'digikey_name': 'Resistance',
                 'template': {'parameter_template_id': self.resistance.pk, 'name': 'resistance'},
-                'value': '33 ohm',
+                'value': '33',
             },
         )
         skipped = {each['digikey_parameter_id']: each for each in data['parameters_skipped']}
@@ -260,14 +306,20 @@ class PartParameterReceiveTest(PartParameterTestCase):
     def test_51_ohms_into_an_ohm_template(self):
         self.digikey_answers(product_33r0_with_parameter_values(p2085='51 Ohms'))
         data = self.received()
-        self.assertEqual(self.parameters_of(data['created']['part']['part_id'])['resistance'], '51 ohm')
+        self.assertEqual(self.parameters_of(data['created']['part']['part_id'])['resistance'], '51')
+
+    def test_a_prefixed_value_is_stored_with_its_prefix_and_inventree_reads_its_number(self):
+        self.digikey_answers(product_33r0_with_parameter_values(p2085='4.7 kOhms'))
+        data = self.received()
+        resistance = Parameter.objects.get(model_id=data['created']['part']['part_id'], template=self.resistance)
+        self.assertEqual((resistance.data, resistance.data_numeric), ('4.7k', 4700.0))
 
     def test_a_pick_is_remembered_only_when_the_receive_commits_and_is_used_next_time(self):
         power_pick = [{'digikey_parameter_id': POWER_PARAMETER_ID, 'parameter_template_id': self.power.pk}]
         skip_ratings = [{'digikey_parameter_id': RATINGS_PARAMETER_ID, 'parameter_template_id': None}]
         self.digikey_answers(*(product_33r0_with_category_chain() for _ in range(3)), product_33r0_with_category_chain())
         planned = self.planned(self.identify(parameter_template_choices=power_pick + skip_ratings)['receive_plan'])
-        self.assertEqual((planned[POWER_PARAMETER_ID]['resolution'], planned[POWER_PARAMETER_ID]['value']), ('chosen', '0.125 W'))
+        self.assertEqual((planned[POWER_PARAMETER_ID]['resolution'], planned[POWER_PARAMETER_ID]['value']), ('chosen', '0.125'))
         self.assertEqual(planned[RATINGS_PARAMETER_ID]['resolution'], 'chosen_skip')
         self.assertEqual(self.stored_mappings(), {})
 
@@ -276,7 +328,7 @@ class PartParameterReceiveTest(PartParameterTestCase):
         self.assertEqual(self.stored_mappings(), {})
 
         data = self.received(parameter_template_choices=power_pick + skip_ratings)
-        self.assertEqual(self.parameters_of(data['created']['part']['part_id'])['Power'], '0.125 W')
+        self.assertEqual(self.parameters_of(data['created']['part']['part_id'])['Power'], '0.125')
         stored = self.stored_mappings()
         self.assertEqual(stored[str(POWER_PARAMETER_ID)]['parameter_template_id'], self.power.pk)
         self.assertEqual(stored[str(POWER_PARAMETER_ID)]['digikey_parameter_name'], 'Power (Watts)')
@@ -364,7 +416,52 @@ class PartParameterReceiveTest(PartParameterTestCase):
         data = self.received()
         part_id = data['created']['part']['part_id']
         self.assertEqual(Parameter.objects.filter(model_id=part_id, model_type=self.part_content_type, template=self.resistance).count(), 1)
-        self.assertEqual(self.parameters_of(part_id), {'resistance': '33 ohm', 'Tolerance': '±1%', 'Package': 'SMD'})
+        self.assertEqual(self.parameters_of(part_id), {'resistance': '33', 'Tolerance': '±1%', 'Package': 'SMD'})
+
+    def attach_category_templates_digikey_has_no_value_for(self):
+        """ESR and Ripple Current with empty defaults, as if the category held electrolytics too; Package's default
+        is SMD and resistance's empty default is filled from DigiKey."""
+        esr = ParameterTemplate.objects.create(name='ESR', units='ohm')
+        ripple_current = ParameterTemplate.objects.create(name='Ripple Current', units='A')
+        for template, default_value in ((esr, ''), (ripple_current, ''), (self.package, 'SMD'), (self.resistance, '')):
+            PartCategoryParameterTemplate.objects.create(
+                category=self.resistors, template=template, default_value=default_value
+            )
+        return esr, ripple_current
+
+    def test_empty_category_parameters_are_left_out_by_default(self):
+        esr, ripple_current = self.attach_category_templates_digikey_has_no_value_for()
+        self.digikey_answers(product_33r0_with_category_chain())
+        data = self.received(receive_id='card-empty')
+        part_id = data['created']['part']['part_id']
+        self.assertEqual(self.parameters_of(part_id), {'resistance': '33', 'Tolerance': '±1%', 'Package': 'SMD'})
+        self.assertEqual(
+            data['parameters_left_out_empty'],
+            [
+                {'parameter_template_id': esr.pk, 'name': 'ESR'},
+                {'parameter_template_id': ripple_current.pk, 'name': 'Ripple Current'},
+            ],
+        )
+        replayed = self.received(receive_id='card-empty')
+        self.assertEqual(replayed['parameters_left_out_empty'], data['parameters_left_out_empty'])
+
+    def test_the_setting_keeps_empty_category_parameters(self):
+        self.attach_category_templates_digikey_has_no_value_for()
+        self.plugin.set_setting('KEEP_EMPTY_CATEGORY_PARAMETERS', True)
+        self.digikey_answers(product_33r0_with_category_chain())
+        data = self.received()
+        self.assertEqual(
+            self.parameters_of(data['created']['part']['part_id']),
+            {'resistance': '33', 'Tolerance': '±1%', 'Package': 'SMD', 'ESR': '', 'Ripple Current': ''},
+        )
+        self.assertEqual(data['parameters_left_out_empty'], [])
+
+    def test_a_category_default_is_never_left_out(self):
+        PartCategoryParameterTemplate.objects.create(category=self.resistors, template=self.power, default_value='0.25')
+        self.digikey_answers(product_33r0_with_category_chain())
+        data = self.received()
+        self.assertEqual(self.parameters_of(data['created']['part']['part_id'])['Power'], '0.25')
+        self.assertEqual(data['parameters_left_out_empty'], [])
 
     def test_one_refused_value_skips_only_that_parameter_with_a_notice(self):
         self.tolerance.unique = ParameterTemplate.UniqueOptions.GLOBAL
@@ -374,7 +471,7 @@ class PartParameterReceiveTest(PartParameterTestCase):
         self.digikey_answers(product_33r0_with_category_chain())
         data = self.received()
         part_id = data['created']['part']['part_id']
-        self.assertEqual(self.parameters_of(part_id), {'resistance': '33 ohm'})
+        self.assertEqual(self.parameters_of(part_id), {'resistance': '33'})
         skipped = {each['digikey_parameter_id']: each for each in data['parameters_skipped']}
         self.assertIn('InvenTree refused "±1%"', skipped[TOLERANCE_PARAMETER_ID]['reason'])
         self.assertTrue(any('Parameter "Tolerance" was not filled' in each for each in data['notices']))

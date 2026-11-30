@@ -3,8 +3,9 @@
  * (shown first), then the ones that will not, each with its reason and, when it has a DigiKey ParameterId and was not
  * matched by name, a template picker. The picker shows the plan's current resolution: the template it was chosen or
  * remembered for, "skip always", or "not mapped". Picking "not mapped" drops this card's pick, so the parameter falls
- * back to its remembered mapping when it has one. After Receive: how many parameters were filled and skipped. Pure, so
- * the grouping, picker options and wording are unit tested.
+ * back to its remembered mapping when it has one. A filled value is shown as InvenTree will display it: the stored
+ * text followed by the template's units ("1500p F"). After Receive: how many parameters were filled and skipped, and
+ * which empty category parameters were left out. Pure, so the grouping, picker options and wording are unit tested.
  */
 import type {
   ParameterTemplate,
@@ -102,4 +103,19 @@ export function receivedParametersLine(response: ReceiveResponse): string | null
   if (filled.length === 0 && skipped.length === 0) return null;
   const filledText = `${filled.length} part parameter${filled.length === 1 ? '' : 's'} filled from DigiKey`;
   return skipped.length === 0 ? `${filledText}.` : `${filledText}, ${skipped.length} not filled.`;
+}
+
+/** What InvenTree's part page will show for a parameter that fills: the stored text, then the template's units. */
+export function parameterValueAsInvenTreeShowsIt(parameter: ReceivePlanParameter): string {
+  const storedText = parameter.value ?? '';
+  const templateUnits = parameter.template?.units ?? '';
+  return templateUnits ? `${storedText} ${templateUnits}` : storedText;
+}
+
+/** Null when no empty category parameter was left out (or the server is older and does not say). */
+export function leftOutEmptyParametersLine(response: ReceiveResponse): string | null {
+  const leftOut = response.parameters_left_out_empty ?? [];
+  if (leftOut.length === 0) return null;
+  const names = leftOut.map((parameter) => parameter.name).join(', ');
+  return `Left out empty category parameter${leftOut.length === 1 ? '' : 's'} DigiKey has no value for: ${names}.`;
 }

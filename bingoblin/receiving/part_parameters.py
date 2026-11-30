@@ -17,8 +17,14 @@ Which value (stored_value_for_template; anything uncertain is skipped with a rea
   known unit (ohm in DigiKey's spellings Ohm/Ohms/Ω, F, H, A/Amp/Amps, V, W, Hz, each with an optional p n µ u m k M G
   prefix). A "@" condition, "±", a range, "Variable", a bare number and any other unit are skipped. Comma-separated
   equivalent forms ("0.125W, 1/8W") are kept only when every form reads and all convert to the same value. The
-  quantity must have the template units' dimension; InvenTree's own convert_physical_value then gives the number. The
-  stored text is the first form rewritten with a pint unit name ("51 ohm", "100 nF", "0.125 W").
+  quantity must have the template units' dimension. InvenTree shows a parameter as its data followed by the template's
+  units, so the stored text is what an InvenTree user types: the first form's number with at most an SI prefix and no
+  unit symbol ("51 Ohms" -> "51", "1500 pF" -> "1500p", "4.7 kOhms" -> "4.7k", "0.1 µF" -> "0.1u", "500 mA" -> "500m";
+  µ and μ become u). DigiKey's magnitude and prefix are kept, never rescaled; when the template's units carry the same
+  prefix (a pF template and "1500 pF") the bare number is stored. Every stored text is checked with InvenTree's own
+  convert_physical_value(stored, template units), which tries the text, its engineering notation, then text + units
+  (so "1500p" reads as 1500 pF, and "10m" as 10 mohm, not 10 metres): it must give exactly the number the DigiKey
+  value converts to, else nothing is stored and the parameter is skipped ("1.5 nF" into a pF template, say).
 - Template without units: ValueText as it is, trimmed, when it fits the 500 characters of a parameter.
 
 Writing (write_part_parameters) runs in the receive's locked transaction, one savepoint per parameter: the template's
@@ -26,11 +32,16 @@ parameter on the part is updated when one exists (a category parameter copied wh
 created; then full_clean and save. A ValidationError rolls back only that savepoint and skips that parameter with a
 notice; any other error propagates and rolls back the whole receive. Parameters need part.change, the permission
 InvenTree's own API asks for; without it nothing is filled and every parameter says so.
+
+Empty category parameters (left_out_empty_category_parameters): a category parameter copied with an empty default that
+no DigiKey value filled is deleted again, unless the plugin's KEEP_EMPTY_CATEGORY_PARAMETERS setting is on (a category
+holding ceramics and electrolytics would otherwise give every ceramic an empty ESR). Only parameters copied in this
+receive and still empty go; one with a value, filled from DigiKey or by a category default, always stays.
 """
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from fractions import Fraction
 
@@ -142,11 +153,13 @@ class PartParameterPlan:
 
 @dataclass
 class PartParametersWritten:
-    """filled and skipped are the received response's parameters_filled and parameters_skipped rows."""
+    """filled, skipped and left_out_empty are the received response's parameters_filled, parameters_skipped and
+    parameters_left_out_empty rows."""
 
     filled: list[dict]
     skipped: list[dict]
     notices: list[str]
+    left_out_empty: list[dict] = field(default_factory=list)
 
 
 def _skip(reason: str) -> StoredValueDecision:
@@ -162,17 +175,65 @@ def _number_text(number_text: str) -> str:
     return format(float(Fraction(int(numerator), int(denominator))), 'g')
 
 
-def certain_quantity_text(form: str) -> str | None:
-    """One DigiKey value form as "<number> <pint unit>", or None unless it is exactly a number and a known unit."""
+@dataclass(frozen=True)
+class CertainQuantity:
+    """One DigiKey value form read for certain: number_text as DigiKey wrote it (a fraction already as a decimal),
+    exact_number its exact value, unit_prefix an InvenTree (pint) SI prefix ("" when none) and unit_name a pint unit."""
+
+    number_text: str
+    exact_number: Fraction
+    unit_prefix: str
+    unit_name: str
+
+    @property
+    def quantity_text(self) -> str:
+        return f'{self.number_text} {self.unit_prefix}{self.unit_name}'
+
+    @property
+    def stored_text_candidates(self) -> tuple[str, ...]:
+        """Number with DigiKey's prefix first, then the bare number (right only for a template with that prefix)."""
+        with_prefix = f'{self.number_text}{self.unit_prefix}'
+        return (with_prefix,) if with_prefix == self.number_text else (with_prefix, self.number_text)
+
+
+def certain_quantity_of(form: str) -> CertainQuantity | None:
+    """One DigiKey value form, or None unless it is exactly a number and a known unit."""
     matched = CERTAIN_QUANTITY_PATTERN.match(form.strip())
     if matched is None:
         return None
     try:
         number_text = _number_text(matched['number'])
-    except ValueError:
+        exact_number = Fraction(matched['number'])
+    except (ValueError, ZeroDivisionError):
         return None
-    prefix = UNIT_PREFIX_BY_DIGIKEY_SPELLING[matched['prefix']]
-    return f'{number_text} {prefix}{UNIT_NAME_BY_DIGIKEY_SPELLING[matched["unit"]]}'
+    return CertainQuantity(
+        number_text=number_text,
+        exact_number=exact_number,
+        unit_prefix=UNIT_PREFIX_BY_DIGIKEY_SPELLING[matched['prefix']],
+        unit_name=UNIT_NAME_BY_DIGIKEY_SPELLING[matched['unit']],
+    )
+
+
+def _magnitude_inventree_reads(stored_text: str, template_units: str) -> float | None:
+    try:
+        magnitude = convert_physical_value(stored_text, template_units)
+    except Exception:
+        return None
+    return magnitude if isinstance(magnitude, float) and math.isfinite(magnitude) else None
+
+
+def stored_text_that_round_trips(quantity: CertainQuantity, template_units: str) -> str | None:
+    """The first stored-text candidate InvenTree reads, in template_units, as exactly DigiKey's value; None if none."""
+    registry = get_unit_registry()
+    digikey_magnitude = float(
+        registry.Quantity(float(quantity.exact_number), f'{quantity.unit_prefix}{quantity.unit_name}')
+        .to(template_units)
+        .magnitude
+    )
+    for candidate in quantity.stored_text_candidates:
+        if _magnitude_inventree_reads(candidate, template_units) == digikey_magnitude:
+            return candidate
+    return None
 
 
 def _quantity_value_or_skip(value_text: str, template_units: str) -> StoredValueDecision:
@@ -191,24 +252,33 @@ def _quantity_value_or_skip(value_text: str, template_units: str) -> StoredValue
         return _skip(f'The template\'s units "{template_units}" are not units InvenTree knows.')
     forms = [each.strip() for each in value_text.split(',')]
     converted_magnitudes = []
-    stored_text = None
+    first_quantity = None
     for form in forms:
-        quantity_text = certain_quantity_text(form)
-        if quantity_text is None:
+        quantity = certain_quantity_of(form)
+        if quantity is None:
             return _skip(f'"{form}" is not a number with a unit BinGoblin reads for certain.')
         try:
-            quantity = registry.Quantity(quantity_text)
-            if quantity.dimensionality != template_dimensionality or quantity.unitless:
+            pint_quantity = registry.Quantity(quantity.quantity_text)
+            if pint_quantity.dimensionality != template_dimensionality or pint_quantity.unitless:
                 return _skip(f'"{form}" is not in units that convert to {template_units}.')
-            magnitude = convert_physical_value(quantity_text, template_units)
+            magnitude = convert_physical_value(quantity.quantity_text, template_units)
         except Exception:
             return _skip(f'"{form}" could not be converted to {template_units}.')
         if not isinstance(magnitude, float) or not math.isfinite(magnitude):
             return _skip(f'"{form}" could not be converted to {template_units}.')
         converted_magnitudes.append(magnitude)
-        stored_text = stored_text or quantity_text
+        first_quantity = first_quantity or quantity
     if any(not math.isclose(each, converted_magnitudes[0], rel_tol=1e-9) for each in converted_magnitudes[1:]):
         return _skip(f'The equivalent forms of "{value_text}" are not the same value.')
+    try:
+        stored_text = stored_text_that_round_trips(first_quantity, template_units)
+    except Exception:
+        stored_text = None
+    if stored_text is None:
+        return _skip(
+            f'"{forms[0]}" cannot be written for a {template_units} template without changing DigiKey\'s number '
+            f'(InvenTree would not read it back as the same value).'
+        )
     return StoredValueDecision(value=stored_text)
 
 
@@ -437,3 +507,26 @@ def remember_parameter_picks(
             remembered_mappings.remember(
                 entry.digikey_parameter.parameter_id, entry.digikey_parameter.parameter_text, entry.template, user
             )
+
+
+def empty_parameter_ids_of(part: Part) -> set[int]:
+    """Ids of the part's parameters whose data is empty; called right after the category parameters were copied onto
+    a new part, these are the copies whose category has no default value."""
+    part_content_type = ContentType.objects.get_for_model(Part)
+    return set(
+        Parameter.objects.filter(model_type=part_content_type, model_id=part.pk, data='').values_list('pk', flat=True)
+    )
+
+
+def left_out_empty_category_parameters(empty_copied_parameter_ids: set[int]) -> list[dict]:
+    """Deletes those of the copied empty parameters that are still empty after filling; returns one
+    {parameter_template_id, name} row per deleted parameter, in template name order."""
+    still_empty = list(
+        Parameter.objects.filter(pk__in=empty_copied_parameter_ids, data='')
+        .select_related('template')
+        .order_by('template__name', 'pk')
+    )
+    left_out = [{'parameter_template_id': each.template.pk, 'name': each.template.name} for each in still_empty]
+    for parameter in still_empty:
+        parameter.delete()
+    return left_out

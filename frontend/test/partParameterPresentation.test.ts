@@ -5,11 +5,13 @@ import { answersWithoutRejectedChoices, parameterTemplateChoicesWithPick } from 
 import {
   NOT_MAPPED_PICKER_VALUE,
   SKIP_ALWAYS_PICKER_VALUE,
+  leftOutEmptyParametersLine,
   notFilledSummary,
   parameterCanBeMapped,
   parameterPickerOptions,
   parameterPickerValue,
   parameterTemplatePickFromPickerValue,
+  parameterValueAsInvenTreeShowsIt,
   planParameterGroups,
   plannedParameterResolutionNote,
   receivedParametersLine,
@@ -37,7 +39,7 @@ function plannedParameter(overrides: Partial<ReceivePlanParameter> = {}): Receiv
     resolution: 'name_match',
     template: RESISTANCE_TEMPLATE,
     remembered_choice: null,
-    value: '33 ohm',
+    value: '33',
     will_fill: true,
     skip_reason: null,
     ...overrides,
@@ -73,6 +75,24 @@ describe('planParameterGroups', () => {
   it('counts the parameters not filled', () => {
     assert.equal(notFilledSummary(1), '1 DigiKey parameter not filled');
     assert.equal(notFilledSummary(9), '9 DigiKey parameters not filled');
+  });
+});
+
+describe('parameterValueAsInvenTreeShowsIt', () => {
+  it('shows the stored text followed by the template units, as InvenTree displays it', () => {
+    assert.equal(parameterValueAsInvenTreeShowsIt(plannedParameter()), '33 ohm');
+    const capacitanceTemplate = { ...RESISTANCE_TEMPLATE, name: 'Capacitance', units: 'F' };
+    assert.equal(
+      parameterValueAsInvenTreeShowsIt(plannedParameter({ template: capacitanceTemplate, value: '1500p' })),
+      '1500p F',
+    );
+  });
+
+  it('shows text of a template without units as it is stored', () => {
+    assert.equal(
+      parameterValueAsInvenTreeShowsIt(plannedParameter({ template: PACKAGE_TEMPLATE, value: '0805 (2012 Metric)' })),
+      '0805 (2012 Metric)',
+    );
   });
 });
 
@@ -182,7 +202,7 @@ describe('receivedParametersLine', () => {
     digikey_parameter_id: 2085,
     digikey_name: 'Resistance',
     template: { parameter_template_id: 4, name: 'Resistance' },
-    value: '33 ohm',
+    value: '33',
   };
   const skippedRow = {
     digikey_parameter_id: 3,
@@ -208,5 +228,32 @@ describe('receivedParametersLine', () => {
   it('says nothing when the receive wrote no parameters', () => {
     assert.equal(receivedParametersLine(receiveResponse('received', { parameters_filled: [], parameters_skipped: [] })), null);
     assert.equal(receivedParametersLine(receiveResponse('received', {})), null);
+  });
+});
+
+describe('leftOutEmptyParametersLine', () => {
+  it('names the empty category parameters that were left out', () => {
+    assert.equal(
+      leftOutEmptyParametersLine(
+        receiveResponse('received', {
+          parameters_left_out_empty: [
+            { parameter_template_id: 7, name: 'ESR' },
+            { parameter_template_id: 8, name: 'Ripple Current' },
+          ],
+        }),
+      ),
+      'Left out empty category parameters DigiKey has no value for: ESR, Ripple Current.',
+    );
+    assert.equal(
+      leftOutEmptyParametersLine(
+        receiveResponse('received', { parameters_left_out_empty: [{ parameter_template_id: 7, name: 'ESR' }] }),
+      ),
+      'Left out empty category parameter DigiKey has no value for: ESR.',
+    );
+  });
+
+  it('says nothing when none was left out or the server does not say', () => {
+    assert.equal(leftOutEmptyParametersLine(receiveResponse('received', { parameters_left_out_empty: [] })), null);
+    assert.equal(leftOutEmptyParametersLine(receiveResponse('received', {})), null);
   });
 });
