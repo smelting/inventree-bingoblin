@@ -5,6 +5,7 @@
  * Final outcomes are green (add stock) or blue (new part); questions are yellow and wait for the user; blocking
  * outcomes are red and lead nowhere but a rescan or another scan. Nothing is ever preselected for the user.
  */
+import type { CheckMode, ScanMode } from './checkEndpoint.ts';
 import type { DigiKeyRateLimit, IdentifyOutcome, IdentifyResponse } from './identifyEndpoint.ts';
 import { checkedSummaryText } from './checkPresentation.ts';
 import { checkOfAttempt, checkPlanOfAttempt } from './checkQueue.ts';
@@ -66,6 +67,49 @@ export function presentationOfOutcome(outcome: string): OutcomePresentation {
   return (
     PRESENTATION_BY_OUTCOME[outcome as IdentifyOutcome] ??
     blocking(`Unknown outcome "${outcome}" — not usable by this page`, 'Unknown outcome')
+  );
+}
+
+const RECEIVE_ADD_STOCK_SENTENCE_ENDING = ': the stock is added to it.';
+
+const EXISTING_PART_WORDING_BY_CHECK_MODE: Record<CheckMode, { title: string; sentenceEnding: string }> = {
+  stock_check: {
+    title: 'Count stock of an existing part',
+    sentenceEnding: ': its stock count is updated, nothing else changes.',
+  },
+  part_check: {
+    title: 'Check an existing part',
+    sentenceEnding: ': only the changes you tick below are written.',
+  },
+};
+
+/**
+ * The outcome's look on a card scanned in mode. A check never adds stock, so on a stock or part check card the
+ * existing part box describes the check instead; every other outcome, and every receive card, looks as always.
+ */
+export function presentationOfOutcomeInMode(outcome: string, mode: ScanMode): OutcomePresentation {
+  const presentation = presentationOfOutcome(outcome);
+  if (mode === 'receive' || outcome !== 'add_stock_to_existing_part') {
+    return presentation;
+  }
+  return { ...presentation, title: EXISTING_PART_WORDING_BY_CHECK_MODE[mode].title };
+}
+
+/**
+ * The server's identify message as a card scanned in mode shows it. The server words an existing part for receiving
+ * ("…: the stock is added to it."); a check card ends that sentence with what the check writes instead.
+ */
+export function identifyMessageInMode(response: IdentifyResponse, mode: ScanMode): string {
+  if (
+    mode === 'receive' ||
+    response.outcome !== 'add_stock_to_existing_part' ||
+    !response.message.endsWith(RECEIVE_ADD_STOCK_SENTENCE_ENDING)
+  ) {
+    return response.message;
+  }
+  return (
+    response.message.slice(0, -RECEIVE_ADD_STOCK_SENTENCE_ENDING.length) +
+    EXISTING_PART_WORDING_BY_CHECK_MODE[mode].sentenceEnding
   );
 }
 

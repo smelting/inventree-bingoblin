@@ -17,7 +17,12 @@ import type {
   IdentityConflict,
   ManufacturerOption,
 } from './identifyEndpoint.ts';
-import { digikeyRequestsLeftText, presentationOfOutcome } from './identifyOutcomePresentation.ts';
+import type { ScanMode } from './checkEndpoint.ts';
+import {
+  digikeyRequestsLeftText,
+  identifyMessageInMode,
+  presentationOfOutcomeInMode,
+} from './identifyOutcomePresentation.ts';
 
 export const MANUFACTURER_OPTIONS_SHOWN_BEFORE_FILTERING = 8;
 export const MANUFACTURER_OPTIONS_SHOWN_WHEN_FILTERED = 20;
@@ -700,6 +705,7 @@ export function IdentifyResultView({
   receiveNotice,
   receivePanel,
   checkPanel,
+  scanMode = 'receive',
 }: {
   response: IdentifyResponse | null;
   lookupInProgress: boolean;
@@ -709,6 +715,8 @@ export function IdentifyResultView({
   receivePanel?: React.ReactNode;
   /** A check mode card's panel; when given it stands in for the receive panel and the question form. */
   checkPanel?: React.ReactNode;
+  /** The mode the card was scanned in; a check mode words the existing part box for the check. */
+  scanMode?: ScanMode;
 }) {
   if (!response) {
     return (
@@ -729,7 +737,7 @@ export function IdentifyResultView({
       </Stack>
     );
   }
-  const presentation = presentationOfOutcome(response.outcome);
+  const presentation = presentationOfOutcomeInMode(response.outcome, scanMode);
   const rateLimitText = digikeyRequestsLeftText(response.rate_limit);
   return (
     <Stack gap='sm' data-identify-outcome={response.outcome} data-identify-busy={lookupInProgress ? 'true' : 'false'}>
@@ -741,7 +749,9 @@ export function IdentifyResultView({
         title={presentation.title}
       >
         <Stack gap='xs'>
-          <Text size='sm'>{response.message}</Text>
+          <Text size='sm' data-identify-message='true'>
+            {identifyMessageInMode(response, scanMode)}
+          </Text>
           <FinalOutcomeDetails response={response} />
           {response.outcome === 'identity_conflict' && (
             <IdentityConflictTable conflicts={response.identity_conflicts} />

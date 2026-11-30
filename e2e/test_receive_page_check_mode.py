@@ -26,6 +26,7 @@ COUNTED_QUANTITY = 87
 INVENTREE_STOCK_COUNT_EVENT_TYPE = 10
 OLD_RESISTANCE_VALUE = '47'
 OLD_TOLERANCE_VALUE = '±5%'
+RECEIVE_ONLY_WORDING = ('Add stock to an existing part', 'the stock is added to it')
 
 pytestmark = pytest.mark.usefixtures('inventree_test_data', 'fake_digikey_credentials')
 
@@ -48,6 +49,13 @@ def press_check_apply(receive_page, attempt_number: int, mode: str) -> None:
     button = check_panel(receive_page, attempt_number, mode).locator(f'button[data-check-apply="{mode}"]')
     assert button.is_enabled(), check_panel(receive_page, attempt_number, mode).inner_text()
     button.click()
+
+
+def assert_card_words_the_check_not_a_receive(receive_page, attempt_number: int, expected_title: str) -> None:
+    card_text = receive_page.scan_card(attempt_number).locator('[data-identify-outcome]').inner_text()
+    assert expected_title in card_text, card_text
+    for receive_wording in RECEIVE_ONLY_WORDING:
+        assert receive_wording not in card_text, card_text
 
 
 def wait_for_check_answer(receive_page, attempt_number: int, outcome: str, timeout_ms: float = 20_000):
@@ -100,6 +108,7 @@ def test_stock_check_counts_the_bags_own_stock_item_and_the_mode_is_kept_across_
     assert receive_page.scan_card(1).get_attribute('data-scan-mode') == 'receive'
     assert receive_page.scan_card(2).get_attribute('data-scan-mode') == 'stock_check'
     panel = check_panel(receive_page, 2, 'stock_check')
+    assert_card_words_the_check_not_a_receive(receive_page, 2, 'Count stock of an existing part')
     bag_stock_item = panel.locator(f'input[data-stock-check-candidate="{stock_item_id}"]')
     assert bag_stock_item.get_attribute('data-stock-check-candidate-from-this-bag') == 'true'
     assert bag_stock_item.is_checked()
@@ -143,6 +152,7 @@ def test_part_check_writes_the_ticked_overwrite_and_leaves_the_unticked_one(
     scan(receive_page, RMCF_33R0_SCAN)
     receive_page.wait_for_outcome(1, 'add_stock_to_existing_part')
     panel = check_panel(receive_page, 1, 'part_check')
+    assert_card_words_the_check_not_a_receive(receive_page, 1, 'Check an existing part')
 
     resistance_row = panel.locator('[data-check-parameter="Resistance"]')
     tolerance_row = panel.locator('[data-check-parameter="Tolerance"]')

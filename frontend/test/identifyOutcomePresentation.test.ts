@@ -5,8 +5,10 @@ import type { IdentifyOutcome, InvenTreeCompany } from '../src/identifyEndpoint.
 import {
   PRESENTATION_BY_OUTCOME,
   digikeyRequestsLeftText,
+  identifyMessageInMode,
   partIdentityText,
   presentationOfOutcome,
+  presentationOfOutcomeInMode,
   scanAttemptSummary,
 } from '../src/identifyOutcomePresentation.ts';
 import {
@@ -160,5 +162,53 @@ describe('digikeyRequestsLeftText', () => {
       }),
       null,
     );
+  });
+});
+
+describe('the existing part box on a check card', () => {
+  const EXISTING_PART_MESSAGE = 'KEMET C0805C152K5RACTU is InvenTree part "C0805C152K5RACTU": the stock is added to it.';
+  const PICKED_PART_MESSAGE =
+    'You picked InvenTree part "C0805C152K5RACTU" for KEMET C0805C152K5RACTU: the stock is added to it.';
+  const existingPart = (message: string) => identifyResponse('add_stock_to_existing_part', { message });
+
+  it('keeps every outcome exactly as it was on a receive card', () => {
+    for (const outcome of EVERY_OUTCOME) {
+      assert.deepEqual(presentationOfOutcomeInMode(outcome, 'receive'), presentationOfOutcome(outcome));
+    }
+    assert.equal(identifyMessageInMode(existingPart(EXISTING_PART_MESSAGE), 'receive'), EXISTING_PART_MESSAGE);
+  });
+
+  it('describes the count on a stock check card', () => {
+    const presentation = presentationOfOutcomeInMode('add_stock_to_existing_part', 'stock_check');
+    assert.equal(presentation.title, 'Count stock of an existing part');
+    assert.equal(presentation.color, 'green');
+    assert.equal(presentation.kind, 'final');
+    assert.equal(
+      identifyMessageInMode(existingPart(EXISTING_PART_MESSAGE), 'stock_check'),
+      'KEMET C0805C152K5RACTU is InvenTree part "C0805C152K5RACTU": its stock count is updated, nothing else changes.',
+    );
+  });
+
+  it('describes the ticked changes on a part check card, also for a picked part', () => {
+    assert.equal(presentationOfOutcomeInMode('add_stock_to_existing_part', 'part_check').title, 'Check an existing part');
+    assert.equal(
+      identifyMessageInMode(existingPart(PICKED_PART_MESSAGE), 'part_check'),
+      'You picked InvenTree part "C0805C152K5RACTU" for KEMET C0805C152K5RACTU: only the changes you tick below are written.',
+    );
+  });
+
+  it('never says stock is added on a check card', () => {
+    for (const mode of ['stock_check', 'part_check'] as const) {
+      assert.doesNotMatch(presentationOfOutcomeInMode('add_stock_to_existing_part', mode).title, /add stock/i);
+      assert.doesNotMatch(identifyMessageInMode(existingPart(EXISTING_PART_MESSAGE), mode), /stock is added/);
+    }
+  });
+
+  it('leaves the other outcomes of a check card alone', () => {
+    for (const outcome of EVERY_OUTCOME.filter((each) => each !== 'add_stock_to_existing_part')) {
+      assert.deepEqual(presentationOfOutcomeInMode(outcome, 'part_check'), presentationOfOutcome(outcome));
+    }
+    const newPart = identifyResponse('new_part', { message: 'InvenTree has no part for X: this is a new part.' });
+    assert.equal(identifyMessageInMode(newPart, 'stock_check'), newPart.message);
   });
 });

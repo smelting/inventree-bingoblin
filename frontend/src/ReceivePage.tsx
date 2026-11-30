@@ -373,6 +373,7 @@ function ScanAttemptCard({
               lookupInProgress={lookupInProgress}
               requestErrorMessage={lookup.requestErrorMessage}
               actions={actions}
+              scanMode={attempt.mode}
               receiveNotice={
                 inCheckMode ? (
                   <CheckAnswerNotice
