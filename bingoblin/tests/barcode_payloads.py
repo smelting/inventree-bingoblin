@@ -160,3 +160,51 @@ SITE_DIGIKEY_YAGEO_PREPACK_FIELDS = (
 )
 """A DigiKey prepack label as the C750 typed it (backtick separators); the J license plate and 12Z are dummies."""
 SITE_DIGIKEY_YAGEO_PREPACK_BACKTICK_SEPARATORS = '[)>06`' + '`'.join(SITE_DIGIKEY_YAGEO_PREPACK_FIELDS)
+
+
+def digikey_picked_label_fields(
+    digikey_part_number: str,
+    manufacturer_part_number: str,
+    date_code: str,
+    lot_code: str,
+    country_of_origin: str,
+    dummy_pick_number: str,
+) -> tuple[str, ...]:
+    """A picked DigiKey label's fields with the dummy sales order 1K10000001 and invoice 10K200000002."""
+    return (
+        f'P{digikey_part_number}',
+        f'1P{manufacturer_part_number}',
+        f'30P{digikey_part_number}',
+        'K',
+        '1K10000001',
+        '10K200000002',
+        f'9D{date_code}',
+        f'1T{lot_code}',
+        '11K1',
+        f'4L{country_of_origin}',
+        'Q100',
+        '11ZPICK',
+        f'12Z{dummy_pick_number}',
+        '13Z999999',
+        '20Z' + '0' * 60,
+    )
+
+
+SITE_DIGIKEY_PANASONIC_ERJ_6DQFR82V_FIELDS = digikey_picked_label_fields(
+    'P19306CT-ND', 'ERJ-6DQFR82V', '230928', '5484688639', 'JP', '1000011'
+)
+SITE_DIGIKEY_SAMSUNG_CL21C101_FIELDS = digikey_picked_label_fields(
+    '1276-1261-1-ND', 'CL21C101JCANNNC', '240613', 'BK3ST1X', 'CN', '1000012'
+)
+SITE_DIGIKEY_SAMSUNG_CL21C102_FIELDS = digikey_picked_label_fields(
+    '1276-2981-1-ND', 'CL21C102JCFNNNE', '240419', 'AK3UP4Y', 'PH', '1000013'
+)
+"""Modelled on three picked labels whose 9D is a six-digit YYMMDD; order, invoice and pick numbers are dummies."""
+
+
+def as_backtick_separated(fields: tuple[str, ...]) -> str:
+    return '[)>06`' + '`'.join(fields)
+
+
+def as_group_separated(fields: tuple[str, ...]) -> str:
+    return '[)>' + RS + '06' + GS + GS.join(fields) + RS + EOT

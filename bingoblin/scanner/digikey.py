@@ -12,8 +12,8 @@ import re
 from .iso15434 import Iso15434Envelope
 from .garbled_scan_detection import (
     COUNTRY_RULE,
-    DATE_CODE_10D_RULE,
-    DATE_CODE_9D_RULE,
+    DATE_CODE_10D_FIELD_LABEL,
+    DATE_CODE_9D_FIELD_LABEL,
     DIGIKEY_SKU_RULE,
     LOT_CODE_RULE,
     MANUFACTURER_PART_NUMBER_RULE,
@@ -51,8 +51,8 @@ SEPARATORLESS_PART_NUMBERS_WITH_REPEATED_SKU = re.compile(
 SEPARATORLESS_SKU_BEFORE_MANUFACTURER_PART_NUMBER = re.compile(r'P(?P<p_value>\S+?-ND)1P')
 SEPARATORLESS_SKU_WITHOUT_CUSTOMER_FIELD = re.compile(r'30P(?P<digikey_part_number>\S+?-ND)(?=K)')
 SEPARATORLESS_QUANTITY = re.compile(r'4L[A-Z]{2}Q(?P<quantity>\d+?)11ZPICK')
-SEPARATORLESS_DATE_CODE = re.compile(r'9D(?P<date_code>\d{4})1T')
-SEPARATORLESS_LOT_CODE = re.compile(r'9D\d{4}1T(?P<lot_code>.+?)11K\d+4L[A-Z]{2}Q')
+SEPARATORLESS_DATE_CODE = re.compile(r'9D(?P<date_code>\S{1,16}?)1T')
+SEPARATORLESS_LOT_CODE_AFTER_DATE_CODE = re.compile(r'(?P<lot_code>.+?)11K\d+4L[A-Z]{2}Q')
 SEPARATORLESS_COUNTRY = re.compile(r'4L(?P<country>[A-Z]{2})Q\d+?11ZPICK')
 
 
@@ -101,9 +101,9 @@ def _parse_separated_digikey_fields(normalized_scan: str, envelope: Iso15434Enve
     manufacturer_part_number = audit.checked_value(
         MANUFACTURER_PART_NUMBER_RULE, values_by_identifier.get('1P')
     )
-    date_code = audit.checked_value(
-        DATE_CODE_9D_RULE, values_by_identifier.get('9D')
-    ) or audit.checked_value(DATE_CODE_10D_RULE, values_by_identifier.get('10D'))
+    date_code = audit.checked_date_code(
+        DATE_CODE_9D_FIELD_LABEL, values_by_identifier.get('9D')
+    ) or audit.checked_date_code(DATE_CODE_10D_FIELD_LABEL, values_by_identifier.get('10D'))
     warn_when_manufacturer_part_number_is_absent_from_embedding_sku(
         supplier_sku, manufacturer_part_number, audit
     )
@@ -207,7 +207,11 @@ def _parse_quantity(quantity_text: str | None, audit: ScanAudit) -> int | None:
 
 
 def _parse_separatorless_digikey_body(normalized_scan: str, body: str) -> ScannedLabel:
-    """Recover only fields whose boundaries are fixed by neighbouring DigiKey structure; leave the rest None."""
+    """Recover only fields whose boundaries are fixed by neighbouring DigiKey structure; leave the rest None.
+
+    The date code runs from 9D to the first following 1T, whatever its length; the lot code then runs from there to
+    the 11K..4L..Q structure, so it is only recovered when the date code was located.
+    """
     audit = ScanAudit([SEPARATORS_LOST_WARNING])
     supplier_sku = None
     manufacturer_part_number = None
@@ -231,7 +235,9 @@ def _parse_separatorless_digikey_body(normalized_scan: str, body: str) -> Scanne
 
     quantity_match = SEPARATORLESS_QUANTITY.search(body)
     date_code_match = SEPARATORLESS_DATE_CODE.search(body)
-    lot_code_match = SEPARATORLESS_LOT_CODE.search(body)
+    lot_code_match = (
+        SEPARATORLESS_LOT_CODE_AFTER_DATE_CODE.match(body, date_code_match.end()) if date_code_match else None
+    )
     country_match = SEPARATORLESS_COUNTRY.search(body)
     if DIGIKEY_PICK_MARKER_IDENTIFIER + DIGIKEY_PICK_MARKER_VALUE not in body:
         audit.mark_garbled('truncated: the 11ZPICK tail is missing')
@@ -255,7 +261,9 @@ def _parse_separatorless_digikey_body(normalized_scan: str, body: str) -> Scanne
         supplier_sku=supplier_sku,
         manufacturer_part_number=manufacturer_part_number,
         quantity=_parse_quantity(quantity_match.group('quantity'), audit) if quantity_match else None,
-        date_code=date_code_match.group('date_code') if date_code_match else None,
+        date_code=audit.checked_date_code(
+            DATE_CODE_9D_FIELD_LABEL, date_code_match.group('date_code') if date_code_match else None
+        ),
         lot_code=audit.checked_value(LOT_CODE_RULE, lot_code_match.group('lot_code') if lot_code_match else None),
         country_of_origin=country_match.group('country') if country_match else None,
         warnings=audit.final_warnings(),

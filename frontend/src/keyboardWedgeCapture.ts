@@ -276,6 +276,38 @@ export function isEditableElement(element: Element | null): boolean {
   return tagName === 'INPUT' && !(element as HTMLInputElement).readOnly;
 }
 
+/**
+ * A printable key pressed while focus is outside every text box, which the page moves to the scan input so it lands
+ * there. A chord with Ctrl or Meta (Ctrl+C copying a selection, Ctrl+A, Ctrl+F) is the person's, never scan input.
+ */
+export function keydownIsStrayTypingForTheScanInput(event: { key: string; ctrlKey: boolean; metaKey: boolean }): boolean {
+  return event.key.length === 1 && !event.ctrlKey && !event.metaKey;
+}
+
+export function selectionHoldsSelectedText(selection: { isCollapsed: boolean; toString(): string } | null): boolean {
+  return !!selection && !selection.isCollapsed && selection.toString() !== '';
+}
+
+export function documentHasTextSelected(): boolean {
+  return selectionHoldsSelectedText(typeof window === 'undefined' ? null : window.getSelection());
+}
+
+export type ScanInputRefocusFacts = {
+  scanPageIsActive: boolean;
+  focusIsOnTheDocumentBody: boolean;
+  pointerButtonIsHeld: boolean;
+  textIsSelected: boolean;
+};
+
+/**
+ * Whether the focus-keeper may pull focus back into the scan input. Focusing an input replaces the document selection,
+ * so it waits while a mouse button is held (a drag-select in progress) and leaves a finished selection alone for
+ * Ctrl+C; scanner keystrokes still reach the scan input, because the first printable one moves focus there.
+ */
+export function scanInputMayTakeBackFocus(facts: ScanInputRefocusFacts): boolean {
+  return facts.scanPageIsActive && facts.focusIsOnTheDocumentBody && !facts.pointerButtonIsHeld && !facts.textIsSelected;
+}
+
 const VISIBLE_NAME_BY_CONTROL_CHARACTER: Record<string, string> = {
   '\x1d': '⟨GS⟩',
   '\x1e': '⟨RS⟩',
