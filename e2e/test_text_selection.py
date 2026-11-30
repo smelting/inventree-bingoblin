@@ -12,6 +12,7 @@ BACKTICK_CAPTURE_RMCF_33R0 = barcode_payloads.SITE_DIGIKEY_RMCF_33R0_BACKTICK_SE
 SECOND_SCAN_BARCODE = barcode_payloads.as_backtick_separated(barcode_payloads.SITE_DIGIKEY_SAMSUNG_CL21C101_FIELDS)
 SCANNER_INTER_KEY_DELAY_MS = 1.0
 SELECTION_MUST_SURVIVE_MILLISECONDS = 1_000
+LAYOUT_SETTLE_MILLISECONDS = 300
 WINDOW_SELECTION_TEXT = 'window.getSelection().toString()'
 
 
@@ -34,6 +35,7 @@ def drag_select_across(page, locator) -> None:
     extend the selection, and the bounds are those of the text itself, not of its block, which may be far wider.
     """
     locator.evaluate('element => element.scrollIntoView({ block: "center" })')
+    page.wait_for_timeout(LAYOUT_SETTLE_MILLISECONDS)
     text_bounds = locator.evaluate(
         """element => {
             const range = document.createRange();
@@ -51,10 +53,14 @@ def drag_select_across(page, locator) -> None:
 
 
 def scan_first_label(driver: ReceivePageDriver):
+    """Scans the RMCF 33R0 label and returns its lot-code text once the card's lookup settled, so nothing moves."""
     exchange = driver.scan_and_wait_for_response(
         keystrokes_typing_barcode(BACKTICK_CAPTURE_RMCF_33R0, inter_key_delay_ms=SCANNER_INTER_KEY_DELAY_MS)
     )
     assert exchange.status == 200, exchange.response_body
+    driver.page.locator(
+        '[data-scan-attempt="1"][data-lookup-busy="false"]:not([data-lookup-outcome=""])'
+    ).wait_for(timeout=15_000)
     return driver.scan_card(1).get_by_text(exchange.label['lot_code'], exact=True).first
 
 
