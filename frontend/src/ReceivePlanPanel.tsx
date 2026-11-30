@@ -1,0 +1,588 @@
+/**
+ * The receive part of a card whose identification is final (decisions 1 to 9 of milestone 3): what the receive would
+ * create and what it reuses, the variant and category questions, the quantity and location, the earlier receipts of
+ * this bag, and the Receive button with every reason it is disabled. Nothing is written until Receive is pressed; the
+ * panel only reads the card's state and hands every change to its actions.
+ *
+ * A bag already received leads with its earlier stock items (to adjust or check out there); receiving it again is the
+ * secondary "Receive again anyway" button. A plan the server blocked shows why, and Receive stays disabled.
+ */
+import { Alert, Anchor, Badge, Button, Group, Select, Stack, Table, Text, TextInput } from '@mantine/core';
+import React from 'react';
+
+import type { IdentifyResponse } from './identifyEndpoint.ts';
+import type {
+  PartCategory,
+  PreviousReceipt,
+  ReceivePlan,
+  ReceiveResponse,
+  StockLocation,
+} from './receiveEndpoint.ts';
+import {
+  type PickerListings,
+  chosenCategoryId,
+  chosenCategoryIsTheEarlierChoice,
+  chosenLocationId,
+  planNeedsCategory,
+  quantityTextShown,
+  receiveBlockers,
+} from './receiveForm.ts';
+import { missingPermissionText, receiveOutcomePresentation } from './receiveOutcomePresentation.ts';
+import type { ReceiveForm, ScanReceive } from './receiveQueue.ts';
+
+export const PICKER_OPTIONS_SHOWN_AT_ONCE = 100;
+
+export type ReceivePlanActions = {
+  changeForm: (formChange: Partial<ReceiveForm>) => void;
+  pickVariant: (digikeyProductNumber: string) => void;
+  receive: (receiveDuplicateAnyway: boolean) => void;
+};
+
+function NewTabLink({ url, children }: { url: string | null | undefined; children: React.ReactNode }) {
+  if (!url) return <>{children}</>;
+  return (
+    <Anchor href={url} target='_blank' rel='noreferrer'>
+      {children}
+    </Anchor>
+  );
+}
+
+function CreateOrReuseBadge({ willCreate }: { willCreate: boolean }) {
+  return willCreate ? (
+    <Badge color='blue' variant='light' size='sm'>
+      will be created
+    </Badge>
+  ) : (
+    <Badge color='green' variant='light' size='sm'>
+      exists, reused
+    </Badge>
+  );
+}
+
+function PlanRow({
+  rowName,
+  title,
+  willCreate,
+  children,
+}: {
+  rowName: string;
+  title: string;
+  willCreate: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Table.Tr data-receive-plan-row={rowName} data-will-create={willCreate ? 'true' : 'false'}>
+      <Table.Td w={180}>
+        <Text c='dimmed' size='sm'>
+          {title}
+        </Text>
+      </Table.Td>
+      <Table.Td w={140}>
+        <CreateOrReuseBadge willCreate={willCreate} />
+      </Table.Td>
+      <Table.Td>{children}</Table.Td>
+    </Table.Tr>
+  );
+}
+
+function CreatedAndReusedTable({ plan }: { plan: ReceivePlan }) {
+  const existingSupplierPart = plan.supplier_part.existing;
+  return (
+    <Table withRowBorders={false} verticalSpacing={2} data-receive-plan={plan.kind}>
+      <Table.Tbody>
+        <PlanRow rowName='manufacturer' title='Manufacturer' willCreate={plan.manufacturer.will_create}>
+          <NewTabLink url={plan.manufacturer.company?.web_url}>
+            <Text size='sm' fw={500}>
+              {plan.manufacturer.company?.name ?? plan.manufacturer.name}
+            </Text>
+          </NewTabLink>
+        </PlanRow>
+        <PlanRow rowName='part' title='Part' willCreate={plan.kind === 'new_part'}>
+          {plan.part ? (
+            <NewTabLink url={plan.part.web_url}>
+              <Text size='sm' fw={500}>
+                {plan.part.full_name || plan.part.name}
+              </Text>
+            </NewTabLink>
+          ) : (
+            <Stack gap={0}>
+              <Text size='sm' fw={500}>
+                {plan.proposed_part?.name}
+              </Text>
+              <Text size='xs' c='dimmed'>
+                {plan.proposed_part?.description}
+              </Text>
+            </Stack>
+          )}
+        </PlanRow>
+        <PlanRow rowName='manufacturer_part' title='Manufacturer part' willCreate={plan.manufacturer_part.will_create}>
+          <NewTabLink url={plan.manufacturer_part.existing?.web_url}>
+            <Text size='sm'>{plan.manufacturer_part.manufacturer_part_number}</Text>
+          </NewTabLink>
+        </PlanRow>
+        <PlanRow rowName='supplier_part' title='DigiKey supplier part' willCreate={plan.supplier_part.will_create}>
+          <NewTabLink url={existingSupplierPart?.web_url}>
+            <Text size='sm'>
+              {plan.variant_choice_needed
+                ? 'which variant: see below'
+                : [existingSupplierPart?.sku ?? plan.supplier_part.sku, plan.supplier_part.packaging]
+                    .filter(Boolean)
+                    .join(' · ')}
+            </Text>
+          </NewTabLink>
+        </PlanRow>
+        <PlanRow rowName='digikey_supplier' title='Supplier company' willCreate={plan.digikey_supplier.will_create}>
+          <NewTabLink url={plan.digikey_supplier.company?.web_url}>
+            <Text size='sm'>{plan.digikey_supplier.company?.name ?? plan.digikey_supplier.name}</Text>
+          </NewTabLink>
+        </PlanRow>
+      </Table.Tbody>
+    </Table>
+  );
+}
+
+function VariantPicker({
+  plan,
+  actions,
+  disabled,
+}: {
+  plan: ReceivePlan;
+  actions: ReceivePlanActions;
+  disabled: boolean;
+}) {
+  return (
+    <Stack gap={4} data-variant-picker='true'>
+      <Text size='sm' fw={600}>
+        Which DigiKey part number is this bag? DigiKey did not know the label's number, so pick the variant.
+      </Text>
+      <Group gap='xs'>
+        {plan.variant_options.map((option) => (
+          <Button
+            key={option.digikey_product_number}
+            variant='default'
+            size='compact-sm'
+            disabled={disabled}
+            onClick={() => actions.pickVariant(option.digikey_product_number)}
+            data-variant-option={option.digikey_product_number}
+          >
+            {option.digikey_product_number}
+            {option.package_type_name ? ` (${option.package_type_name})` : ''}
+          </Button>
+        ))}
+      </Group>
+    </Stack>
+  );
+}
+
+type PickerOption = { value: string; label: string; disabled: boolean };
+
+function categoryOptions(categories: readonly PartCategory[] | null, plan: ReceivePlan): PickerOption[] {
+  const listed = categories ?? [];
+  const preselected = plan.category.category;
+  const all =
+    preselected && !listed.some((category) => category.category_id === preselected.category_id)
+      ? [preselected, ...listed]
+      : listed;
+  return all.map((category) => ({
+    value: String(category.category_id),
+    label: category.structural ? `${category.pathstring} (structural)` : category.pathstring,
+    disabled: category.structural,
+  }));
+}
+
+export function stockLocationOptions(locations: readonly StockLocation[] | null): PickerOption[] {
+  return (locations ?? []).map((location) => ({
+    value: String(location.location_id),
+    label: location.structural ? `${location.pathstring} (structural)` : location.pathstring,
+    disabled: location.structural,
+  }));
+}
+
+function idFromPicker(value: string | null): number | null {
+  return value === null || value === '' ? null : Number(value);
+}
+
+function CategoryPicker({
+  plan,
+  form,
+  categories,
+  disabled,
+  actions,
+  afterPick,
+}: {
+  plan: ReceivePlan;
+  form: ReceiveForm;
+  categories: readonly PartCategory[] | null;
+  disabled: boolean;
+  actions: ReceivePlanActions;
+  afterPick: () => void;
+}) {
+  const categoryId = chosenCategoryId(form, plan);
+  const isTheEarlierChoice = chosenCategoryIsTheEarlierChoice(form, plan);
+  const remembered = plan.category.remembered_choice;
+  const digikeyCategory = plan.category.digikey_category;
+  return (
+    <Stack gap={2} data-category-picker='true' data-category-is-earlier-choice={isTheEarlierChoice ? 'true' : 'false'}>
+      <Group gap='xs' align='end'>
+        <Select
+          label='InvenTree category for the new part'
+          placeholder={categories === null ? 'Loading categories…' : 'Search categories'}
+          data={categoryOptions(categories, plan)}
+          value={categoryId === null ? null : String(categoryId)}
+          onChange={(value) => {
+            actions.changeForm({ pickedCategoryId: idFromPicker(value) });
+            afterPick();
+          }}
+          searchable
+          limit={PICKER_OPTIONS_SHOWN_AT_ONCE}
+          nothingFoundMessage='No category matches'
+          allowDeselect={false}
+          disabled={disabled}
+          autoComplete='off'
+          spellCheck={false}
+          style={{ flexGrow: 1 }}
+          data-receive-category-input='true'
+        />
+        {isTheEarlierChoice && (
+          <Badge color='grape' variant='light' mb={6} data-category-earlier-choice-badge='true'>
+            your earlier choice
+          </Badge>
+        )}
+      </Group>
+      <Text size='xs' c='dimmed'>
+        {digikeyCategory ? `DigiKey category: ${digikeyCategory.name}. ` : ''}
+        {isTheEarlierChoice
+          ? `Picked earlier${remembered?.chosen_by_username ? ` by ${remembered.chosen_by_username}` : ''}${
+              remembered?.chosen_at ? ` on ${remembered.chosen_at.slice(0, 10)}` : ''
+            }; change it if this part belongs elsewhere.`
+          : digikeyCategory
+            ? 'Your pick is remembered for this DigiKey category when the bag is received.'
+            : ''}
+      </Text>
+    </Stack>
+  );
+}
+
+function LocationOverridePicker({
+  form,
+  pageLocationId,
+  locations,
+  disabled,
+  actions,
+  afterPick,
+}: {
+  form: ReceiveForm;
+  pageLocationId: number | null;
+  locations: readonly StockLocation[] | null;
+  disabled: boolean;
+  actions: ReceivePlanActions;
+  afterPick: () => void;
+}) {
+  const pageLocation = locations?.find((location) => location.location_id === pageLocationId);
+  return (
+    <Select
+      label='Stock location for this bag'
+      placeholder={pageLocation ? `Page location: ${pageLocation.pathstring}` : 'No page location chosen'}
+      data={stockLocationOptions(locations)}
+      value={form.locationOverrideId === null ? null : String(form.locationOverrideId)}
+      onChange={(value) => {
+        actions.changeForm({ locationOverrideId: idFromPicker(value) });
+        afterPick();
+      }}
+      searchable
+      clearable
+      limit={PICKER_OPTIONS_SHOWN_AT_ONCE}
+      nothingFoundMessage='No location matches'
+      disabled={disabled}
+      autoComplete='off'
+      spellCheck={false}
+      style={{ flexGrow: 1 }}
+      data-receive-location-override-input='true'
+    />
+  );
+}
+
+function PreviousReceiptsList({ receipts }: { receipts: PreviousReceipt[] }) {
+  return (
+    <Stack gap='xs'>
+      {receipts.map((receipt, index) => {
+        const stockItem = receipt.stock_item;
+        const facts = [
+          stockItem ? `${stockItem.quantity} pcs` : 'stock item no longer exists',
+          stockItem?.location?.pathstring ?? (stockItem ? 'no location' : null),
+          stockItem?.batch ? `lot ${stockItem.batch}` : null,
+          receipt.received_at ? receipt.received_at.slice(0, 16).replace('T', ' ') : null,
+          receipt.received_by_username ? `by ${receipt.received_by_username}` : null,
+        ].filter(Boolean);
+        return (
+          <Group
+            key={stockItem?.stock_item_id ?? `receipt-${index}`}
+            justify='space-between'
+            wrap='nowrap'
+            data-previous-receipt={stockItem?.stock_item_id ?? ''}
+          >
+            <Text size='sm'>{facts.join(' · ')}</Text>
+            {stockItem?.web_url && (
+              <Button
+                component='a'
+                href={stockItem.web_url}
+                target='_blank'
+                rel='noreferrer'
+                size='xs'
+                data-open-previous-stock-item={stockItem.stock_item_id}
+              >
+                Open stock item to adjust or check out
+              </Button>
+            )}
+          </Group>
+        );
+      })}
+    </Stack>
+  );
+}
+
+function ReceiveAnswerAlert({ response }: { response: ReceiveResponse }) {
+  const presentation = receiveOutcomePresentation(response.outcome);
+  return (
+    <Alert
+      color={presentation.color}
+      variant='light'
+      title={presentation.title}
+      data-receive-answer={response.outcome}
+    >
+      <Stack gap={4}>
+        <Text size='sm'>{response.message}</Text>
+        {response.outcome === 'not_receivable' && (
+          <Text size='sm'>Nothing was written. The card now shows the identification as it is now.</Text>
+        )}
+        {response.outcome === 'receive_failed' && (
+          <Text size='sm'>Nothing was written. Press Receive to try again, or tell an admin if it keeps failing.</Text>
+        )}
+        {response.outcome === 'permission_denied' && (
+          <Stack gap={0} data-missing-permissions={(response.missing_permissions ?? []).join(' ')}>
+            <Text size='sm'>Missing InvenTree permissions; an admin can grant them:</Text>
+            {(response.missing_permissions ?? []).map((permission) => (
+              <Text key={permission} size='sm' fw={600}>
+                {missingPermissionText(permission)}
+              </Text>
+            ))}
+          </Stack>
+        )}
+      </Stack>
+    </Alert>
+  );
+}
+
+/** The answer to the card's last receive, shown above its identification (a not_receivable replaced it). */
+export function ReceiveAnswerNotice({
+  response,
+  requestErrorMessage,
+}: {
+  response: ReceiveResponse | null;
+  requestErrorMessage: string | null;
+}) {
+  return (
+    <>
+      {response && response.outcome !== 'received' && <ReceiveAnswerAlert response={response} />}
+      {requestErrorMessage && (
+        <Alert color='red' title='The receive request failed' data-receive-request-error='true'>
+          <Text size='sm'>{requestErrorMessage}</Text>
+          <Text size='sm'>
+            The card is unchanged; press Receive to try again. If the request did reach InvenTree, the retry shows
+            what it wrote; the bag is never received twice by a retry.
+          </Text>
+        </Alert>
+      )}
+    </>
+  );
+}
+
+export function ReceivePlanPanel({
+  identify,
+  plan,
+  receive,
+  previousReceipts,
+  pageLocationId,
+  locations,
+  categories,
+  listings,
+  lookupInProgress,
+  actions,
+  afterPick,
+}: {
+  identify: IdentifyResponse;
+  plan: ReceivePlan;
+  receive: ScanReceive;
+  previousReceipts: PreviousReceipt[];
+  pageLocationId: number | null;
+  locations: readonly StockLocation[] | null;
+  categories: readonly PartCategory[] | null;
+  listings: PickerListings;
+  lookupInProgress: boolean;
+  actions: ReceivePlanActions;
+  afterPick: () => void;
+}) {
+  const receiving = receive.status === 'queued' || receive.status === 'receiving';
+  const formDisabled = receiving || lookupInProgress;
+  const blockers = receiveBlockers({ plan, form: receive.form, pageLocationId, listings });
+  const receiveDisabled = formDisabled || blockers.length > 0;
+  const alreadyReceived = previousReceipts.length > 0;
+  const labelQuantity = plan.quantity_from_label;
+  const locationId = chosenLocationId(receive.form, pageLocationId);
+  return (
+    <Stack
+      gap='sm'
+      data-receive-panel={identify.outcome}
+      data-receive-status={receive.status}
+      data-receive-blockers={blockers.map((blocker) => blocker.code).join(' ')}
+      data-already-received={alreadyReceived ? 'true' : 'false'}
+    >
+      {alreadyReceived && (
+        <Alert color='orange' variant='light' title='This bag was already received' data-previous-receipts='true'>
+          <Stack gap='xs'>
+            <Text size='sm'>
+              Rescanning a received bag usually means its stock needs adjusting or checking out. Open its stock item
+              for that.
+            </Text>
+            <PreviousReceiptsList receipts={previousReceipts} />
+          </Stack>
+        </Alert>
+      )}
+      {plan.blocked_reason && (
+        <Alert color='red' variant='light' title='This bag cannot be received' data-receive-blocked-reason='true'>
+          <Text size='sm'>{plan.blocked_reason}</Text>
+        </Alert>
+      )}
+      <CreatedAndReusedTable plan={plan} />
+      {plan.variant_choice_needed && <VariantPicker plan={plan} actions={actions} disabled={formDisabled} />}
+      {planNeedsCategory(plan) && (
+        <CategoryPicker
+          plan={plan}
+          form={receive.form}
+          categories={categories}
+          disabled={formDisabled}
+          actions={actions}
+          afterPick={afterPick}
+        />
+      )}
+      <Group align='start' gap='sm'>
+        <TextInput
+          label='Quantity'
+          description={labelQuantity === null ? 'not on the label' : `label says ${labelQuantity}`}
+          value={quantityTextShown(receive.form, plan)}
+          onChange={(event) => actions.changeForm({ quantityText: event.currentTarget.value })}
+          inputMode='numeric'
+          autoComplete='off'
+          spellCheck={false}
+          disabled={formDisabled}
+          w={140}
+          data-receive-quantity-input='true'
+        />
+        <LocationOverridePicker
+          form={receive.form}
+          pageLocationId={pageLocationId}
+          locations={locations}
+          disabled={formDisabled}
+          actions={actions}
+          afterPick={afterPick}
+        />
+      </Group>
+      {plan.batch && (
+        <Text size='xs' c='dimmed'>
+          Batch (lot on the label): {plan.batch}
+        </Text>
+      )}
+      {blockers.length > 0 && (
+        <Stack gap={0} data-receive-blocker-list='true'>
+          {blockers.map((blocker) => (
+            <Text key={blocker.code} size='sm' c='orange' data-receive-blocker={blocker.code}>
+              {blocker.text}
+            </Text>
+          ))}
+        </Stack>
+      )}
+      <Group>
+        {alreadyReceived ? (
+          <Button
+            variant='outline'
+            color='orange'
+            size='xs'
+            disabled={receiveDisabled}
+            loading={receiving}
+            onClick={() => actions.receive(true)}
+            data-receive-again-anyway='true'
+          >
+            Receive again anyway
+          </Button>
+        ) : (
+          <Button
+            disabled={receiveDisabled}
+            loading={receiving}
+            onClick={() => actions.receive(false)}
+            data-receive-submit='true'
+            data-receive-location-id={locationId ?? ''}
+          >
+            Receive
+          </Button>
+        )}
+      </Group>
+    </Stack>
+  );
+}
+
+const CREATED_RECORD_TITLES: [keyof NonNullable<ReceiveResponse['created']>, string][] = [
+  ['manufacturer', 'Manufacturer'],
+  ['part', 'Part'],
+  ['manufacturer_part', 'Manufacturer part'],
+  ['supplier_part', 'DigiKey supplier part'],
+  ['digikey_supplier', 'Supplier company'],
+];
+
+function createdRecordName(record: any): string {
+  return record?.full_name || record?.name || record?.manufacturer_part_number || record?.sku || 'created';
+}
+
+/** The links on a received card's line: the stock item and its part, each in a new tab. */
+export function ReceivedLinks({ stockItemUrl, partUrl }: { stockItemUrl: string | null; partUrl: string | null }) {
+  return (
+    <Group gap='sm' wrap='nowrap'>
+      {stockItemUrl && (
+        <Anchor href={stockItemUrl} target='_blank' rel='noreferrer' size='sm' data-received-stock-item-link='true'>
+          stock item
+        </Anchor>
+      )}
+      {partUrl && (
+        <Anchor href={partUrl} target='_blank' rel='noreferrer' size='sm' data-received-part-link='true'>
+          part
+        </Anchor>
+      )}
+    </Group>
+  );
+}
+
+/** What the receive created; everything not listed already existed and was reused. */
+export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
+  const created = CREATED_RECORD_TITLES.filter(([key]) => response.created?.[key]);
+  return (
+    <Alert color='green' variant='light' title='Received' data-received-details='true'>
+      <Stack gap={2}>
+        <Text size='sm'>{response.message}</Text>
+        {created.length === 0 && <Text size='sm'>Only the stock item was created; everything else was reused.</Text>}
+        {(response.notices ?? []).map((notice) => (
+          <Text key={notice} size='sm' c='orange' data-received-notice='true'>
+            {notice}
+          </Text>
+        ))}
+        {created.map(([key, title]) => {
+          const record: any = response.created![key];
+          return (
+            <Text key={key} size='sm' data-created-record={key}>
+              Created {title.toLowerCase()}:{' '}
+              <NewTabLink url={record?.web_url}>{createdRecordName(record)}</NewTabLink>
+            </Text>
+          );
+        })}
+      </Stack>
+    </Alert>
+  );
+}

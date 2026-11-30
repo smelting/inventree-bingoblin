@@ -1,0 +1,441 @@
+"""The receive plan of docs/api/receive.md section 1: what POST /receive/ would create or reuse for an identified bag.
+
+Built from an IdentifyResult whose outcome is new_part or add_stock_to_existing_part, and the current database. Reading
+it never writes, except that a remembered category whose InvenTree category was deleted or became structural is
+dropped (RememberedCategoryChoices.usable_category_for).
+
+Supplier part (decision 9), first rule that applies:
+1. A DigiKey supplier part whose SKU is exactly the label's DigiKey part number is reused (also an old number DigiKey
+   no longer knows).
+2. When DigiKey confirmed the label's number as one of the product's variants, that SKU is used: reused when a
+   supplier part has it, otherwise created with the variant's packaging name.
+3. Otherwise (the label's number was unknown to DigiKey, or the label had none) the user names the variant with
+   digikey_variant_product_number, which must be one of DigiKey's variants of this very product.
+A reusable supplier part must belong to the part the stock goes to; one that belongs to another part with the same
+manufacturer and MPN blocks the receive (blocked_reason) rather than silently changing the part.
+
+Duplicate bag (decision 7): previous_receipts are the stock items this plugin received from the same bag, found by the
+receipt metadata on each stock item: the same J license plate for a prepack label; for a picked one the same DigiKey
+part number, lot and label quantity, and the same sales order unless one scan lacks it (separator-less scans lose it).
+receipt_key names the bag ("digikey:prepack:<J>" or "digikey:picked:<DigiKey part number>|<sales order>|<lot>|
+<quantity>") and is null when the label lacks part number, lot or quantity; then no duplicate can be detected.
+
+Receive idempotency: every receive may carry the client's receive_id (one per card submission, kept across retries of
+it). It is stored in the stock item's receipt metadata, and stock_item_written_by_receive_id finds the stock item an
+earlier attempt of the same submission wrote, so a retry after a lost answer is answered with that item instead of
+writing a second one.
+"""
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from part.models import PartCategory
+from stock.models import StockItem
+
+from ..scanner.scanned_label import ScannedLabel
+from ..suppliers.digikey_api.products import DigiKeyCategory, DigiKeyProduct, DigiKeyProductVariation
+from .identify_label import IdentifyOutcome, IdentifyResult, verified_component_from_lookup
+from .identify_response_json import (
+    company_json,
+    identify_result_json,
+    manufacturer_part_json,
+    part_json,
+    rejected_choice_json,
+    supplier_part_json,
+)
+from .inventree_catalog import CompanyRecord, ManufacturerPartRecord, SupplierPartRecord
+from .inventree_matching import InventreeMatch, MatchRejectedChoice, VerifiedComponent
+from .remembered_categories import RememberedCategoryChoices, category_json
+
+RECEIPT_METADATA_KEY = 'bingoblin'
+DIGIKEY_SUPPLIER_COMPANY_NAME = 'DigiKey'
+DIGIKEY_SUPPLIER_COMPANY_WEBSITE = 'https://www.digikey.com'
+PART_DESCRIPTION_MAXIMUM_LENGTH = 250
+SUPPLIER_PART_PACKAGING_MAXIMUM_LENGTH = 50
+PREPACK_LICENSE_PLATE_IDENTIFIER = 'J'
+VARIANT_CHOICE_ANSWER = 'digikey_variant_product_number'
+RECEIVE_ID_MAXIMUM_LENGTH = 100
+RECEIVABLE_IDENTIFY_OUTCOMES = (IdentifyOutcome.NEW_PART, IdentifyOutcome.ADD_STOCK_TO_EXISTING_PART)
+
+
+class ReceivePlanKind(StrEnum):
+    NEW_PART = 'new_part'
+    ADD_STOCK = 'add_stock'
+
+
+class CategoryResolution(StrEnum):
+    REMEMBERED = 'remembered'
+    UNRESOLVED = 'unresolved'
+    NOT_NEEDED = 'not_needed'
+
+
+@dataclass(frozen=True)
+class ReceivePlan:
+    """existing_manufacturer_part is the part's manufacturer part for ADD_STOCK; manufacturer is None when a new
+    manufacturer company is created; digikey_supplier is None when the "DigiKey" supplier company is created.
+    supplier_part_sku is None only while variant_choice_needed."""
+
+    kind: ReceivePlanKind
+    component: VerifiedComponent
+    product: DigiKeyProduct
+    label: ScannedLabel
+    manufacturer: CompanyRecord | None
+    existing_manufacturer_part: ManufacturerPartRecord | None
+    digikey_supplier: CompanyRecord | None
+    existing_supplier_part: SupplierPartRecord | None
+    supplier_part_sku: str | None
+    supplier_part_packaging: str | None
+    variant_choice_needed: bool
+    variant_options: tuple[DigiKeyProductVariation, ...]
+    digikey_category: DigiKeyCategory | None
+    remembered_category: PartCategory | None
+    remembered_category_entry: dict | None
+    receipt_key: str | None
+    previous_receipts: tuple[StockItem, ...]
+    blocked_reason: str | None = None
+    rejected_choices: tuple[MatchRejectedChoice, ...] = field(default_factory=tuple)
+
+    @property
+    def proposed_part_name(self) -> str:
+        return self.component.manufacturer_part_number
+
+    @property
+    def proposed_part_description(self) -> str:
+        return (self.product.product_description or '')[:PART_DESCRIPTION_MAXIMUM_LENGTH]
+
+    @property
+    def manufacturer_name(self) -> str:
+        return self.manufacturer.name if self.manufacturer else self.component.digikey_manufacturer_name
+
+    @property
+    def creates_part(self) -> bool:
+        return self.kind is ReceivePlanKind.NEW_PART
+
+    @property
+    def creates_supplier_part(self) -> bool:
+        return self.existing_supplier_part is None
+
+    @property
+    def creates_any_company(self) -> bool:
+        return self.manufacturer is None or self.digikey_supplier is None
+
+
+def _trimmed(value: str | None) -> str:
+    return (value or '').strip()
+
+
+def prepack_license_plate_of(label: ScannedLabel) -> str | None:
+    return next(
+        (
+            _trimmed(each.value)
+            for each in label.data_identifier_fields
+            if each.identifier == PREPACK_LICENSE_PLATE_IDENTIFIER and _trimmed(each.value)
+        ),
+        None,
+    )
+
+
+def receipt_key_for_label(label: ScannedLabel) -> str | None:
+    license_plate = prepack_license_plate_of(label)
+    if license_plate:
+        return f'digikey:prepack:{license_plate}'
+    if not (_trimmed(label.supplier_sku) and _trimmed(label.lot_code) and label.quantity):
+        return None
+    return 'digikey:picked:' + '|'.join(
+        (_trimmed(label.supplier_sku), _trimmed(label.supplier_sales_order), _trimmed(label.lot_code), str(label.quantity))
+    )
+
+
+def _receipt_metadata_lookup(field_name: str) -> str:
+    return f'metadata__{RECEIPT_METADATA_KEY}__{field_name}'
+
+
+def previous_receipts_for(label: ScannedLabel) -> tuple[StockItem, ...]:
+    """Prepack: the same J license plate. Picked: the same DigiKey part number, lot and label quantity, and the same
+    sales order unless one of the two scans lacks it (a scan whose separators were lost has no sales order)."""
+    license_plate = prepack_license_plate_of(label)
+    if license_plate:
+        rows = StockItem.objects.filter(**{_receipt_metadata_lookup('prepack_license_plate'): license_plate})
+    elif receipt_key_for_label(label) is None:
+        return ()
+    else:
+        rows = StockItem.objects.filter(
+            **{
+                _receipt_metadata_lookup('digikey_product_number'): _trimmed(label.supplier_sku),
+                _receipt_metadata_lookup('lot_code'): _trimmed(label.lot_code),
+                _receipt_metadata_lookup('label_quantity'): label.quantity,
+            }
+        )
+    sales_order = _trimmed(label.supplier_sales_order)
+
+    def sales_orders_agree(stock_item: StockItem) -> bool:
+        recorded = _trimmed(((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get('sales_order'))
+        return license_plate is not None or not sales_order or not recorded or recorded == sales_order
+
+    return tuple(each for each in rows.select_related('location').order_by('pk') if sales_orders_agree(each))
+
+
+def stock_item_written_by_receive_id(receive_id: str | None, username: str) -> StockItem | None:
+    """The stock item this user's earlier attempt of the same receive submission wrote, or None (also for no id)."""
+    receive_id = _trimmed(receive_id)
+    if not receive_id:
+        return None
+    return (
+        StockItem.objects.filter(
+            **{
+                _receipt_metadata_lookup('receive_id'): receive_id,
+                _receipt_metadata_lookup('received_by_username'): username,
+            }
+        )
+        .select_related('location', 'part')
+        .order_by('pk')
+        .first()
+    )
+
+
+@dataclass(frozen=True)
+class _SupplierPartDecision:
+    existing: SupplierPartRecord | None = None
+    sku: str | None = None
+    packaging: str | None = None
+    variant_choice_needed: bool = False
+    blocked_reason: str | None = None
+    rejected_choices: tuple[MatchRejectedChoice, ...] = ()
+
+
+def _supplier_part_for_sku(
+    sku: str, match: InventreeMatch, packaging: str | None, rejected: tuple[MatchRejectedChoice, ...] = ()
+) -> _SupplierPartDecision:
+    with_sku = [each for each in match.digikey_supplier_parts if _trimmed(each.sku) == sku]
+    chosen = match.chosen_part
+    reusable = next(
+        (
+            each
+            for each in with_sku
+            if chosen is not None
+            and each.manufacturer_part is not None
+            and each.manufacturer_part.manufacturer_part_id == chosen.manufacturer_part_id
+        ),
+        None,
+    )
+    if reusable is not None:
+        return _SupplierPartDecision(existing=reusable, sku=sku, packaging=packaging, rejected_choices=rejected)
+    if with_sku:
+        other = with_sku[0]
+        return _SupplierPartDecision(
+            sku=sku,
+            packaging=packaging,
+            rejected_choices=rejected,
+            blocked_reason=(
+                f'DigiKey supplier part "{other.sku}" belongs to InvenTree part "{other.part.full_name}", not to the '
+                'part this bag would be received into. Pick that part, or correct the supplier part, then scan again.'
+            ),
+        )
+    return _SupplierPartDecision(sku=sku, packaging=packaging, rejected_choices=rejected)
+
+
+def _supplier_part_decision(
+    result: IdentifyResult, product: DigiKeyProduct, variant_answer: str | None
+) -> _SupplierPartDecision:
+    label_sku = _trimmed(result.label.supplier_sku)
+    match = result.match
+    verified_identity = result.lookup.identity_check.verified_identity
+    matched_variation = verified_identity.matched_variation if verified_identity else None
+    answer = _trimmed(variant_answer)
+
+    decided_sku = None
+    if label_sku and any(_trimmed(each.sku) == label_sku for each in match.digikey_supplier_parts):
+        decided_sku = label_sku
+    elif matched_variation is not None:
+        decided_sku = _trimmed(matched_variation.digikey_product_number)
+    if decided_sku is not None:
+        rejected = ()
+        if answer and answer != decided_sku:
+            rejected = (
+                MatchRejectedChoice(
+                    VARIANT_CHOICE_ANSWER,
+                    answer,
+                    f'The label\'s DigiKey part number "{decided_sku}" already names the variant.',
+                ),
+            )
+        packaging = matched_variation.package_type_name if matched_variation is not None else None
+        return _supplier_part_for_sku(decided_sku, match, packaging, rejected)
+
+    chosen_variation = next(
+        (each for each in product.variations if answer and _trimmed(each.digikey_product_number) == answer), None
+    )
+    if chosen_variation is None:
+        rejected = ()
+        if answer:
+            rejected = (
+                MatchRejectedChoice(
+                    VARIANT_CHOICE_ANSWER,
+                    answer,
+                    f'"{answer}" is not one of DigiKey\'s part numbers for {product.manufacturer_product_number}; '
+                    'pick again.',
+                ),
+            )
+        return _SupplierPartDecision(variant_choice_needed=True, rejected_choices=rejected)
+    return _supplier_part_for_sku(answer, match, chosen_variation.package_type_name)
+
+
+def _remembered_category(
+    remembered_categories: RememberedCategoryChoices, digikey_category: DigiKeyCategory | None
+) -> tuple[PartCategory | None, dict | None]:
+    if digikey_category is None:
+        return None, None
+    category = remembered_categories.usable_category_for(digikey_category.category_id)
+    if category is None:
+        return None, None
+    entry = next(
+        (
+            each
+            for each in remembered_categories.listing()
+            if each['digikey_category_id'] == digikey_category.category_id
+        ),
+        None,
+    )
+    return category, entry
+
+
+def receive_plan_for(
+    result: IdentifyResult,
+    remembered_categories: RememberedCategoryChoices,
+    variant_answer: str | None,
+) -> ReceivePlan | None:
+    """None unless the identify outcome is new_part or add_stock_to_existing_part."""
+    if result.outcome not in RECEIVABLE_IDENTIFY_OUTCOMES or result.match is None or result.lookup is None:
+        return None
+    product = result.lookup.verified_product
+    match = result.match
+    kind = ReceivePlanKind.NEW_PART if result.outcome is IdentifyOutcome.NEW_PART else ReceivePlanKind.ADD_STOCK
+    supplier_part = _supplier_part_decision(result, product, variant_answer)
+    digikey_category = product.deepest_category
+    if kind is ReceivePlanKind.NEW_PART:
+        remembered_category, remembered_entry = _remembered_category(remembered_categories, digikey_category)
+    else:
+        remembered_category, remembered_entry = None, None
+    receipt_key = receipt_key_for_label(result.label)
+    return ReceivePlan(
+        kind=kind,
+        component=verified_component_from_lookup(result.lookup, result.label),
+        product=product,
+        label=result.label,
+        manufacturer=match.manufacturer,
+        existing_manufacturer_part=match.chosen_part if kind is ReceivePlanKind.ADD_STOCK else None,
+        digikey_supplier=match.digikey_supplier,
+        existing_supplier_part=supplier_part.existing,
+        supplier_part_sku=supplier_part.sku,
+        supplier_part_packaging=(supplier_part.packaging or '')[:SUPPLIER_PART_PACKAGING_MAXIMUM_LENGTH] or None,
+        variant_choice_needed=supplier_part.variant_choice_needed,
+        variant_options=product.variations,
+        digikey_category=digikey_category,
+        remembered_category=remembered_category,
+        remembered_category_entry=remembered_entry,
+        receipt_key=receipt_key,
+        previous_receipts=previous_receipts_for(result.label),
+        blocked_reason=supplier_part.blocked_reason,
+        rejected_choices=supplier_part.rejected_choices,
+    )
+
+
+def stock_item_json(stock_item: StockItem) -> dict:
+    location = stock_item.location
+    try:
+        web_url = stock_item.get_absolute_url()
+    except Exception:
+        web_url = None
+    quantity = stock_item.quantity
+    return {
+        'stock_item_id': stock_item.pk,
+        'quantity': int(quantity) if quantity == int(quantity) else float(quantity),
+        'location': {'location_id': location.pk, 'pathstring': location.pathstring} if location else None,
+        'batch': stock_item.batch,
+        'part_id': stock_item.part_id,
+        'web_url': web_url,
+    }
+
+
+def previous_receipt_json(stock_item: StockItem) -> dict:
+    recorded = (stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}
+    return {
+        'stock_item': stock_item_json(stock_item),
+        'received_at': recorded.get('received_at'),
+        'received_by_username': recorded.get('received_by_username'),
+    }
+
+
+def _category_section_json(plan: ReceivePlan) -> dict:
+    digikey_category = (
+        {'digikey_category_id': plan.digikey_category.category_id, 'name': plan.digikey_category.name}
+        if plan.digikey_category
+        else None
+    )
+    if plan.kind is ReceivePlanKind.ADD_STOCK:
+        resolution = CategoryResolution.NOT_NEEDED
+    elif plan.remembered_category is not None:
+        resolution = CategoryResolution.REMEMBERED
+    else:
+        resolution = CategoryResolution.UNRESOLVED
+    return {
+        'needed': plan.kind is ReceivePlanKind.NEW_PART,
+        'resolution': resolution.value,
+        'category': category_json(plan.remembered_category) if plan.remembered_category else None,
+        'remembered_choice': plan.remembered_category_entry,
+        'digikey_category': digikey_category,
+    }
+
+
+def receive_plan_json(plan: ReceivePlan | None) -> dict | None:
+    if plan is None:
+        return None
+    existing_manufacturer_part = plan.existing_manufacturer_part
+    existing_supplier_part = plan.existing_supplier_part
+    return {
+        'kind': plan.kind.value,
+        'part': part_json(existing_manufacturer_part.part) if existing_manufacturer_part else None,
+        'proposed_part': {'name': plan.proposed_part_name, 'description': plan.proposed_part_description}
+        if plan.creates_part
+        else None,
+        'manufacturer': {
+            'company': company_json(plan.manufacturer),
+            'will_create': plan.manufacturer is None,
+            'name': plan.manufacturer_name,
+        },
+        'manufacturer_part': {
+            'existing': manufacturer_part_json(existing_manufacturer_part),
+            'will_create': existing_manufacturer_part is None,
+            'manufacturer_part_number': plan.component.manufacturer_part_number,
+        },
+        'supplier_part': {
+            'existing': supplier_part_json(existing_supplier_part) if existing_supplier_part else None,
+            'will_create': existing_supplier_part is None,
+            'sku': existing_supplier_part.sku if existing_supplier_part else plan.supplier_part_sku,
+            'packaging': plan.supplier_part_packaging,
+        },
+        'digikey_supplier': {
+            'company': company_json(plan.digikey_supplier),
+            'will_create': plan.digikey_supplier is None,
+            'name': plan.digikey_supplier.name if plan.digikey_supplier else DIGIKEY_SUPPLIER_COMPANY_NAME,
+        },
+        'variant_choice_needed': plan.variant_choice_needed,
+        'variant_options': [
+            {'digikey_product_number': each.digikey_product_number, 'package_type_name': each.package_type_name}
+            for each in plan.variant_options
+        ],
+        'category': _category_section_json(plan),
+        'quantity_from_label': plan.label.quantity,
+        'batch': plan.label.lot_code,
+        'receipt_key': plan.receipt_key,
+        'previous_receipts': [previous_receipt_json(each) for each in plan.previous_receipts],
+        'blocked_reason': plan.blocked_reason,
+    }
+
+
+def identify_response_json_with_receive_plan(result: IdentifyResult, plan: ReceivePlan | None) -> dict:
+    """The milestone 2 identify response plus receive_plan; the plan's rejected answers join rejected_choices."""
+    response = identify_result_json(result)
+    response['receive_plan'] = receive_plan_json(plan)
+    if plan is not None:
+        response['rejected_choices'].extend(rejected_choice_json(each) for each in plan.rejected_choices)
+    return response

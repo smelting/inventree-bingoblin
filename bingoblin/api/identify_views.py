@@ -1,0 +1,164 @@
+"""POST /plugin/bingoblin/identify/ and the remembered manufacturer choices endpoints (docs/api/identify.md, with
+the receive_plan of docs/api/receive.md).
+
+/identify/ takes the same scan input as /scan/ and decodes it again itself, so a client can never declare a garbled
+scan good. Every follow-up answer is checked against a fresh DigiKey lookup and the current InvenTree data. The answer
+is 200 with an outcome for every DigiKey failure; 400 only for a request that is malformed or not a supported label.
+"""
+
+from django.utils import timezone
+
+from rest_framework import permissions, serializers
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from ..receiving.django_catalog import DjangoInventreeCatalog, RememberedManufacturerChoices
+from ..receiving.identify_label import IdentifyRequest, identify_label
+from ..receiving.identify_response_json import company_json, remembered_choice_json
+from ..receiving.inventree_matching import ManufacturerChoice
+from ..receiving.receive_plan import identify_response_json_with_receive_plan, receive_plan_for
+from ..receiving.remembered_categories import RememberedCategoryChoices
+from ..scanner.garbled_scan_detection import MANUFACTURER_PART_NUMBER_RULE, ScanAudit
+from ..scanner.identify import decode_scanned_barcode, label_from_manually_entered_sku
+from ..scanner.scanned_label import ScannedLabel, Supplier, UnrecognizedBarcodeError
+from .scan_views import ScanRequestSerializer
+
+
+class ManufacturerChoiceSerializer(serializers.Serializer):
+    company_id = serializers.IntegerField(required=False, min_value=1)
+    new_manufacturer = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attributes):
+        has_company = attributes.get('company_id') is not None
+        if has_company == bool(attributes.get('new_manufacturer')):
+            raise serializers.ValidationError('Send either "company_id", or "new_manufacturer": true.')
+        return attributes
+
+
+class IdentifyRequestSerializer(ScanRequestSerializer):
+    typed_manufacturer_part_number = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    digikey_candidate_key = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+    narrow_by_manufacturer_name = serializers.CharField(required=False, allow_blank=True, max_length=100)
+    manufacturer_choice = ManufacturerChoiceSerializer(required=False, allow_null=True)
+    manufacturer_part_choice = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    digikey_variant_product_number = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=100
+    )
+
+    def validate_typed_manufacturer_part_number(self, value):
+        typed = value.strip()
+        if typed and ScanAudit().checked_value(MANUFACTURER_PART_NUMBER_RULE, typed) is None:
+            raise serializers.ValidationError(
+                f'"{typed}" contains characters a manufacturer part number cannot have; type it again.'
+            )
+        return typed
+
+
+def _blank_to_none(value: str | None) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def decoded_label_or_error_response(attributes: dict) -> ScannedLabel | Response:
+    """The server's own decode of the scan or manual entry, or the 400 response for an unsupported label."""
+    try:
+        if 'barcode' in attributes:
+            return decode_scanned_barcode(attributes['barcode'])
+        return label_from_manually_entered_sku(Supplier(attributes['supplier']), attributes['supplier_sku'])
+    except UnrecognizedBarcodeError as error:
+        return Response(
+            {'error': str(error), 'raw_barcode': attributes.get('barcode', attributes.get('supplier_sku', ''))},
+            status=400,
+        )
+
+
+def identify_request_from_attributes(attributes: dict, label: ScannedLabel, username: str) -> IdentifyRequest:
+    manufacturer_choice_attributes = attributes.get('manufacturer_choice')
+    return IdentifyRequest(
+        label=label,
+        typed_manufacturer_part_number=_blank_to_none(attributes.get('typed_manufacturer_part_number')),
+        digikey_candidate_key=_blank_to_none(attributes.get('digikey_candidate_key')),
+        narrow_by_manufacturer_name=_blank_to_none(attributes.get('narrow_by_manufacturer_name')),
+        manufacturer_choice=ManufacturerChoice(
+            company_id=manufacturer_choice_attributes.get('company_id'),
+            new_manufacturer=bool(manufacturer_choice_attributes.get('new_manufacturer')),
+        )
+        if manufacturer_choice_attributes
+        else None,
+        manufacturer_part_choice=attributes.get('manufacturer_part_choice'),
+        username=username,
+        digikey_variant_product_number=_blank_to_none(attributes.get('digikey_variant_product_number')),
+    )
+
+
+def inventree_catalog_for(plugin) -> DjangoInventreeCatalog:
+    return DjangoInventreeCatalog(RememberedManufacturerChoices(plugin.SLUG), plugin.digikey_supplier_company_setting())
+
+
+class IdentifyLabelView(APIView):
+    """plugin is the BinGoblinPlugin instance, passed by setup_urls through as_view(plugin=...)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    plugin = None
+
+    def post(self, request, *args, **kwargs):
+        identify_request = IdentifyRequestSerializer(data=request.data)
+        identify_request.is_valid(raise_exception=True)
+        attributes = identify_request.validated_data
+        label = decoded_label_or_error_response(attributes)
+        if isinstance(label, Response):
+            return label
+        identify_request = identify_request_from_attributes(attributes, label, request.user.get_username())
+        result = identify_label(
+            identify_request,
+            credentials=self.plugin.digikey_credentials(),
+            client_provider=self.plugin.digikey_client_provider(),
+            catalog=inventree_catalog_for(self.plugin),
+            now_iso8601=timezone.now().isoformat(),
+        )
+        plan = receive_plan_for(
+            result, RememberedCategoryChoices(self.plugin.SLUG), identify_request.digikey_variant_product_number
+        )
+        return Response(identify_response_json_with_receive_plan(result, plan))
+
+
+def remembered_choice_listing_json(choice, catalog: DjangoInventreeCatalog) -> dict:
+    company = catalog.company(choice.company_id)
+    return {
+        **remembered_choice_json(choice),
+        'company': company_json(company),
+        'company_is_usable_manufacturer': bool(company and company.is_manufacturer),
+    }
+
+
+class RememberedManufacturerChoiceListView(APIView):
+    """GET: every remembered choice with its company (null when deleted) and whether it would still be applied."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    plugin = None
+
+    def get(self, request, *args, **kwargs):
+        remembered_choices = RememberedManufacturerChoices(self.plugin.SLUG)
+        catalog = DjangoInventreeCatalog(remembered_choices, None)
+        return Response(
+            {
+                'remembered_manufacturer_choices': [
+                    remembered_choice_listing_json(each, catalog) for each in remembered_choices.all_choices()
+                ]
+            }
+        )
+
+
+class RememberedManufacturerChoiceDetailView(APIView):
+    """DELETE: forget the choice for one DigiKey manufacturer id; 204, or 404 when none was remembered."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    plugin = None
+
+    def delete(self, request, digikey_manufacturer_id: int, *args, **kwargs):
+        if RememberedManufacturerChoices(self.plugin.SLUG).forget(digikey_manufacturer_id):
+            return Response(status=204)
+        return Response(
+            {'error': f'No manufacturer choice is remembered for DigiKey manufacturer id {digikey_manufacturer_id}.'},
+            status=404,
+        )
+

@@ -6,6 +6,8 @@
  * outcomes are red and lead nowhere but a rescan or another scan. Nothing is ever preselected for the user.
  */
 import type { DigiKeyRateLimit, IdentifyOutcome, IdentifyResponse } from './identifyEndpoint.ts';
+import { receivedSummaryText } from './receiveOutcomePresentation.ts';
+import { receiveOfAttempt } from './receiveQueue.ts';
 import type { ScanAttempt } from './scanQueue.ts';
 
 export type OutcomeKind = 'final' | 'question' | 'blocking';
@@ -103,8 +105,15 @@ function withQuantity(text: string, attempt: ScanAttempt): string {
   return quantity === null || quantity === undefined ? text : `${text} · qty ${quantity}`;
 }
 
-/** The collapsed card: where the scan stands, and which part it is. */
+/** The collapsed card: where the scan stands, and which part it is; a received bag says what went where. */
 export function scanAttemptSummary(attempt: ScanAttempt): ScanSummary {
+  const receive = receiveOfAttempt(attempt);
+  if (receive.status === 'received' && receive.lastResponse) {
+    return { badge: 'Received', color: 'green', text: receivedSummaryText(receive.lastResponse) };
+  }
+  if (receive.status === 'queued' || receive.status === 'receiving') {
+    return { badge: 'Receiving', color: 'gray', text: withQuantity(labelText(attempt), attempt) };
+  }
   if (attempt.state === 'waiting') return { badge: 'Decoding', color: 'gray', text: attempt.typedText };
   if (attempt.state === 'failed') {
     return { badge: 'Not recognized', color: 'red', text: attempt.errorMessage ?? 'The scan was not recognized.' };

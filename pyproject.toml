@@ -3,11 +3,12 @@ requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "inventree-scan-import"
-description = "Scan DigiKey, Mouser and LCSC packaging with a USB barcode scanner and receive the parts into InvenTree stock without a purchase order"
+name = "inventree-bingoblin"
+description = "Scan the bags from your DigiKey, Mouser and LCSC orders and receive the parts into InvenTree stock"
 dynamic = ["version"]
 readme = "README.md"
 license = "MIT"
+authors = [{ name = "Nick Sorensen" }]
 license-files = ["LICENSE"]
 keywords = ["inventree", "plugin", "barcode", "digikey", "mouser", "lcsc"]
 requires-python = ">=3.11"
@@ -17,17 +18,22 @@ classifiers = [
     "Framework :: InvenTree",
 ]
 
+[project.urls]
+Homepage = "https://github.com/smelting/inventree-bingoblin"
+Documentation = "https://github.com/smelting/inventree-bingoblin/wiki"
+Issues = "https://github.com/smelting/inventree-bingoblin/issues"
+
 [project.entry-points."inventree_plugins"]
-ScanImport = "inventree_scan_import.plugin:ScanImportPlugin"
+BinGoblin = "bingoblin.plugin:BinGoblinPlugin"
 
 [tool.setuptools.packages.find]
-include = ["inventree_scan_import*"]
+include = ["bingoblin*"]
 
 [tool.setuptools.package-data]
-inventree_scan_import = ["static/**/*"]
+bingoblin = ["static/**/*"]
 
 [tool.setuptools.dynamic]
-version = { attr = "inventree_scan_import.PLUGIN_VERSION" }
+version = { attr = "bingoblin.PLUGIN_VERSION" }
 
 [tool.ruff]
 line-length = 100

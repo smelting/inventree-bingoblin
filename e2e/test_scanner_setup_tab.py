@@ -16,7 +16,7 @@ from keystroke_scripts import (
 from PIL import Image
 from receive_page_driver import ReceivePageDriver, is_scan_request
 
-from inventree_scan_import.tests import barcode_payloads
+from bingoblin.tests import barcode_payloads
 
 GS = '\x1d'
 NETUM_C750_STEPS = [

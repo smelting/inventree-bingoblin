@@ -21,4 +21,4 @@ export INVENTREE_PLUGIN_TESTING_SETUP=True
 export INVENTREE_DEBUG=False
 
 cd "$dev_directory/InvenTree/src/backend/InvenTree"
-"$dev_directory/venv/bin/python" manage.py test --noinput "${@:-inventree_scan_import}"
+"$dev_directory/venv/bin/python" manage.py test --noinput "${@:-bingoblin}"

@@ -1,4 +1,12 @@
 import type { IdentifyOutcome, IdentifyResponse, RejectedChoice } from '../src/identifyEndpoint.ts';
+import type {
+  PartCategory,
+  ReceiveOutcome,
+  ReceivePlan,
+  ReceiveResponse,
+  StockItem,
+  StockLocation,
+} from '../src/receiveEndpoint.ts';
 import type { ScannedLabel } from '../src/scanEndpoint.ts';
 
 export function scannedLabel(overrides: Partial<ScannedLabel> = {}): ScannedLabel {
@@ -40,6 +48,66 @@ export function identifyResponse(
     rejected_choices: rejectedChoices,
     digikey_error: null,
     rate_limit: null,
+    ...overrides,
+  };
+}
+
+export function receivePlan(overrides: Partial<ReceivePlan> = {}): ReceivePlan {
+  return {
+    kind: 'new_part',
+    part: null,
+    proposed_part: { name: 'RMCF0805FT33R0', description: 'RES 33 OHM 1% 1/8W 0805' },
+    manufacturer: { company: null, will_create: false, name: 'Stackpole Electronics Inc' },
+    manufacturer_part: { existing: null, will_create: true, manufacturer_part_number: 'RMCF0805FT33R0' },
+    supplier_part: { existing: null, will_create: true, sku: 'RMCF0805FT33R0CT-ND', packaging: 'Cut Tape (CT)' },
+    digikey_supplier: { company: null, will_create: true, name: 'DigiKey' },
+    variant_choice_needed: false,
+    variant_options: [],
+    category: {
+      needed: true,
+      resolution: 'unresolved',
+      category: null,
+      remembered_choice: null,
+      digikey_category: { digikey_category_id: 52, name: 'Chip Resistor - Surface Mount' },
+    },
+    quantity_from_label: 100,
+    batch: 'E2243101460',
+    receipt_key: 'receipt-key',
+    previous_receipts: [],
+    blocked_reason: null,
+    ...overrides,
+  };
+}
+
+export const RESISTORS_CATEGORY: PartCategory = { category_id: 7, pathstring: 'Passives/Resistors', structural: false };
+export const PASSIVES_CATEGORY: PartCategory = { category_id: 3, pathstring: 'Passives', structural: true };
+export const SHELF_LOCATION: StockLocation = { location_id: 11, pathstring: 'Shelf A/Bin 3', structural: false };
+export const ROOM_LOCATION: StockLocation = { location_id: 10, pathstring: 'Shelf A', structural: true };
+
+export function stockItem(overrides: Partial<StockItem> = {}): StockItem {
+  return {
+    stock_item_id: 501,
+    quantity: 100,
+    location: { location_id: 11, pathstring: 'Shelf A/Bin 3' },
+    batch: 'E2243101460',
+    part_id: 77,
+    web_url: '/web/stock/item/501/',
+    ...overrides,
+  };
+}
+
+export function identifyResponseWithPlan(planOverrides: Partial<ReceivePlan> = {}): IdentifyResponse {
+  return identifyResponse('new_part', { receive_plan: receivePlan(planOverrides) });
+}
+
+export function receiveResponse(
+  outcome: ReceiveOutcome,
+  overrides: Partial<ReceiveResponse> = {},
+): ReceiveResponse {
+  return {
+    outcome,
+    message: `message for ${outcome}`,
+    identify: identifyResponseWithPlan(),
     ...overrides,
   };
 }

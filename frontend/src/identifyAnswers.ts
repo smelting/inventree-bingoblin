@@ -8,8 +8,8 @@ import type { ScanRequestBody } from './scanEndpoint.ts';
 
 /**
  * The order the questions come in: a typed MPN leads to the DigiKey search, its narrowing and the candidate pick, which
- * lead to the manufacturer, which leads to the InvenTree part. Each answer was given to a question its predecessors
- * produced.
+ * lead to the manufacturer, which leads to the InvenTree part, whose receive plan may ask which DigiKey variant the bag
+ * is. Each answer was given to a question its predecessors produced.
  */
 export const IDENTIFY_ANSWER_NAMES_IN_QUESTION_ORDER: readonly IdentifyAnswerName[] = [
   'typed_manufacturer_part_number',
@@ -17,6 +17,7 @@ export const IDENTIFY_ANSWER_NAMES_IN_QUESTION_ORDER: readonly IdentifyAnswerNam
   'digikey_candidate_key',
   'manufacturer_choice',
   'manufacturer_part_choice',
+  'digikey_variant_product_number',
 ];
 
 function questionPosition(answerName: IdentifyAnswerName): number {

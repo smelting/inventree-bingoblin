@@ -10,9 +10,9 @@ from browser_event_log import install_browser_event_log, recorded_browser_event_
 from cdp_keystroke_replay import replay_keystrokes
 from keystroke_scripts import Keystroke
 
-RECEIVE_PAGE_PATH = '/web/plugin/scan-import/receive'
-SCAN_ENDPOINT_PATH = '/plugin/scan-import/scan/'
-IDENTIFY_ENDPOINT_PATH = '/plugin/scan-import/identify/'
+RECEIVE_PAGE_PATH = '/web/plugin/bingoblin/receive'
+SCAN_ENDPOINT_PATH = '/plugin/bingoblin/scan/'
+IDENTIFY_ENDPOINT_PATH = '/plugin/bingoblin/identify/'
 SCAN_INPUT_ACCESSIBLE_NAME = re.compile(r'^\s*scan', re.IGNORECASE)
 MANUAL_SKU_INPUT_ACCESSIBLE_NAME = re.compile(r'supplier part number', re.IGNORECASE)
 QUIET_PERIOD_PROVING_NO_FURTHER_SCAN_SECONDS = 1.0

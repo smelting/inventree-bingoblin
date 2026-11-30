@@ -1,0 +1,281 @@
+"""Write one received bag to InvenTree from a checked ReceivePlan (decisions 1, 5, 6, 8, 9 and 10 of milestone 3).
+
+The caller holds the transaction and the lock; any exception here must roll everything back. Created, as the plan
+says: the "DigiKey" supplier company (and the DIGIKEY_SUPPLIER_COMPANY setting pointing at it), the manufacturer
+company (remembered for DigiKey's manufacturer id), the Part (name = MPN exactly, description = DigiKey's, purchaseable,
+component, in the picked category, with DigiKey's datasheet as a link attachment), its ManufacturerPart, the DigiKey
+SupplierPart; always a new StockItem. Records are validated with full_clean before they are saved.
+
+The stock item carries quantity, location, supplier part, packaging (the supplier part's) and batch = the label's lot;
+date code, country of origin, sales order, invoice, prepack license plate and the raw scan go to its metadata under
+RECEIPT_METADATA_KEY, where previous_receipts_for finds the same bag again. The client's receive_id and the ids of the
+records this receive created go there too, so a retried submission is answered with what it wrote
+(stock_item_written_by_receive_id, created_record_ids_of). Its creation tracking entry (InvenTree's
+audit log) names the user as actor and the plugin and the user in its note. The label quantity counts pieces, so the
+stock quantity is the received quantity as is, whatever the supplier part's pack quantity.
+"""
+
+from dataclasses import dataclass, field
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+
+from common.models import Attachment
+from company.models import Company, ManufacturerPart, SupplierPart
+from part.models import Part, PartCategory
+from stock.models import StockItem, StockLocation
+
+from .. import PLUGIN_VERSION
+from .django_catalog import DjangoInventreeCatalog
+from .inventree_matching import remember_choice_for_created_manufacturer
+from .receive_plan import (
+    DIGIKEY_SUPPLIER_COMPANY_NAME,
+    DIGIKEY_SUPPLIER_COMPANY_WEBSITE,
+    PART_DESCRIPTION_MAXIMUM_LENGTH,
+    RECEIPT_METADATA_KEY,
+    ReceivePlan,
+    prepack_license_plate_of,
+)
+from .remembered_categories import RememberedCategoryChoices
+
+TRACKING_NOTE_MAXIMUM_LENGTH = 512
+DATASHEET_ATTACHMENT_COMMENT = 'Datasheet (link from DigiKey, added by BinGoblin)'
+
+
+@dataclass
+class ReceivedRecords:
+    """Each created_* is the record this receive created, None when an existing one was reused."""
+
+    stock_item: StockItem
+    part: Part
+    manufacturer_part: ManufacturerPart
+    supplier_part: SupplierPart
+    created_manufacturer: Company | None = None
+    created_part: Part | None = None
+    created_manufacturer_part: ManufacturerPart | None = None
+    created_supplier_part: SupplierPart | None = None
+    created_digikey_supplier: Company | None = None
+    datasheet_attachment: Attachment | None = None
+    notices: list[str] = field(default_factory=list)
+
+
+def absolute_url_or_none(url: str | None) -> str | None:
+    """DigiKey sometimes sends protocol-relative links ("//www.example.com/x.pdf")."""
+    url = (url or '').strip()
+    if url.startswith('//'):
+        url = 'https:' + url
+    return url or None
+
+
+def _validated_and_saved(instance, **save_arguments):
+    instance.full_clean()
+    instance.save(**save_arguments)
+    return instance
+
+
+def stock_tracking_note(plan: ReceivePlan, username: str) -> str:
+    label = plan.label
+    details = [
+        f'DigiKey {label.supplier_sku}' if label.supplier_sku else None,
+        f'lot {label.lot_code}' if label.lot_code else None,
+        f'date code {label.date_code}' if label.date_code else None,
+        f'country of origin {label.country_of_origin}' if label.country_of_origin else None,
+        f'sales order {label.supplier_sales_order}' if label.supplier_sales_order else None,
+        f'invoice {label.supplier_invoice}' if label.supplier_invoice else None,
+    ]
+    note = f'Received by the BinGoblin plugin (bingoblin) for {username}: ' + ', '.join(
+        each for each in details if each
+    )
+    return note[:TRACKING_NOTE_MAXIMUM_LENGTH]
+
+
+CREATED_RECORD_NAMES = ('manufacturer', 'part', 'manufacturer_part', 'supplier_part', 'digikey_supplier')
+
+
+def created_record_ids_of(stock_item: StockItem) -> dict[str, int | None]:
+    """The ids of the records the receive that wrote stock_item created, by CREATED_RECORD_NAMES; None when reused."""
+    recorded = ((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get('created_record_ids') or {}
+    recorded_ids = {name: recorded.get(name) for name in CREATED_RECORD_NAMES}
+    return {
+        name: record_id if isinstance(record_id, int) and not isinstance(record_id, bool) else None
+        for name, record_id in recorded_ids.items()
+    }
+
+
+def receipt_metadata(
+    plan: ReceivePlan, username: str, received_at_iso8601: str, receive_id: str | None, records_created: dict
+) -> dict:
+    label = plan.label
+    license_plate = prepack_license_plate_of(label)
+    return {
+        'receive_id': receive_id,
+        'created_record_ids': {
+            name: records_created[name].pk if records_created.get(name) is not None else None
+            for name in CREATED_RECORD_NAMES
+        },
+        'receipt_key': plan.receipt_key,
+        'received_at': received_at_iso8601,
+        'received_by_username': username,
+        'plugin_version': PLUGIN_VERSION,
+        'supplier': 'DigiKey',
+        'digikey_product_number': (label.supplier_sku or '').strip() or None,
+        'manufacturer_part_number': plan.component.manufacturer_part_number,
+        'label_quantity': label.quantity,
+        'lot_code': (label.lot_code or '').strip() or None,
+        'date_code': label.date_code,
+        'country_of_origin': label.country_of_origin,
+        'sales_order': label.supplier_sales_order,
+        'invoice': label.supplier_invoice,
+        'customer_purchase_order': label.customer_purchase_order,
+        'prepack_license_plate': license_plate,
+        'raw_barcode': label.raw_barcode,
+    }
+
+
+def _digikey_supplier_company(plan: ReceivePlan, plugin, user, records_created: dict) -> Company:
+    if plan.digikey_supplier is not None:
+        return Company.objects.get(pk=plan.digikey_supplier.company_id)
+    company = _validated_and_saved(
+        Company(
+            name=DIGIKEY_SUPPLIER_COMPANY_NAME,
+            website=DIGIKEY_SUPPLIER_COMPANY_WEBSITE,
+            is_supplier=True,
+            is_manufacturer=False,
+        )
+    )
+    plugin.set_digikey_supplier_company_setting(company, user)
+    records_created['digikey_supplier'] = company
+    return company
+
+
+def _manufacturer_company(
+    plan: ReceivePlan, catalog: DjangoInventreeCatalog, username: str, now_iso8601: str, records_created: dict
+) -> Company:
+    if plan.manufacturer is not None:
+        return Company.objects.get(pk=plan.manufacturer.company_id)
+    company = _validated_and_saved(
+        Company(name=plan.component.digikey_manufacturer_name, is_manufacturer=True, is_supplier=False)
+    )
+    remember_choice_for_created_manufacturer(catalog, plan.component, company.pk, username, now_iso8601)
+    records_created['manufacturer'] = company
+    return company
+
+
+def _datasheet_attachment(part: Part, plan: ReceivePlan, user, notices: list[str]) -> Attachment | None:
+    datasheet_url = absolute_url_or_none(plan.product.datasheet_url)
+    if datasheet_url is None:
+        return None
+    attachment = Attachment(
+        model_type='part', model_id=part.pk, link=datasheet_url, comment=DATASHEET_ATTACHMENT_COMMENT, upload_user=user
+    )
+    try:
+        attachment.full_clean()
+    except ValidationError:
+        notices.append(f'DigiKey\'s datasheet link "{datasheet_url}" is not a valid link, so it was not attached.')
+        return None
+    attachment.save()
+    return attachment
+
+
+def write_received_bag(
+    plan: ReceivePlan,
+    *,
+    part_category: PartCategory | None,
+    stock_location: StockLocation,
+    quantity: int,
+    user,
+    plugin,
+    catalog: DjangoInventreeCatalog,
+    remembered_categories: RememberedCategoryChoices,
+    now_iso8601: str,
+    receive_id: str | None = None,
+) -> ReceivedRecords:
+    """Must run inside transaction.atomic(); raises on any failure so the caller's transaction rolls back."""
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError('write_received_bag must run inside a transaction')
+    username = user.get_username()
+    created: dict = {}
+    notices: list[str] = []
+
+    digikey_supplier = _digikey_supplier_company(plan, plugin, user, created)
+    manufacturer = _manufacturer_company(plan, catalog, username, now_iso8601, created)
+
+    if plan.creates_part:
+        part = _validated_and_saved(
+            Part(
+                name=plan.proposed_part_name,
+                description=plan.proposed_part_description,
+                category=part_category,
+                purchaseable=True,
+                component=True,
+                active=True,
+                creation_user=user,
+            )
+        )
+        manufacturer_part = _validated_and_saved(
+            ManufacturerPart(
+                part=part,
+                manufacturer=manufacturer,
+                MPN=plan.component.manufacturer_part_number,
+                description=plan.proposed_part_description,
+            )
+        )
+        created['part'], created['manufacturer_part'] = part, manufacturer_part
+    else:
+        manufacturer_part = ManufacturerPart.objects.select_related('part').get(
+            pk=plan.existing_manufacturer_part.manufacturer_part_id
+        )
+        part = manufacturer_part.part
+
+    if plan.existing_supplier_part is not None:
+        supplier_part = SupplierPart.objects.get(pk=plan.existing_supplier_part.supplier_part_id)
+    else:
+        supplier_part = _validated_and_saved(
+            SupplierPart(
+                part=part,
+                supplier=digikey_supplier,
+                SKU=plan.supplier_part_sku,
+                manufacturer_part=manufacturer_part,
+                packaging=plan.supplier_part_packaging,
+                link=absolute_url_or_none(plan.product.product_url),
+                description=(plan.product.product_description or '')[:PART_DESCRIPTION_MAXIMUM_LENGTH] or None,
+            )
+        )
+        created['supplier_part'] = supplier_part
+
+    datasheet_attachment = _datasheet_attachment(part, plan, user, notices) if plan.creates_part else None
+
+    stock_item = StockItem(
+        part=part,
+        supplier_part=supplier_part,
+        location=stock_location,
+        quantity=quantity,
+        batch=plan.label.lot_code or '',
+        packaging=supplier_part.packaging or '',
+    )
+    stock_item.set_metadata(
+        RECEIPT_METADATA_KEY, receipt_metadata(plan, username, now_iso8601, receive_id, created), commit=False
+    )
+    stock_item.full_clean()
+    stock_item.save(user=user, notes=stock_tracking_note(plan, username))
+
+    if (
+        plan.creates_part
+        and plan.digikey_category is not None
+        and (plan.remembered_category is None or plan.remembered_category.pk != part_category.pk)
+    ):
+        remembered_categories.remember(plan.digikey_category.category_id, plan.digikey_category.name, part_category, user)
+
+    return ReceivedRecords(
+        stock_item=stock_item,
+        part=part,
+        manufacturer_part=manufacturer_part,
+        supplier_part=supplier_part,
+        created_manufacturer=created.get('manufacturer'),
+        created_part=created.get('part'),
+        created_manufacturer_part=created.get('manufacturer_part'),
+        created_supplier_part=created.get('supplier_part'),
+        created_digikey_supplier=created.get('digikey_supplier'),
+        datasheet_attachment=datasheet_attachment,
+        notices=notices,
+    )

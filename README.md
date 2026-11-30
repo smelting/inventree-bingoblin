@@ -1,260 +1,142 @@
-# Multi-Supplier Scan & Import
+# BinGoblin for InvenTree
 
-InvenTree 1.7.x plugin (package `inventree-scan-import`, module `inventree_scan_import`, plugin slug `scan-import`). Scan DigiKey, Mouser and LCSC packaging with a USB barcode scanner and, eventually, receive the parts into stock without a purchase order.
+*A goblin that sorts your loose parts into their bins.*
 
-Status: Milestone 2 of 4. Each DigiKey scan is identified through the DigiKey API and matched against existing InvenTree data. The plugin does not yet create stock, parts or companies.
+Formerly named inventree-scan-import.
 
-## What it does now
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![InvenTree](https://img.shields.io/badge/InvenTree-%E2%89%A5%201.7.0-blue.svg)](https://inventree.org)
+[![Python](https://img.shields.io/badge/python-%E2%89%A5%203.11-blue.svg)](pyproject.toml)
 
-Adds a **Scan & Receive** navigation item. The page is served at `/web/plugin/scan-import/receive` and takes input from a USB HID keyboard-wedge scanner.
+Scan the bags from your component orders with a USB barcode scanner and receive them into InvenTree stock. No typing, no purchase order.
 
-- Decodes DigiKey 2D DataMatrix labels (ISO/IEC 15434 format 06), both picked (`11Z` PICK) and prepacked (`11Z` PREPACK, with `J`, `14Z`, `15Z`) bags, and bare DigiKey `-ND` part number barcodes.
-- Shows supplier SKU, manufacturer part number (MPN), quantity, lot, date code, country, warnings, and the raw scan as typed (control characters shown as GS, RS, EOT; a backtick stays a backtick).
-- A garbled scan is shown as a red **Garbled scan — rescan this label**; its fields appear only struck through under an "unreliable, not used" disclosure.
-- A **Scanner setup** tab: a step-by-step wizard for a supported scanner (NETUM C750) that shows one Code 128 code at a time, reads each setting back from the scanner, and judges a test scan that names the missing setting. Nothing typed there reaches the Receive queue.
-- Manual entry of supplier (DigiKey, Mouser or LCSC) plus SKU, for parts whose barcode is not readable. No format check is made for Mouser and LCSC. DigiKey SKUs not ending in `-ND` get a warning.
-- Scans are queued in order and decoded one at a time. None are dropped, even when scanning faster than the server answers.
-- Mouser and LCSC barcodes are not decoded yet; scanning one reports an error and asks for manual entry.
+## Why
 
-The decode endpoint is `POST /plugin/scan-import/scan/` (authenticated users only). It takes either `barcode`, or `supplier` plus `supplier_sku`.
+If you build a lot of boards, you order a lot of loose parts. Each order is a pile of small bags, and typing every one into InvenTree is slow and error-prone. The labels on those bags already carry everything InvenTree needs: the supplier part number, the manufacturer part number, the quantity and the lot. This plugin reads them.
 
-Identification (milestone 2, decisions in [docs/milestone_2_decisions.md](docs/milestone_2_decisions.md), contract in [docs/milestone_2_api.md](docs/milestone_2_api.md)):
+It is built around one rule: **the component's identity must be right.** The manufacturer part number (MPN) is the canonical identity. Values are compared exactly. Nothing is guessed. When the plugin is not certain, it asks you.
 
-- `POST /plugin/scan-import/identify/` decodes the scan again on the server, looks the DigiKey part number up in DigiKey Product Information v4, and answers with exactly one `outcome`. A garbled scan is never looked up.
-- A DigiKey part number that DigiKey no longer knows falls back to a search by the label's MPN. Without one, the user is asked to type it. Up to 5 exact MPN matches are offered for the user to pick. More than that is "too many matches" until the user narrows it by manufacturer name. Nothing is chosen automatically.
-- A label whose MPN or DigiKey part number disagrees with DigiKey is blocked, showing both values.
-- The manufacturer matches by exact name. Otherwise the existing manufacturers are listed, similar names first, together with "new manufacturer". The user's pick is remembered under DigiKey's manufacturer ID and applied to later scans. Remembered choices are listed and deleted at `/plugin/scan-import/remembered-manufacturers/`.
-- An existing part with this manufacturer and MPN means "add stock" (the user picks when there are several). No match means "new part". An InvenTree DigiKey supplier part whose MPN or manufacturer disagrees with DigiKey blocks.
-- DigiKey failures (bad credentials, rate limit, timeout, server error, unreadable answer) are distinct outcomes with an operator message. They never cause a server error and never contain the credentials.
+## Features
 
-On the Receive page:
+| Supplier | Scan and decode labels | Look up and match | Receive into stock |
+|---|---|---|---|
+| DigiKey | Yes: picked and prepacked bags (2D DataMatrix), and the 1D part number barcode | Yes, via the DigiKey API | Yes |
+| Mouser | Planned | Planned | Planned |
+| LCSC | Planned | Planned | Planned |
 
-- Every scan that decodes and is not garbled is identified automatically. Lookups run one at a time, oldest scan first, and each answer lands only on the card of the scan it was sent for.
-- Each scan is a card, newest first. Its one-line summary shows the status (Queued, Looking up, the outcome) and the part with its quantity. Finished cards fold to that line so a run of bags stays short; the newest scan and scans waiting for an answer stay open, and any card opens or folds with a click.
-- Final outcomes: **Add stock** (green) names the InvenTree part with its IPN, and **New part** (blue). Receiving and creating come in milestone 3.
-- Questions (yellow) are answered on the card: type the MPN from the bag, narrow by manufacturer name, pick one of up to 5 DigiKey products, pick the manufacturer (similar names first, with a filter for long lists, or "New manufacturer"), or pick the InvenTree part. The answers accumulate and are re-sent with the scan; nothing is preselected.
-- Blocking outcomes are red and lead nowhere but a rescan: label versus DigiKey and InvenTree conflicts (both values side by side), garbled scans, missing credentials, DigiKey errors, unclear DigiKey supplier company, unsupported suppliers. A DigiKey timeout, server error or rate limit offers **Retry**.
-- Every card shows the DigiKey identity (verified or not, part numbers, links), lifecycle notices and notices, any earlier answer the server no longer accepted, and the DigiKey requests left. A manufacturer applied from an earlier pick is labelled **matched by your earlier choice** with a **Forget this choice** button, which looks the scan up again.
-- A **Remembered manufacturers** tab lists the remembered picks, each with **Forget**.
-- Text boxes for answers are for typing only: a burst of keys at scanner speed in any of them, or a Ctrl chord or Alt code only a scanner sends, is moved to the scan input, and the box keeps what was typed by hand.
+- **Scan & Receive page** in the InvenTree web UI. Scans queue in order and none are dropped, even if you scan faster than the server answers.
+- **DigiKey lookup.** Every good scan is checked against DigiKey's Product Information API. A label that disagrees with DigiKey is blocked, with both values shown.
+- **Matching to your InvenTree data.** Existing manufacturers, parts and DigiKey supplier parts are found by exact values. Similar manufacturer names are suggested, never picked for you.
+- **One-click receive.** Creates whatever is missing (manufacturer, part, manufacturer part, supplier part) plus a new stock item for the bag, in one all-or-nothing transaction. Or adds a stock item to an existing part.
+- **Remembered choices.** Your manufacturer picks and category picks are remembered and reused on later scans. You can list and forget them.
+- **Sticky stock location.** Choose a location once; each card can override it.
+- **Retry safety.** A retried Receive (after a lost network answer) returns the earlier result instead of saving the bag twice.
+- **Duplicate bag detection.** A bag that was already received is flagged, with a link to the earlier stock item so you can adjust or check it out in InvenTree.
+- **Garbled-scan detection.** Keyboard-wedge scanners sometimes drop or mangle characters. Such scans are shown in red and never used.
+- **Scanner setup tab** with a guided, self-checking setup for the NETUM C750.
+- **Manual entry** of a supplier part number when a label will not scan.
 
-### Field identity rules
+## Requirements
 
-| DataMatrix field | Meaning |
+- InvenTree **1.7.0 or later**, with plugins enabled.
+- A DigiKey API app (free) for lookups. See [DigiKey API setup](#digikey-api-setup).
+- A USB 2D barcode scanner in keyboard (HID keyboard-wedge) mode that can read DataMatrix codes.
+- A desktop browser for the Scan & Receive page.
+
+The frontend is prebuilt into the package, so no Node.js is needed to install it.
+
+## Install
+
+The package is installed from this git repository.
+
+**From the InvenTree plugin manager** (Admin Center > Plugins > Install Plugin):
+
+| Field | Value |
 |---|---|
-| `30P` | DigiKey part number (supplier SKU) |
-| `1P` | Manufacturer part number (MPN) |
-| `P` | Customer part number, or the DigiKey part number when the order has none |
+| Package Name | `inventree-bingoblin` |
+| Source URL | `git+https://github.com/smelting/inventree-bingoblin.git` |
 
-`P` and `1P` are never confused. Uncertain fields are left blank with a warning, never guessed. For example, a `P` that is not in `-ND` form, with no `30P`, is reported as the customer part number and the SKU stays blank.
+The Source URL must start with `git+https://`.
 
-## Roadmap
+**With pip**, in the Python environment InvenTree runs in:
 
-| Milestone | Scope |
-|---|---|
-| 1 | Scan page, DigiKey decoding, manual entry, scan queue |
-| 2 (this version) | DigiKey API lookup and matching: manufacturer + MPN first, then supplier SKU, no fuzzy merging |
-| 3 | Atomic creation of Part, ManufacturerPart, SupplierPart and StockItem, and stock add |
-| 4 | Mouser and LCSC labels |
+```bash
+pip install git+https://github.com/smelting/inventree-bingoblin.git
+```
 
-## Installation (Docker)
+**With Docker**, add this line to `plugins.txt` in your InvenTree data directory and restart the server and worker containers (with **Check Plugins on Startup** enabled):
 
-Requires InvenTree 1.7.0 or later, with `INVENTREE_PLUGINS_ENABLED=True` in the container environment. The frontend bundle is prebuilt into `inventree_scan_import/static`, so no Node is needed.
+```text
+inventree-bingoblin @ git+https://github.com/smelting/inventree-bingoblin.git
+```
 
-### Option A: from the InvenTree plugin menu
+Then, in every case:
 
-1. Sign in as a superuser. Open **Admin Center > Plugins** and click the **Install Plugin** button above the plugin table.
-2. Fill in:
+1. In **Admin Center > Plugin settings**, enable **URL integration** and **interface integration**.
+2. In **Admin Center > Plugins**, activate **BinGoblin**.
+3. Collect static files (`invoke static`, or restart with **Check Plugins on Startup** enabled).
+4. Reload the page. **Scan & Receive** appears in the top navigation bar.
 
-   | Field | Value |
-   |---|---|
-   | Package Name | `inventree-scan-import` |
-   | Source URL | `git+https://github.com/smelting/inventree-scan-import.git` |
-   | Version | leave empty |
-
-   The Source URL must start with `git+https://`. A plain `https://` URL is treated as a package index, not a git repository, and the install fails.
-3. Tick **Confirm plugin installation** and click **Install**. InvenTree installs the package with pip, records it in `plugins.txt`, reloads plugins and collects the plugin's static files.
-4. Keep **Check Plugins on Startup** enabled in **Admin Center > Plugin settings**. The container's Python environment is rebuilt on every start, and this setting reinstalls everything in `plugins.txt`.
-
-Install from the menu fails with "plugin installation is disabled" when `INVENTREE_PLUGIN_NOINSTALL` is set, or when plugins are not enabled; use option B in that case.
-
-### Option B: through `plugins.txt`
-
-1. Add one line to `plugins.txt` in the InvenTree data volume (the directory holding `config.yaml`):
-
-   ```text
-   inventree-scan-import @ git+https://github.com/smelting/inventree-scan-import.git
-   ```
-
-   A built wheel placed in the data volume also works, for example `/home/inventree/data/inventree_scan_import-0.1.0-py3-none-any.whl`.
-2. Restart the server and worker containers with **Check Plugins on Startup** enabled, or install immediately:
-
-   ```bash
-   docker compose run --rm inventree-server invoke plugins
-   ```
-
-   If the page does not load its script after an upgrade, run `invoke static` in the server container.
-
-### Then, for either option
-
-1. In **Admin Center > Plugin settings** enable:
-   - Enable URL integration (`ENABLE_PLUGINS_URL`)
-   - Enable interface integration (`ENABLE_PLUGINS_INTERFACE`)
-2. In **Admin Center > Plugins**, find "Scan & Import" and activate it.
-3. Collect the plugin's static files. InvenTree copies them only for plugins that are already active, so a plugin installed and then activated has none yet:
-
-   ```bash
-   docker compose exec inventree-server invoke static
-   ```
-
-   Restarting the server and worker containers does the same while **Check Plugins on Startup** is enabled. Skipping this step shows "Failed to load module: .../static/plugins/scan-import/ReceivePage.js" on the page.
-4. Reload the web page. **Scan & Receive** appears as a tab in the top navigation bar.
-
-To pin a version instead of tracking `main`, append a tag or commit hash to the URL, for example `git+https://github.com/smelting/inventree-scan-import.git@v0.1.0`.
+Details, version pinning and troubleshooting: [Installation](https://github.com/smelting/inventree-bingoblin/wiki/Installation).
 
 ## DigiKey API setup
 
-Identification needs your own DigiKey API app. The plugin uses client credentials (2-legged OAuth), so there is no DigiKey login or callback.
-
-1. Sign in at [developer.digikey.com](https://developer.digikey.com/), open **My Organizations**, and create an organization if you have none.
-2. Under **Production Apps**, create an app and subscribe it to **Product Information v4**. Sandbox apps return test data, so use a Production app.
+1. Sign in at [developer.digikey.com](https://developer.digikey.com/) and create an organization if you have none.
+2. Create a **Production** app and subscribe it to **Product Information v4**. Sandbox apps return test data.
 3. Copy the app's **Client ID** and **Client Secret**.
-4. In InvenTree, open **Admin Center > Plugins > Scan & Import** and enter them as **DigiKey client ID** and **DigiKey client secret**. Both are protected settings: InvenTree shows them as `***` and never sends them back to the browser. A change applies at the next scan, with no restart.
-5. Optional: set **DigiKey supplier company** to the InvenTree supplier company that is DigiKey. When it is empty, the plugin uses the only supplier whose name contains "DigiKey" (ignoring case and punctuation). It asks you to set the company when several suppliers match.
+4. In InvenTree, open **Admin Center > Plugins > BinGoblin** and enter them as **DigiKey client ID** and **DigiKey client secret**.
 
-Lookups use DigiKey US, English and USD, with no account ID (public pricing). Until both credentials are set, every scan answers "DigiKey API credentials are not set — add them in Admin Center > Plugins > Scan & Import". DigiKey's daily request limit and the remaining count are returned with every lookup.
+Both are protected settings: InvenTree shows them as `***` and never sends them back to the browser. A change applies at the next scan, with no restart. The plugin uses client credentials only, so there is no DigiKey login or callback URL.
 
-## Scanner setup
+Optional: set **DigiKey supplier company** to the supplier in InvenTree that is DigiKey. If it is empty, the plugin uses the only supplier named like "DigiKey", or creates one called "DigiKey" on the first receive.
 
-USB HID keyboard-wedge mode, Enter as the terminating suffix. A DataMatrix carries the control characters GS, RS and EOT, which a keyboard has no keys for. Prefer a scanner configured never to type Alt codes: on Windows an Alt+Numpad code can leave Shift or Alt stuck, which garbles scans and fires Chrome shortcuts.
+More: [DigiKey API Setup](https://github.com/smelting/inventree-bingoblin/wiki/DigiKey-API-Setup).
 
-| Separator form | Status |
-|---|---|
-| GS typed as a backtick, other control characters dropped | Recommended. The plugin turns `` ` `` back into GS inside a `` [)>06` `` envelope |
-| Ctrl chords (Ctrl+] GS, Ctrl+^ RS, Ctrl+D EOT) | Accepted |
-| Windows Alt codes, or their glyphs `↔` `▲` `♦` | Accepted, but can desynchronize Shift/Alt |
-| Dropped without replacement | Fields recovered from label structure, with a warning; some may stay blank |
+## Quick start
 
-The scanner's keyboard layout must match the Windows keyboard layout, since the backtick is sent as a key position (and is a dead key on some layouts).
+1. **Enable the plugin** and enter your DigiKey credentials (above).
+2. **Set up your scanner.** Open **Scan & Receive > Scanner setup**. For a NETUM C750, follow the guided steps. For another scanner, see [Supported scanners](#supported-scanners).
+3. **Choose a stock location** at the top of the **Receive** tab.
+4. **Scan a bag.** Each scan becomes a card. The plugin decodes the label, looks it up at DigiKey and matches it to InvenTree.
+5. **Answer any question** on the card, for example which manufacturer or which category.
+6. **Press Receive.** Nothing is written to InvenTree before you do. The card turns green and links to the new stock item.
 
-**Garbled scans.** Shifted header (`{)>`, repaired automatically), dropped, repeated or reordered characters, truncated tail. The page flags them red and uses nothing from them. Rescan.
+Card outcomes and what to do about each: [Scanning and Receiving](https://github.com/smelting/inventree-bingoblin/wiki/Scanning-and-Receiving).
 
-### NETUM C750
+## Supported scanners
 
-Open **Scan & Receive > Scanner setup**. The wizard shows exactly one code on screen at a time, since the C750 imager reads whichever code is closest to its aim.
+Any USB 2D scanner that works as a keyboard (HID keyboard-wedge) and ends each scan with Enter should work.
 
-- **Check my scanner** reads the keyboard speed and the replacement rule, then judges a test scan. It changes nothing; when all pass the page says "Scanner is configured".
-- **Configure step by step** runs each step as a set phase (scan the set code, press "I scanned it (it beeped)") and a check phase (scan the read code; the scanner types its reply, which is judged as soon as its Enter arrives). A passed check advances after about a second; a failed one says what is wrong and leads back to the set code. With no reply after 6 s the page hints to scan the code shown.
+- **NETUM C750:** guided profile on the Scanner setup tab. It shows one setup code at a time, reads each setting back from the scanner and checks a test scan.
+- **Other scanners:** configure them to type the DataMatrix group separator (GS) as a backtick, or as Ctrl+], and not to use Alt codes. The scanner's keyboard layout must match your computer's.
 
-The stepper above the wizard marks the passed steps and jumps back to any step. Every keystroke on this tab goes to the wizard, even when focus has drifted elsewhere on the page.
+Tips:
 
-| Step | Set code | Read code | Expected reply |
-|---|---|---|---|
-| 1 | `%KB#SP1` (factory top speed, ~4 ms per key) | `%KB#SP` | `KB SP=1` |
-| 2 | `$DATA#7000#` (clear replacement rules) | `$DATA#700A#` | `nul` |
-| 3 | `` $DATA#7001\x1D01`# `` (GS becomes a backtick; `\x1D` is four literal characters) | `$DATA#700A#` | `` -` ``, still preceded by GS (or its Alt code) until step 4 |
-| 4 | `$KEY#M3` (control characters below 0x20 are not typed at all) | `$DATA#700A#` | exactly `` -` ``, with no Alt key presses |
-| Test scan | DigiKey 2D label | | `` [)>06`P…`1P…`…`20Z000… `` and Enter, in one burst of ~1 s, no Alt, no control characters |
+- **Prefer the USB cable.** Over a 2.4 GHz dongle or Bluetooth, some computers drop characters or leave Shift stuck.
+- Use the scanner's fastest keyboard speed. A slow speed delivers a label in chunks.
+- A red **Garbled scan** card means characters were lost on the way in. Rescan.
 
-Replies verified on a C750 (each ends with Enter):
+More: [Scanner Setup](https://github.com/smelting/inventree-bingoblin/wiki/Scanner-Setup).
 
-| Read code | Reply | Meaning |
+## Roadmap
+
+| Milestone | Scope | Status |
 |---|---|---|
-| `%KB#SP` | `KB SP=1` | Factory top speed |
-| `%KB#SP` | `KB SP=4` | Speed 4 |
-| `%KB#SP` | `KB SP=15` | Slowest speed: a label arrives in ~20-character chunks with ~2 s pauses |
-| `$DATA#700A#` | `nul` | No replacement rule |
-| `$DATA#700A#` | `` -` `` | GS becomes a backtick, plain-key mode on (GS itself is dropped) |
-| `$DATA#700A#` | GS as an Alt code, then `` -` `` | GS becomes a backtick, but control characters are still Alt codes (`$KEY#M0`) |
-| `$LAN#` | `Language=EN` | |
-| `$KB#OS` | `Windows` | |
+| 1 | Scan page, DigiKey label decoding, scanner setup | Done |
+| 2 | DigiKey API lookup, matching to InvenTree, remembered manufacturers | Done |
+| 3 | Receive: create records and stock atomically, remembered categories, duplicate detection | Done in 0.3.0 |
+| 4 | Mouser and LCSC labels | Planned |
+| Later | Adjust or check out stock from a rescan, on the scan page | Planned |
 
-**Pitfall: `%KB#SP?` is not a read code.** The manual lists it as "read keyboard speed", but it sets the slowest speed (15). The page never shows it; the read code is `%KB#SP`. If labels arrive in slow bursts, run step 1 again.
+## Documentation
 
-**Use the USB cable.** Over the 2.4G receiver or Bluetooth, some computers drop characters from a label or leave Shift stuck, at every keyboard speed. Every failed check and test scan on the page says to connect the cable.
+The [wiki](https://github.com/smelting/inventree-bingoblin/wiki) covers installation, scanner setup, how matching works, exactly what gets created in InvenTree, permissions, supported label fields, troubleshooting and the design decisions.
 
-- The scanner keeps one replacement rule; each new rule overwrites the previous one. A failed rule check leads back to step 2.
-- **Undo** (collapsed at the bottom) shows the factory codes `$KEY#M0` (Alt codes again) and `$DATA#7000#` (no replacement) one at a time, with a Next button.
-- Long dense Code 128 symbols (~40 characters) do not scan off a monitor; these codes are at most 18 characters and drawn on whole device pixels.
+## Contributing
 
-## Development
+Bug reports and pull requests are welcome. Please [open an issue](https://github.com/smelting/inventree-bingoblin/issues) first for larger changes. A scan that decodes wrongly is most useful with the raw scan text from the card (replace order and invoice numbers with dummies).
 
-Needs `git`, [`uv`](https://docs.astral.sh/uv/) and network access.
-
-```bash
-scripts/create_inventree_test_environment.sh   # clones InvenTree 1.7.4 into .dev/, uv venv (Python 3.14),
-                                               # installs requirements, dev requirements, and this plugin editable
-scripts/run_tests.sh                           # full suite through InvenTree's test runner (sqlite)
-scripts/run_tests.sh inventree_scan_import.tests.test_plugin_integration   # one module
-```
-
-Override with `INVENTREE_TARGET_VERSION` or `PYTHON_VERSION` when creating the environment.
-
-Unit tests that need no InvenTree database (decoding, the DigiKey client and lookup, matching):
-
-```bash
-.dev/venv/bin/python -m unittest inventree_scan_import.tests.test_barcode_decoding \
-    inventree_scan_import.tests.test_digikey_api_client inventree_scan_import.tests.test_digikey_api_identity_check \
-    inventree_scan_import.tests.test_digikey_label_lookup inventree_scan_import.tests.test_inventree_matching \
-    inventree_scan_import.tests.test_identify_label
-```
-
-No test reaches DigiKey: they answer from the recorded responses in `inventree_scan_import/tests/digikey_api_responses/` through a scripted transport.
-
-Build the frontend (writes into `inventree_scan_import/static`):
-
-```bash
-cd frontend
-npm install
-npm run build     # tsc -b && vite build --emptyOutDir
-npm run dev       # vite dev server using vite.dev.config.ts
-```
-
-React and Mantine are provided by the InvenTree frontend at runtime and are externals in the bundle. Commit the rebuilt `static/` directory, since installs rely on it.
-
-### Browser tests
-
-Playwright tests in `e2e/` type scans into the real Scan & Receive page of a throwaway InvenTree 1.7.4 and check the decode request the page posts. Keystrokes go through the Chrome DevTools Protocol (`Input.dispatchKeyEvent`), so they are trusted events at scanner speed (about 1 key per ms), and Chrome inserts text natively. They live outside the plugin package, so `scripts/run_tests.sh` does not pick them up.
-
-`scripts/create_inventree_test_environment.sh` installs Playwright and Chromium. Without root, missing Chromium libraries are unpacked into `.dev/` by `scripts/provide_chromium_system_libraries.sh`; with root, `sudo .dev/venv/bin/playwright install-deps chromium` is the cleaner fix.
-
-```bash
-scripts/run_browser_tests.sh                   # prepare and start InvenTree, run e2e/ headless, stop it
-scripts/run_browser_tests.sh -k recorded -x    # extra arguments go to pytest (--headed, -k, -x, ...)
-scripts/start_inventree_dev_server.sh          # just the server: http://127.0.0.1:8765, admin / scan-import-e2e-throwaway
-SCAN_IMPORT_BUNDLE_GIT_REF=f67eef2 scripts/run_browser_tests.sh   # test the page bundle as committed at a git ref
-BROWSER_TEST_CPU_THROTTLING_RATE=6 scripts/run_browser_tests.sh   # slow the page's CPU like a weak PC
-```
-
-The server these scripts start answers every DigiKey API call from the recorded responses in `inventree_scan_import/tests/digikey_api_responses/` (`e2e/fake_digikey_api.py`, installed by `scripts/run_inventree_server_with_fake_digikey.py`), so no browser test reaches the live DigiKey API. The identify tests set throwaway credentials only after checking that the running server is that launcher, and clear them afterwards. `SCAN_IMPORT_DEV_SERVER_DIGIKEY=live scripts/start_inventree_dev_server.sh` starts the dev server against the live API instead (enter real credentials in its plugin settings; the identify tests then refuse to run).
-
-The server keeps its data in `.dev/e2e-data` (sqlite) and is prepared idempotently: migrations, admin user, URL and interface plugin integration enabled, plugin activated, static files collected, and InvenTree's prebuilt web frontend downloaded once with `invoke frontend-download --tag 1.7.4`. `run_browser_tests.sh` reuses a server already listening on `BROWSER_TEST_SERVER_PORT` (default 8765), so restart that server after rebuilding the frontend.
-
-Scans come from two places:
-
-- `e2e/recordings/*.json`: real scanner sessions captured in Windows Chrome. Each holds the keystrokes with their timing, the barcode they type, and every browser event Windows logged. `e2e/test_keystroke_replay_fidelity.py` checks that the replay fires exactly those events.
-
-`e2e/test_scanner_setup_tab.py` screenshots every setup barcode at device scale 1, 1.25 and 2 and decodes it with zxing-cpp, which must return its exact content.
-- `keystrokes_typing_barcode()` in `e2e/keystroke_scripts.py`: any barcode string, for example from `inventree_scan_import/tests/barcode_payloads.py`, with a separator mode (Windows Alt code delivered only as keypress, Alt-code glyph inserted, control character inserted, Ctrl chord) and an inter-key delay.
-
-To add a recording, log a scan in Windows Chrome with a page that writes `+Xms keydown key=... code=... mods=...` lines (keydown, keypress, beforeinput, input, keyup), then convert it, replacing order and invoice numbers with same-length dummies:
-
-```bash
-.dev/venv/bin/python e2e/convert_windows_key_event_log.py scan-log.txt e2e/recordings/<name>.json \
-    --description "What was scanned, the scanner and its settings" \
-    --replace-digits 1K<real-sales-order>=1K10000001 --replace-digits 10K<real-invoice>=10K200000002
-```
-
-### Layout
-
-- `inventree_scan_import/plugin.py`: plugin registration, settings, the scan, identify and remembered-manufacturer URLs, the receive page route and the navigation item.
-- `inventree_scan_import/scanner/`: pure-Python decoding with no Django dependency (keyboard-wedge normalization, ISO/IEC 15434 envelope, DigiKey parsing).
-- `inventree_scan_import/suppliers/digikey_api/`: the DigiKey Product Information v4 client with no Django dependency. It covers the token, transport, rate limit, products, the label-versus-DigiKey identity check (`identity_check.py`), the full lookup with follow-up answers (`label_lookup.py`), and the one-client-per-process provider (`client_provider.py`).
-- `inventree_scan_import/receiving/`: identification without Django (`identify_label.py`, `inventree_matching.py`, `manufacturer_similarity.py`), the response JSON (`identify_response_json.py`), and the InvenTree database adapter with the remembered manufacturer choices (`django_catalog.py`).
-- `inventree_scan_import/api/scan_views.py`: the scan endpoint. `api/identify_views.py`: the identify and remembered-manufacturer endpoints.
-- `inventree_scan_import/tests/barcode_payloads.py`: real captures from a USB scanner, byte for byte (dropped separators, shifted header, dropped characters, truncated tails), plus separator-intact scans from InvenTree's own supplier barcode tests. Add new misbehaving scans here with a test.
-- `frontend/src/`: the receive page (`ReceivePage.tsx`), its scan queue (`scanQueue.ts`), identify answers and outcome presentation (`identifyAnswers.ts`, `identifyOutcomePresentation.ts`, `IdentifyResultView.tsx`, `identifyEndpoint.ts`), the Remembered manufacturers tab (`RememberedManufacturersTab.tsx`), scanner-burst diversion out of answer boxes (`scannerBurstDiversion.ts`), keyboard-wedge capture (`keyboardWedgeCapture.ts`), the Scanner setup tab (`ScannerSetupTab.tsx`), scanner profiles as data (`scannerSetupProfiles.ts`; add a scanner model there), test-scan diagnosis (`testScanDiagnosis.ts`) and a Code 128 Code Set B encoder (`code128.ts`, `Code128Barcode.tsx`). Unit tests: `cd frontend && npm test`.
-- `e2e/`: Playwright browser tests, keystroke recordings and the CDP keystroke replay.
+The development setup (a throwaway InvenTree with a fake DigiKey API, the test suites and the frontend build) is described in [Development](https://github.com/smelting/inventree-bingoblin/wiki/Development).
 
 ## License
 

@@ -12,8 +12,8 @@ from keystroke_scripts import (
     text_typed_by_plain_key_scanner_replacing_gs_with_backtick,
 )
 
-from inventree_scan_import.scanner import keyboard_wedge_normalization
-from inventree_scan_import.tests import barcode_payloads
+from bingoblin.scanner import keyboard_wedge_normalization
+from bingoblin.tests import barcode_payloads
 
 GS, RS, EOT = '\x1d', '\x1e', '\x04'
 SEPARATOR_INTACT_RMCF_51R0 = barcode_payloads.SITE_DIGIKEY_RMCF_51R0_WITH_SEPARATORS

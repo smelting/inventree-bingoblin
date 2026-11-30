@@ -1,0 +1,1273 @@
+# Identify API: look up a scanned label
+
+This is the contract between the plugin backend and the receiving page.
+
+All endpoints sit under `/plugin/bingoblin/`, need a signed-in InvenTree user (anonymous requests get 401) and speak JSON. Send the CSRF token the same way as for `/scan/`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/plugin/bingoblin/scan/` | Decode only, no DigiKey call. |
+| POST | `/plugin/bingoblin/identify/` | Decode, look the part up at DigiKey, and match it to InvenTree. |
+| GET | `/plugin/bingoblin/remembered-manufacturers/` | List remembered manufacturer choices. |
+| DELETE | `/plugin/bingoblin/remembered-manufacturers/<digikey_manufacturer_id>/` | Forget one remembered choice. |
+
+## How the page uses `/identify/`
+
+`/identify/` is stateless. Every call runs the whole check again: it decodes the scan, looks it up at DigiKey, and matches the result to InvenTree. When the response asks the user something, the page sends the **same scan input again** with the user's answer added. Answers pile up: once the user has picked a DigiKey candidate and then a manufacturer, the third request carries the scan, the candidate key and the manufacturer choice.
+
+The server never trusts the page. It decodes the scan itself, so the page cannot declare a garbled scan good. Every answer is checked against the fresh lookup and the current InvenTree data. An answer that does not fit (a stale candidate key, or a company that is not among the options) is ignored, listed in `rejected_choices` with a reason, and the question is asked again.
+
+## Request
+
+```json
+{
+  "barcode": "<the scanner input, exactly as for /scan/>",
+  "typed_manufacturer_part_number": "RMCF0805FT51R0",
+  "digikey_candidate_key": "4878|BAT54|4878-BAT54TR-ND|4878-BAT54CT-ND|4878-BAT54DKR-ND",
+  "narrow_by_manufacturer_name": "diotec",
+  "manufacturer_choice": {"company_id": 14},
+  "manufacturer_part_choice": 56
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `barcode` | one of `barcode`, or `supplier` + `supplier_sku` | The same input `/scan/` takes. With `supplier` (`"DigiKey"`, `"Mouser"`, `"LCSC"`) and `supplier_sku`, a hand-typed part number is used instead. |
+| `typed_manufacturer_part_number` | no | The MPN the user typed after `digikey_not_found`. It is used only when DigiKey does not know the label's part number, or the label has none. If the label also has an MPN, the two must match exactly, or the result is `identity_conflict`. Characters an MPN cannot contain give a 400. |
+| `digikey_candidate_key` | no | `candidates[].candidate_key` from `choose_digikey_candidate`. It is valid only if the fresh lookup offers the same candidate. |
+| `narrow_by_manufacturer_name` | no | Narrows `too_many_matches`. It keeps exact matches whose DigiKey manufacturer name contains this text (case-insensitive), and applies only when there are more than 5 exact matches. |
+| `manufacturer_choice` | no | Answers `choose_manufacturer`: either `{"company_id": <id from manufacturer.options>}` or `{"new_manufacturer": true}` (only when `manufacturer.new_manufacturer_allowed`). Sending both, or neither, gives a 400. |
+| `manufacturer_part_choice` | no | Answers `choose_existing_part`: a `manufacturer_part_id` from `inventree.matched_parts`. |
+
+Blank strings and `null` mean "not sent".
+
+### HTTP status
+
+| Status | When |
+|---|---|
+| 200 | Every outcome below, including every DigiKey failure. The plugin never answers 500 for a DigiKey problem. |
+| 400 | A malformed request (`{"field": ["message"]}`, DRF style), or input that is not a supported label: `{"error": "<operator text>", "raw_barcode": "<what was sent>"}`, the same as `/scan/`. |
+| 401 / 403 | Not signed in. |
+
+## Response
+
+Every 200 response has all of these top-level keys. A section that does not apply is `null` (an object) or `[]` (a list); no key is ever missing.
+
+| Key | Type | Content |
+|---|---|---|
+| `outcome` | string | One of the outcomes below. The page switches on this. |
+| `message` | string | One operator sentence for the outcome, ready to show. |
+| `label` | object | The server's decode, the same shape as `/scan/`'s `label`. |
+| `digikey` | object or null | The DigiKey lookup. `null` when no lookup ran or it failed. |
+| `identity_conflicts` | list | Label versus DigiKey disagreements, each showing both values. |
+| `lifecycle_notices` | list of strings | For example `DigiKey lists Stackpole Electronics Inc RMCF0805FT33R0 as "Obsolete".`. Informational only. |
+| `manufacturer` | object or null | Which InvenTree manufacturer this is. Present once DigiKey verified the part. |
+| `inventree` | object or null | Matching InvenTree parts, supplier parts and the DigiKey supplier company. Present once DigiKey verified the part. |
+| `inventree_conflicts` | list | InvenTree supplier parts that disagree with DigiKey, each showing both sides. |
+| `notices` | list of strings | Things the user should know that do not block, for example that a label's DigiKey part number has been renamed. |
+| `rejected_choices` | list | Answers that were sent but not used: `{"choice", "sent_value", "message"}`. `choice` is one of `typed_manufacturer_part_number`, `digikey_candidate_key`, `narrow_by_manufacturer_name`, `manufacturer_choice`, `manufacturer_part_choice`. |
+| `digikey_error` | object or null | Set for the `digikey_*` failure outcomes: `error_type`, `error_text` (no credentials or tokens, ever), `http_status` (null when no HTTP answer arrived, or when the answer could not be read), `request_id`, `retry_after_seconds`. |
+| `rate_limit` | object or null | DigiKey's limit headers from the last call: `daily_limit`, `daily_remaining`, `burst_limit_per_minute`, `burst_remaining`, `retry_after_seconds`. Any of them can be null. |
+
+### Outcomes
+
+The outcome decides what the page shows. Those marked **blocks** must not lead to receiving. Those marked **asks** wait for the user's answer, which goes into the next request.
+
+| `outcome` | Kind | What the page does |
+|---|---|---|
+| `refused_garbled_scan` | blocks | Ask for a rescan. Nothing was looked up. |
+| `nothing_to_look_up` | blocks | The label has neither a DigiKey part number nor an MPN. Ask for a rescan, or for manual entry. |
+| `supplier_not_supported` | blocks | Mouser and LCSC labels are decoded but not looked up yet. |
+| `credentials_not_set` | blocks | Show `message` exactly: "DigiKey API credentials are not set — add them in Admin Center > Plugins > BinGoblin". |
+| `digikey_authentication_failed` | blocks | DigiKey refused the client ID or secret. |
+| `digikey_rate_limited` | blocks | Show `message`, which includes DigiKey's wait time when it sent one. |
+| `digikey_unreachable` | blocks | Network error or timeout (10 s). Offer to retry. |
+| `digikey_server_error` | blocks | DigiKey 5xx. Offer to retry. |
+| `digikey_request_rejected` | blocks | DigiKey rejected the request as invalid (a 4xx other than 401, 403, 404 and 429). |
+| `digikey_malformed_response` | blocks | DigiKey answered with something unreadable, so nothing was verified. |
+| `digikey_not_found` | asks | `digikey.manual_mpn_entry_offered` is true. Ask the user to type the MPN from the bag, then send it as `typed_manufacturer_part_number`. |
+| `choose_digikey_candidate` | asks | Show `digikey.candidates` (up to 5) and send the chosen `candidate_key`. If `digikey.candidate_list_may_be_incomplete` is true, the search was cut short and the right part may be missing, so offer a rescan or manual MPN as well. |
+| `too_many_matches` | asks | `digikey.exact_match_count` is above 5. Show `digikey.exact_match_manufacturer_names` and send the user's text as `narrow_by_manufacturer_name`. |
+| `identity_conflict` | blocks | Show each `identity_conflicts[]` entry with both values. |
+| `digikey_supplier_company_unclear` | blocks | Several InvenTree suppliers look like DigiKey (listed in `inventree.unclear_digikey_suppliers`), or the configured company is no longer a supplier. An admin sets "DigiKey supplier company" in the plugin settings. |
+| `inventree_conflict` | blocks | Show each `inventree_conflicts[]` entry with both sides. An InvenTree DigiKey supplier part with this part number names another MPN or manufacturer. |
+| `choose_manufacturer` | asks | Show `manufacturer.options` (similar names first, flagged `is_similar`) and, if `manufacturer.new_manufacturer_allowed`, a "new manufacturer" choice. Send `manufacturer_choice`. Nothing is preselected. |
+| `choose_existing_part` | asks | Show `inventree.matched_parts` and send the chosen `manufacturer_part_id` as `manufacturer_part_choice`. |
+| `add_stock_to_existing_part` | final | The stock goes to `inventree.chosen_part`. Writing it is described in [receive.md](receive.md). |
+| `new_part` | final | No InvenTree part has this manufacturer and MPN. Creating it is described in [receive.md](receive.md). |
+
+### The `digikey` section
+
+| Key | Meaning |
+|---|---|
+| `verified` | True only when the identity is certain. True for `add_stock_to_existing_part`, `new_part`, `choose_manufacturer`, `choose_existing_part`, `inventree_conflict` and `digikey_supplier_company_unclear`. |
+| `looked_up_by`, `looked_up_value` | `digikey_part_number` or `manufacturer_part_number`, and the value sent to DigiKey last. |
+| `explanation` | What the DigiKey check found, in one sentence. |
+| `label_sku_unknown_to_digikey` | The label's DigiKey part number when DigiKey answered "not found" for it. Otherwise null. |
+| `searched_manufacturer_part_number`, `searched_manufacturer_part_number_source` | The MPN that was searched, and where it came from: `label` or `typed_by_user`. |
+| `manual_mpn_entry_offered` | True exactly for `digikey_not_found`. |
+| `product` | The verified, or conflicting, DigiKey product (fields below). |
+| `matched_digikey_product_number`, `matched_package_type_name` | The DigiKey variant the label's part number matched. Null when the part was verified by MPN. |
+| `candidates` | For `choose_digikey_candidate`: product objects, each with an added `candidate_key`. |
+| `exact_match_count` | The number of DigiKey products whose MPN equals the searched MPN exactly. Null when no MPN search ran. |
+| `exact_match_manufacturer_names` | Their distinct DigiKey manufacturer names. |
+| `candidate_list_may_be_incomplete` | DigiKey had more results than it returned, so an exact match may be missing. |
+
+A product is `{manufacturer_name, digikey_manufacturer_id, manufacturer_part_number, product_description, detailed_description, datasheet_url, product_url, product_status, is_discontinued, is_end_of_life, date_last_buy_chance, digikey_product_numbers: [{digikey_product_number, package_type_name}]}`.
+
+The `candidate_key` is opaque: send it back unchanged. It joins the DigiKey manufacturer ID, the MPN and every DigiKey part number of the product, so two product families with the same MPN from the same manufacturer get different keys.
+
+### The `manufacturer` section
+
+| Key | Meaning |
+|---|---|
+| `resolution` | How the manufacturer was decided. `exact_name_match` means the DigiKey name equals an InvenTree manufacturer's name exactly (trimmed, case-sensitive). `matched_by_remembered_choice` means an earlier pick for this DigiKey manufacturer ID was applied; show it labelled, using `remembered_choice`. `user_pick` means this request's `manufacturer_choice` was used. `new_manufacturer` means the user chose a new manufacturer. `unresolved` means it is not decided yet, either because the user is being asked or because a conflict blocked before the manufacturer was resolved. |
+| `company` | The InvenTree company, or null. |
+| `remembered_choice` | For `matched_by_remembered_choice`: `{digikey_manufacturer_id, digikey_manufacturer_name, company_id, chosen_by_username, chosen_at}`. `digikey_manufacturer_name` is the DigiKey name as it was when the choice was made. |
+| `options` | For `choose_manufacturer`: `{company, similarity (0..1), is_similar, is_exact_name_match}`, best match first. With several exact-name companies, only those are offered and `is_exact_name_match` is true. |
+| `new_manufacturer_allowed` | False when several InvenTree companies have exactly DigiKey's name. The user must pick one of them. |
+
+A company is `{company_id, name, description, website, is_manufacturer, is_supplier, active, web_url}`. A part is `{part_id, name, full_name, ipn, description, active, web_url}`. A manufacturer part is `{manufacturer_part_id, manufacturer_part_number, manufacturer, part, web_url}`. A supplier part is `{supplier_part_id, sku, supplier, part, manufacturer_part (or null), active, web_url}`. `web_url` is a path in the InvenTree web UI, or null. Inactive companies and parts are included, with `active: false`.
+
+### The `inventree` section
+
+| Key | Meaning |
+|---|---|
+| `matched_parts` | Manufacturer parts of the resolved manufacturer whose MPN equals DigiKey's exactly. |
+| `chosen_part` | The manufacturer part the stock goes to (`add_stock_to_existing_part`). |
+| `same_manufacturer_part_number_under_other_manufacturers` | Manufacturer parts with the same MPN under other manufacturers. This is informational only and is never matched. |
+| `digikey_supplier` | The InvenTree supplier company that is DigiKey, or null when there is none. When it is null, the supplier part check is skipped and a notice says so. |
+| `digikey_supplier_parts` | Supplier parts of that company whose SKU is the label's DigiKey part number, or any DigiKey part number of the product. |
+| `unclear_digikey_suppliers` | For `digikey_supplier_company_unclear`. |
+
+An `inventree_conflicts[]` entry is `{kind, supplier_part, inventree_manufacturer_name, inventree_manufacturer_part_number, digikey_manufacturer_name, digikey_manufacturer_part_number, message}`. `kind` is one of:
+
+- `supplier_part_manufacturer_part_number_differs`
+- `supplier_part_manufacturer_differs`
+- `supplier_part_has_no_manufacturer_part`
+
+An `identity_conflicts[]` entry is `{kind, label_value, digikey_values, message}`. `kind` is `manufacturer_part_number_differs` or `sku_not_among_product_variations`.
+
+## Examples
+
+The examples below were produced by the plugin's code from the recorded DigiKey responses in `bingoblin/tests/digikey_api_responses/`. The first is complete. The others replace `label` and repeated objects with `"…"`.
+
+### `add_stock_to_existing_part` (complete)
+
+Request: `{"barcode": "<scan of RMCF0805FT33R0CT-ND>"}`. The InvenTree company is named "Stackpole Electronics Inc" and has a manufacturer part RMCF0805FT33R0.
+
+```json
+{
+  "outcome": "add_stock_to_existing_part",
+  "message": "Stackpole Electronics Inc RMCF0805FT33R0 is InvenTree part \"R 33R 0805\": the stock is added to it.",
+  "label": {
+    "raw_barcode": "[)>06PRMCF0805FT33R0CT-ND1PRMCF0805FT33R030PRMCF0805FT33R0CT-NDK1K1000000110K2000000029D22501TE224310146011K14LTWQ10011ZPICK12Z100000613Z99999920Z00000000000000000000000000000000000000000000000000000000000000000000000",
+    "supplier": "DigiKey",
+    "barcode_format": "iso15434_separators_lost",
+    "supplier_sku": "RMCF0805FT33R0CT-ND",
+    "manufacturer_part_number": "RMCF0805FT33R0",
+    "manufacturer_name": null,
+    "quantity": 100,
+    "lot_code": "E2243101460",
+    "date_code": "2250",
+    "country_of_origin": "TW",
+    "customer_part_number": null,
+    "customer_purchase_order": null,
+    "supplier_sales_order": null,
+    "supplier_invoice": null,
+    "data_identifier_fields": [],
+    "warnings": [
+      "The scanner delivered this DataMatrix without its field separators, so fields were recovered by DigiKey label structure. Configure the scanner to transmit GS (ASCII 29) to remove this uncertainty."
+    ],
+    "scan_is_garbled": false
+  },
+  "digikey": {
+    "verified": true,
+    "looked_up_by": "digikey_part_number",
+    "looked_up_value": "RMCF0805FT33R0CT-ND",
+    "explanation": "DigiKey part number \"RMCF0805FT33R0CT-ND\" is Stackpole Electronics Inc RMCF0805FT33R0, and the label MPN matches exactly.",
+    "label_sku_unknown_to_digikey": null,
+    "searched_manufacturer_part_number": null,
+    "searched_manufacturer_part_number_source": null,
+    "manual_mpn_entry_offered": false,
+    "product": {
+      "manufacturer_name": "Stackpole Electronics Inc",
+      "digikey_manufacturer_id": 738,
+      "manufacturer_part_number": "RMCF0805FT33R0",
+      "product_description": "RES 33 OHM 1% 1/8W 0805",
+      "detailed_description": "33 Ohms ±1% 0.125W, 1/8W Chip Resistor 0805 (2012 Metric) Automotive AEC-Q200 Thick Film",
+      "datasheet_url": "https://www.seielect.com/catalog/SEI-RMCF_RMCP.pdf",
+      "product_url": "https://www.digikey.com/en/products/detail/stackpole-electronics-inc/RMCF0805FT33R0/1760586",
+      "product_status": "Active",
+      "is_discontinued": false,
+      "is_end_of_life": false,
+      "date_last_buy_chance": null,
+      "digikey_product_numbers": [
+        {
+          "digikey_product_number": "RMCF0805FT33R0TR-ND",
+          "package_type_name": "Tape & Reel (TR)"
+        },
+        {
+          "digikey_product_number": "RMCF0805FT33R0CT-ND",
+          "package_type_name": "Cut Tape (CT)"
+        },
+        {
+          "digikey_product_number": "RMCF0805FT33R0DKR-ND",
+          "package_type_name": "Digi-Reel®"
+        }
+      ]
+    },
+    "matched_digikey_product_number": "RMCF0805FT33R0CT-ND",
+    "matched_package_type_name": "Cut Tape (CT)",
+    "candidates": [],
+    "exact_match_count": null,
+    "exact_match_manufacturer_names": [],
+    "candidate_list_may_be_incomplete": false
+  },
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": {
+    "resolution": "exact_name_match",
+    "company": {
+      "company_id": 12,
+      "name": "Stackpole Electronics Inc",
+      "description": "",
+      "website": "",
+      "is_manufacturer": true,
+      "is_supplier": false,
+      "active": true,
+      "web_url": "/web/company/12/"
+    },
+    "remembered_choice": null,
+    "options": [],
+    "new_manufacturer_allowed": true
+  },
+  "inventree": {
+    "matched_parts": [
+      {
+        "manufacturer_part_id": 55,
+        "manufacturer_part_number": "RMCF0805FT33R0",
+        "manufacturer": {
+          "company_id": 12,
+          "name": "Stackpole Electronics Inc",
+          "description": "",
+          "website": "",
+          "is_manufacturer": true,
+          "is_supplier": false,
+          "active": true,
+          "web_url": "/web/company/12/"
+        },
+        "part": {
+          "part_id": 301,
+          "name": "R 33R 0805",
+          "full_name": "R 33R 0805",
+          "ipn": "RES-0805-33R",
+          "description": "Resistor 33 ohm 1% 0805",
+          "active": true,
+          "web_url": "/web/part/301/"
+        },
+        "web_url": "/web/manufacturer-part/55/"
+      }
+    ],
+    "chosen_part": {
+      "manufacturer_part_id": 55,
+      "manufacturer_part_number": "RMCF0805FT33R0",
+      "manufacturer": {
+        "company_id": 12,
+        "name": "Stackpole Electronics Inc",
+        "description": "",
+        "website": "",
+        "is_manufacturer": true,
+        "is_supplier": false,
+        "active": true,
+        "web_url": "/web/company/12/"
+      },
+      "part": {
+        "part_id": 301,
+        "name": "R 33R 0805",
+        "full_name": "R 33R 0805",
+        "ipn": "RES-0805-33R",
+        "description": "Resistor 33 ohm 1% 0805",
+        "active": true,
+        "web_url": "/web/part/301/"
+      },
+      "web_url": "/web/manufacturer-part/55/"
+    },
+    "same_manufacturer_part_number_under_other_manufacturers": [],
+    "digikey_supplier": {
+      "company_id": 9000,
+      "name": "DigiKey",
+      "description": "",
+      "website": "",
+      "is_manufacturer": false,
+      "is_supplier": true,
+      "active": true,
+      "web_url": null
+    },
+    "digikey_supplier_parts": [],
+    "unclear_digikey_suppliers": []
+  },
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": 1000,
+    "daily_remaining": 963,
+    "retry_after_seconds": null
+  }
+}
+```
+
+### `new_part`
+
+```json
+{
+  "outcome": "new_part",
+  "message": "InvenTree has no part for Stackpole Electronics Inc RMCF0805FT33R0: this is a new part.",
+  "label": "…",
+  "digikey": {
+    "verified": true,
+    "looked_up_by": "digikey_part_number",
+    "looked_up_value": "RMCF0805FT33R0CT-ND",
+    "explanation": "DigiKey part number \"RMCF0805FT33R0CT-ND\" is Stackpole Electronics Inc RMCF0805FT33R0, and the label MPN matches exactly.",
+    "label_sku_unknown_to_digikey": null,
+    "searched_manufacturer_part_number": null,
+    "searched_manufacturer_part_number_source": null,
+    "manual_mpn_entry_offered": false,
+    "product": {
+      "manufacturer_name": "Stackpole Electronics Inc",
+      "digikey_manufacturer_id": 738,
+      "manufacturer_part_number": "RMCF0805FT33R0",
+      "…": "…"
+    },
+    "matched_digikey_product_number": "RMCF0805FT33R0CT-ND",
+    "matched_package_type_name": "Cut Tape (CT)",
+    "candidates": [],
+    "exact_match_count": null,
+    "exact_match_manufacturer_names": [],
+    "candidate_list_may_be_incomplete": false
+  },
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": {
+    "resolution": "exact_name_match",
+    "company": {
+      "company_id": 12,
+      "name": "Stackpole Electronics Inc",
+      "…": "…"
+    },
+    "remembered_choice": null,
+    "options": [],
+    "new_manufacturer_allowed": true
+  },
+  "inventree": {
+    "matched_parts": [],
+    "chosen_part": null,
+    "same_manufacturer_part_number_under_other_manufacturers": [],
+    "digikey_supplier": {
+      "company_id": 9000,
+      "name": "DigiKey",
+      "…": "…"
+    },
+    "digikey_supplier_parts": [],
+    "unclear_digikey_suppliers": []
+  },
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": 1000,
+    "daily_remaining": 963,
+    "retry_after_seconds": null
+  }
+}
+```
+
+### `choose_manufacturer`
+
+InvenTree has "Stackpole" and "Vishay Dale", but no company named exactly "Stackpole Electronics Inc".
+
+```json
+{
+  "outcome": "choose_manufacturer",
+  "message": "No InvenTree manufacturer is named \"Stackpole Electronics Inc\" exactly. Pick the manufacturer, or choose a new one. Similar names are listed first; none was chosen.",
+  "label": "…",
+  "digikey": {
+    "verified": true,
+    "looked_up_by": "digikey_part_number",
+    "looked_up_value": "RMCF0805FT33R0CT-ND",
+    "explanation": "DigiKey part number \"RMCF0805FT33R0CT-ND\" is Stackpole Electronics Inc RMCF0805FT33R0, and the label MPN matches exactly.",
+    "label_sku_unknown_to_digikey": null,
+    "searched_manufacturer_part_number": null,
+    "searched_manufacturer_part_number_source": null,
+    "manual_mpn_entry_offered": false,
+    "product": {
+      "manufacturer_name": "Stackpole Electronics Inc",
+      "digikey_manufacturer_id": 738,
+      "manufacturer_part_number": "RMCF0805FT33R0",
+      "…": "…"
+    },
+    "matched_digikey_product_number": "RMCF0805FT33R0CT-ND",
+    "matched_package_type_name": "Cut Tape (CT)",
+    "candidates": [],
+    "exact_match_count": null,
+    "exact_match_manufacturer_names": [],
+    "candidate_list_may_be_incomplete": false
+  },
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": {
+    "resolution": "unresolved",
+    "company": null,
+    "remembered_choice": null,
+    "options": [
+      {
+        "company": {
+          "company_id": 14,
+          "name": "Stackpole",
+          "…": "…"
+        },
+        "similarity": 0.95,
+        "is_similar": true,
+        "is_exact_name_match": false
+      },
+      {
+        "company": {
+          "company_id": 15,
+          "name": "Vishay Dale",
+          "…": "…"
+        },
+        "similarity": 0.25,
+        "is_similar": false,
+        "is_exact_name_match": false
+      }
+    ],
+    "new_manufacturer_allowed": true
+  },
+  "inventree": {
+    "matched_parts": [],
+    "chosen_part": null,
+    "same_manufacturer_part_number_under_other_manufacturers": [],
+    "digikey_supplier": {
+      "company_id": 9000,
+      "name": "DigiKey",
+      "…": "…"
+    },
+    "digikey_supplier_parts": [],
+    "unclear_digikey_suppliers": []
+  },
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": 1000,
+    "daily_remaining": 963,
+    "retry_after_seconds": null
+  }
+}
+```
+
+The next request adds `"manufacturer_choice": {"company_id": 14}`, or `{"new_manufacturer": true}`.
+
+### Remembered choice applied (`new_part` with `matched_by_remembered_choice`)
+
+The same scan, after the user picked "Stackpole" for DigiKey manufacturer 738 once:
+
+```json
+{
+  "outcome": "new_part",
+  "message": "InvenTree has no part for Stackpole RMCF0805FT33R0: this is a new part.",
+  "label": "…",
+  "digikey": {
+    "verified": true,
+    "looked_up_by": "digikey_part_number",
+    "looked_up_value": "RMCF0805FT33R0CT-ND",
+    "explanation": "DigiKey part number \"RMCF0805FT33R0CT-ND\" is Stackpole Electronics Inc RMCF0805FT33R0, and the label MPN matches exactly.",
+    "label_sku_unknown_to_digikey": null,
+    "searched_manufacturer_part_number": null,
+    "searched_manufacturer_part_number_source": null,
+    "manual_mpn_entry_offered": false,
+    "product": {
+      "manufacturer_name": "Stackpole Electronics Inc",
+      "digikey_manufacturer_id": 738,
+      "manufacturer_part_number": "RMCF0805FT33R0",
+      "…": "…"
+    },
+    "matched_digikey_product_number": "RMCF0805FT33R0CT-ND",
+    "matched_package_type_name": "Cut Tape (CT)",
+    "candidates": [],
+    "exact_match_count": null,
+    "exact_match_manufacturer_names": [],
+    "candidate_list_may_be_incomplete": false
+  },
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": {
+    "resolution": "matched_by_remembered_choice",
+    "company": {
+      "company_id": 14,
+      "name": "Stackpole",
+      "…": "…"
+    },
+    "remembered_choice": {
+      "digikey_manufacturer_id": 738,
+      "digikey_manufacturer_name": "Stackpole Electronics Inc",
+      "company_id": 14,
+      "chosen_by_username": "receiver",
+      "chosen_at": "2026-11-28T09:00:00+00:00"
+    },
+    "options": [],
+    "new_manufacturer_allowed": true
+  },
+  "inventree": {
+    "matched_parts": [],
+    "chosen_part": null,
+    "same_manufacturer_part_number_under_other_manufacturers": [],
+    "digikey_supplier": {
+      "company_id": 9000,
+      "name": "DigiKey",
+      "…": "…"
+    },
+    "digikey_supplier_parts": [],
+    "unclear_digikey_suppliers": []
+  },
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": 1000,
+    "daily_remaining": 963,
+    "retry_after_seconds": null
+  }
+}
+```
+
+### `choose_existing_part`
+
+```json
+{
+  "outcome": "choose_existing_part",
+  "message": "2 InvenTree parts are Stackpole Electronics Inc RMCF0805FT33R0. Pick the one the stock goes to.",
+  "label": "…",
+  "digikey": {
+    "verified": true,
+    "looked_up_by": "digikey_part_number",
+    "looked_up_value": "RMCF0805FT33R0CT-ND",
+    "explanation": "DigiKey part number \"RMCF0805FT33R0CT-ND\" is Stackpole Electronics Inc RMCF0805FT33R0, and the label MPN matches exactly.",
+    "label_sku_unknown_to_digikey": null,
+    "searched_manufacturer_part_number": null,
+    "searched_manufacturer_part_number_source": null,
+    "manual_mpn_entry_offered": false,
+    "product": {
+      "manufacturer_name": "Stackpole Electronics Inc",
+      "digikey_manufacturer_id": 738,
+      "manufacturer_part_number": "RMCF0805FT33R0",
+      "…": "…"
+    },
+    "matched_digikey_product_number": "RMCF0805FT33R0CT-ND",
+    "matched_package_type_name": "Cut Tape (CT)",
+    "candidates": [],
+    "exact_match_count": null,
+    "exact_match_manufacturer_names": [],
+    "candidate_list_may_be_incomplete": false
+  },
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": {
+    "resolution": "exact_name_match",
+    "company": {
+      "company_id": 12,
+      "name": "Stackpole Electronics Inc",
+      "…": "…"
+    },
+    "remembered_choice": null,
+    "options": [],
+    "new_manufacturer_allowed": true
+  },
+  "inventree": {
+    "matched_parts": [
+      {
+        "manufacturer_part_id": 55,
+        "manufacturer_part_number": "RMCF0805FT33R0",
+        "manufacturer": {
+          "company_id": 12,
+          "name": "Stackpole Electronics Inc",
+          "…": "…"
+        },
+        "part": {
+          "part_id": 301,
+          "name": "R 33R 0805",
+          "…": "…"
+        },
+        "web_url": "/web/manufacturer-part/55/"
+      },
+      {
+        "manufacturer_part_id": 56,
+        "manufacturer_part_number": "RMCF0805FT33R0",
+        "manufacturer": {
+          "company_id": 12,
+          "name": "Stackpole Electronics Inc",
+          "…": "…"
+        },
+        "part": {
+          "part_id": 302,
+          "name": "R 33R 0805 (old)",
+          "…": "…"
+        },
+        "web_url": null
+      }
+    ],
+    "chosen_part": null,
+    "same_manufacturer_part_number_under_other_manufacturers": [],
+    "digikey_supplier": {
+      "company_id": 9000,
+      "name": "DigiKey",
+      "…": "…"
+    },
+    "digikey_supplier_parts": [],
+    "unclear_digikey_suppliers": []
+  },
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": 1000,
+    "daily_remaining": 963,
+    "retry_after_seconds": null
+  }
+}
+```
+
+The next request adds `"manufacturer_part_choice": 55`.
+
+### `inventree_conflict`
+
+The InvenTree DigiKey supplier part RMCF0805FT33R0CT-ND is linked to MPN RMCF0805FT33R1:
+
+```json
+{
+  "outcome": "inventree_conflict",
+  "message": "An InvenTree DigiKey supplier part disagrees with DigiKey. Manufacturer and MPN outrank the DigiKey part number, so receiving is blocked until the supplier part is corrected.",
+  "label": "…",
+  "digikey": {
+    "verified": true,
+    "looked_up_by": "digikey_part_number",
+    "looked_up_value": "RMCF0805FT33R0CT-ND",
+    "explanation": "DigiKey part number \"RMCF0805FT33R0CT-ND\" is Stackpole Electronics Inc RMCF0805FT33R0, and the label MPN matches exactly.",
+    "label_sku_unknown_to_digikey": null,
+    "searched_manufacturer_part_number": null,
+    "searched_manufacturer_part_number_source": null,
+    "manual_mpn_entry_offered": false,
+    "product": {
+      "manufacturer_name": "Stackpole Electronics Inc",
+      "digikey_manufacturer_id": 738,
+      "manufacturer_part_number": "RMCF0805FT33R0",
+      "…": "…"
+    },
+    "matched_digikey_product_number": "RMCF0805FT33R0CT-ND",
+    "matched_package_type_name": "Cut Tape (CT)",
+    "candidates": [],
+    "exact_match_count": null,
+    "exact_match_manufacturer_names": [],
+    "candidate_list_may_be_incomplete": false
+  },
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": {
+    "resolution": "unresolved",
+    "company": null,
+    "remembered_choice": null,
+    "options": [],
+    "new_manufacturer_allowed": true
+  },
+  "inventree": {
+    "matched_parts": [],
+    "chosen_part": null,
+    "same_manufacturer_part_number_under_other_manufacturers": [],
+    "digikey_supplier": {
+      "company_id": 9000,
+      "name": "DigiKey",
+      "…": "…"
+    },
+    "digikey_supplier_parts": [
+      {
+        "supplier_part_id": 88,
+        "sku": "RMCF0805FT33R0CT-ND",
+        "supplier": {
+          "company_id": 9000,
+          "name": "DigiKey",
+          "…": "…"
+        },
+        "part": {
+          "part_id": 303,
+          "name": "R 33R1",
+          "…": "…"
+        },
+        "manufacturer_part": {
+          "manufacturer_part_id": 57,
+          "manufacturer_part_number": "RMCF0805FT33R1",
+          "manufacturer": {
+            "company_id": 12,
+            "name": "Stackpole Electronics Inc",
+            "…": "…"
+          },
+          "part": {
+            "part_id": 303,
+            "name": "R 33R1",
+            "…": "…"
+          },
+          "web_url": null
+        },
+        "active": true,
+        "web_url": null
+      }
+    ],
+    "unclear_digikey_suppliers": []
+  },
+  "inventree_conflicts": [
+    {
+      "kind": "supplier_part_manufacturer_part_number_differs",
+      "supplier_part": {
+        "supplier_part_id": 88,
+        "sku": "RMCF0805FT33R0CT-ND",
+        "supplier": {
+          "company_id": 9000,
+          "name": "DigiKey",
+          "…": "…"
+        },
+        "part": {
+          "part_id": 303,
+          "name": "R 33R1",
+          "…": "…"
+        },
+        "manufacturer_part": {
+          "manufacturer_part_id": 57,
+          "manufacturer_part_number": "RMCF0805FT33R1",
+          "manufacturer": {
+            "company_id": 12,
+            "name": "Stackpole Electronics Inc",
+            "…": "…"
+          },
+          "part": {
+            "part_id": 303,
+            "name": "R 33R1",
+            "…": "…"
+          },
+          "web_url": null
+        },
+        "active": true,
+        "web_url": null
+      },
+      "inventree_manufacturer_name": "Stackpole Electronics Inc",
+      "inventree_manufacturer_part_number": "RMCF0805FT33R1",
+      "digikey_manufacturer_name": "Stackpole Electronics Inc",
+      "digikey_manufacturer_part_number": "RMCF0805FT33R0",
+      "message": "InvenTree supplier part \"RMCF0805FT33R0CT-ND\" is manufacturer part number \"RMCF0805FT33R1\" (Stackpole Electronics Inc), but DigiKey says \"RMCF0805FT33R0\" (Stackpole Electronics Inc)."
+    }
+  ],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": 1000,
+    "daily_remaining": 963,
+    "retry_after_seconds": null
+  }
+}
+```
+
+### `digikey_supplier_company_unclear`
+
+```json
+{
+  "outcome": "digikey_supplier_company_unclear",
+  "message": "2 supplier companies are named like DigiKey (DigiKey, Digi-Key Electronics). Choose the DigiKey supplier company in Admin Center > Plugins > BinGoblin.",
+  "label": "…",
+  "digikey": {
+    "verified": true,
+    "looked_up_by": "digikey_part_number",
+    "looked_up_value": "RMCF0805FT33R0CT-ND",
+    "explanation": "DigiKey part number \"RMCF0805FT33R0CT-ND\" is Stackpole Electronics Inc RMCF0805FT33R0, and the label MPN matches exactly.",
+    "label_sku_unknown_to_digikey": null,
+    "searched_manufacturer_part_number": null,
+    "searched_manufacturer_part_number_source": null,
+    "manual_mpn_entry_offered": false,
+    "product": {
+      "manufacturer_name": "Stackpole Electronics Inc",
+      "digikey_manufacturer_id": 738,
+      "manufacturer_part_number": "RMCF0805FT33R0",
+      "…": "…"
+    },
+    "matched_digikey_product_number": "RMCF0805FT33R0CT-ND",
+    "matched_package_type_name": "Cut Tape (CT)",
+    "candidates": [],
+    "exact_match_count": null,
+    "exact_match_manufacturer_names": [],
+    "candidate_list_may_be_incomplete": false
+  },
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": {
+    "resolution": "unresolved",
+    "company": null,
+    "remembered_choice": null,
+    "options": [],
+    "new_manufacturer_allowed": true
+  },
+  "inventree": {
+    "matched_parts": [],
+    "chosen_part": null,
+    "same_manufacturer_part_number_under_other_manufacturers": [],
+    "digikey_supplier": null,
+    "digikey_supplier_parts": [],
+    "unclear_digikey_suppliers": [
+      {
+        "company_id": 9000,
+        "name": "DigiKey",
+        "…": "…"
+      },
+      {
+        "company_id": 9001,
+        "name": "Digi-Key Electronics",
+        "…": "…"
+      }
+    ]
+  },
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": 1000,
+    "daily_remaining": 963,
+    "retry_after_seconds": null
+  }
+}
+```
+
+### `identity_conflict`
+
+The label says RMCF0805FT33R0, and DigiKey says its part number is RMCF0805FT33R1:
+
+```json
+{
+  "outcome": "identity_conflict",
+  "message": "The label and DigiKey disagree; resolve the conflicts by hand.",
+  "label": "…",
+  "digikey": {
+    "verified": false,
+    "looked_up_by": "digikey_part_number",
+    "looked_up_value": "RMCF0805FT33R0CT-ND",
+    "explanation": "The label and DigiKey disagree; resolve the conflicts by hand.",
+    "label_sku_unknown_to_digikey": null,
+    "searched_manufacturer_part_number": null,
+    "searched_manufacturer_part_number_source": null,
+    "manual_mpn_entry_offered": false,
+    "product": {
+      "manufacturer_name": "Stackpole Electronics Inc",
+      "digikey_manufacturer_id": 738,
+      "manufacturer_part_number": "RMCF0805FT33R1",
+      "…": "…"
+    },
+    "matched_digikey_product_number": null,
+    "matched_package_type_name": null,
+    "candidates": [],
+    "exact_match_count": null,
+    "exact_match_manufacturer_names": [],
+    "candidate_list_may_be_incomplete": false
+  },
+  "identity_conflicts": [
+    {
+      "kind": "manufacturer_part_number_differs",
+      "label_value": "RMCF0805FT33R0",
+      "digikey_values": [
+        "RMCF0805FT33R1"
+      ],
+      "message": "The label says manufacturer part number \"RMCF0805FT33R0\" but DigiKey has \"RMCF0805FT33R1\" (Stackpole Electronics Inc)."
+    }
+  ],
+  "lifecycle_notices": [],
+  "manufacturer": null,
+  "inventree": null,
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": null,
+    "daily_remaining": null,
+    "retry_after_seconds": null
+  }
+}
+```
+
+### `digikey_not_found`
+
+A hand-typed DigiKey part number that DigiKey does not know, with no MPN to fall back on:
+
+```json
+{
+  "outcome": "digikey_not_found",
+  "message": "DigiKey part number \"NOSUCHPART-XYZ123-ND\" not found. The label has no manufacturer part number to search for; type it from the bag.",
+  "label": "…",
+  "digikey": {
+    "verified": false,
+    "looked_up_by": "digikey_part_number",
+    "looked_up_value": "NOSUCHPART-XYZ123-ND",
+    "explanation": "DigiKey part number \"NOSUCHPART-XYZ123-ND\" not found. The label has no manufacturer part number to search for; type it from the bag.",
+    "label_sku_unknown_to_digikey": "NOSUCHPART-XYZ123-ND",
+    "searched_manufacturer_part_number": null,
+    "searched_manufacturer_part_number_source": null,
+    "manual_mpn_entry_offered": true,
+    "product": null,
+    "matched_digikey_product_number": null,
+    "matched_package_type_name": null,
+    "candidates": [],
+    "exact_match_count": null,
+    "exact_match_manufacturer_names": [],
+    "candidate_list_may_be_incomplete": false
+  },
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": null,
+  "inventree": null,
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": null
+}
+```
+
+The next request adds `"typed_manufacturer_part_number": "<what the user typed>"`. When the label itself carries an MPN, the plugin searches it before asking. If that search verifies the part, `label_sku_unknown_to_digikey` is set and `notices` names the current DigiKey part numbers.
+
+### `choose_digikey_candidate`
+
+```json
+{
+  "outcome": "choose_digikey_candidate",
+  "message": "2 DigiKey product(s) have manufacturer part number \"BAT54\"; none was chosen. Pick the one on the bag.",
+  "label": "…",
+  "digikey": {
+    "verified": false,
+    "looked_up_by": "manufacturer_part_number",
+    "looked_up_value": "BAT54",
+    "explanation": "2 DigiKey product(s) have manufacturer part number \"BAT54\"; none was chosen. Pick the one on the bag.",
+    "label_sku_unknown_to_digikey": "NOSUCHPART-XYZ123-ND",
+    "searched_manufacturer_part_number": "BAT54",
+    "searched_manufacturer_part_number_source": "typed_by_user",
+    "manual_mpn_entry_offered": false,
+    "product": null,
+    "matched_digikey_product_number": null,
+    "matched_package_type_name": null,
+    "candidates": [
+      {
+        "candidate_key": "4878|BAT54|4878-BAT54TR-ND|4878-BAT54CT-ND|4878-BAT54DKR-ND",
+        "manufacturer_name": "Diotec Semiconductor",
+        "digikey_manufacturer_id": 4878,
+        "manufacturer_part_number": "BAT54",
+        "digikey_product_numbers": [
+          {
+            "digikey_product_number": "4878-BAT54TR-ND",
+            "package_type_name": "Tape & Reel (TR)"
+          },
+          {
+            "digikey_product_number": "4878-BAT54CT-ND",
+            "package_type_name": "Cut Tape (CT)"
+          },
+          {
+            "digikey_product_number": "4878-BAT54DKR-ND",
+            "package_type_name": "Digi-Reel®"
+          }
+        ],
+        "…": "…"
+      },
+      {
+        "candidate_key": "1655|BAT54|1655-BAT54TR-ND|1655-BAT54CT-ND|1655-BAT54DKR-ND",
+        "manufacturer_name": "SMC Diode Solutions",
+        "digikey_manufacturer_id": 1655,
+        "manufacturer_part_number": "BAT54",
+        "digikey_product_numbers": [
+          {
+            "digikey_product_number": "1655-BAT54TR-ND",
+            "package_type_name": "Tape & Reel (TR)"
+          },
+          {
+            "digikey_product_number": "1655-BAT54CT-ND",
+            "package_type_name": "Cut Tape (CT)"
+          },
+          {
+            "digikey_product_number": "1655-BAT54DKR-ND",
+            "package_type_name": "Digi-Reel®"
+          }
+        ],
+        "…": "…"
+      }
+    ],
+    "exact_match_count": 2,
+    "exact_match_manufacturer_names": [
+      "Diotec Semiconductor",
+      "SMC Diode Solutions"
+    ],
+    "candidate_list_may_be_incomplete": false
+  },
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": null,
+  "inventree": null,
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": null,
+    "daily_remaining": null,
+    "retry_after_seconds": null
+  }
+}
+```
+
+The next request repeats everything and adds `"digikey_candidate_key": "<the picked key>"`.
+
+### `too_many_matches`
+
+```json
+{
+  "outcome": "too_many_matches",
+  "message": "Too many matches: 6 DigiKey products have manufacturer part number \"BAT54\". Narrow them down by manufacturer name to at most 5.",
+  "label": "…",
+  "digikey": {
+    "verified": false,
+    "looked_up_by": "manufacturer_part_number",
+    "looked_up_value": "BAT54",
+    "explanation": "Too many matches: 6 DigiKey products have manufacturer part number \"BAT54\". Narrow them down by manufacturer name to at most 5.",
+    "label_sku_unknown_to_digikey": "NOSUCHPART-XYZ123-ND",
+    "searched_manufacturer_part_number": "BAT54",
+    "searched_manufacturer_part_number_source": "typed_by_user",
+    "manual_mpn_entry_offered": false,
+    "product": null,
+    "matched_digikey_product_number": null,
+    "matched_package_type_name": null,
+    "candidates": [],
+    "exact_match_count": 6,
+    "exact_match_manufacturer_names": [
+      "Diotec Semiconductor",
+      "SMC Diode Solutions",
+      "Good-Ark Semiconductor",
+      "Huixin",
+      "GOODWORK"
+    ],
+    "candidate_list_may_be_incomplete": true
+  },
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": null,
+  "inventree": null,
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": 1000,
+    "daily_remaining": 959,
+    "retry_after_seconds": null
+  }
+}
+```
+
+The next request adds `"narrow_by_manufacturer_name": "diotec"`. That gives `choose_digikey_candidate` with the two Diotec products.
+
+### `refused_garbled_scan`
+
+```json
+{
+  "outcome": "refused_garbled_scan",
+  "message": "The scan is garbled, so nothing from it is looked up. Rescan the label.",
+  "label": "…",
+  "digikey": null,
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": null,
+  "inventree": null,
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": null
+}
+```
+
+`nothing_to_look_up` and `supplier_not_supported` have the same shape.
+
+### `supplier_not_supported`
+
+```json
+{
+  "outcome": "supplier_not_supported",
+  "message": "Mouser lookups are not supported yet; only DigiKey parts are identified.",
+  "label": "…",
+  "digikey": null,
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": null,
+  "inventree": null,
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": null
+}
+```
+
+### `credentials_not_set`
+
+```json
+{
+  "outcome": "credentials_not_set",
+  "message": "DigiKey API credentials are not set — add them in Admin Center > Plugins > BinGoblin",
+  "label": "…",
+  "digikey": null,
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": null,
+  "inventree": null,
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": null,
+  "rate_limit": null
+}
+```
+
+### `digikey_rate_limited`
+
+```json
+{
+  "outcome": "digikey_rate_limited",
+  "message": "DigiKey's request limit is reached. Wait and scan again. DigiKey asks to wait 3600 s.",
+  "label": "…",
+  "digikey": null,
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": null,
+  "inventree": null,
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": {
+    "error_type": "DigiKeyRateLimitedError",
+    "error_text": "DigiKey product details for \"RMCF0805FT33R0CT-ND\" failed with HTTP 429 (Daily limit exceeded); retry after 3600 s.",
+    "http_status": 429,
+    "request_id": null,
+    "retry_after_seconds": 3600
+  },
+  "rate_limit": {
+    "burst_limit_per_minute": null,
+    "burst_remaining": null,
+    "daily_limit": 1000,
+    "daily_remaining": 0,
+    "retry_after_seconds": 3600
+  }
+}
+```
+
+### `digikey_authentication_failed`
+
+```json
+{
+  "outcome": "digikey_authentication_failed",
+  "message": "DigiKey refused the plugin's credentials. Check the DigiKey client ID and secret in Admin Center > Plugins > BinGoblin, and that the DigiKey app is subscribed to Product Information v4.",
+  "label": "…",
+  "digikey": null,
+  "identity_conflicts": [],
+  "lifecycle_notices": [],
+  "manufacturer": null,
+  "inventree": null,
+  "inventree_conflicts": [],
+  "notices": [],
+  "rejected_choices": [],
+  "digikey_error": {
+    "error_type": "DigiKeyAuthenticationError",
+    "error_text": "DigiKey token request failed with HTTP 401 (Invalid client).",
+    "http_status": 401,
+    "request_id": null,
+    "retry_after_seconds": null
+  },
+  "rate_limit": null
+}
+```
+
+`digikey_unreachable`, `digikey_server_error`, `digikey_request_rejected` and `digikey_malformed_response` have the same shape. Only `digikey_error` and `message` change.
+
+## Remembered manufacturer choices
+
+When the user picks an existing manufacturer (`manufacturer_choice.company_id`) for a DigiKey manufacturer that has no exact-name match, the plugin remembers the choice under DigiKey's manufacturer ID. The DigiKey name is not used as the key. The choice is stored once the scan reaches `new_part`, `add_stock_to_existing_part` or `choose_existing_part`. It is not stored when the scan ends in a conflict.
+
+- Later scans with that DigiKey manufacturer ID use the company without asking. `manufacturer.resolution` is then `matched_by_remembered_choice`, and `manufacturer.remembered_choice` says which DigiKey name was seen.
+- An exact name match always wins over a remembered choice.
+- If several companies have the exact name, the user picks every time and nothing is remembered.
+- While a choice is remembered, a different `manufacturer_choice` is rejected (`rejected_choices`). To change the choice, delete it first.
+- A choice whose company was deleted, or is no longer a manufacturer, is deleted at the next scan. `notices` says so, and the user is asked again.
+- A "new manufacturer" choice is not remembered by identify. Receive records it after creating the company, through `remember_choice_for_created_manufacturer` in `receiving/inventree_matching.py`.
+
+The choices are stored in the plugin's own configuration row (`PluginConfig.metadata["remembered_manufacturer_choices"]`). They survive restarts and plugin reloads, and they are uninstalled with the plugin's configuration. InvenTree's Django admin hides plugin metadata, so the list endpoint is the way to see them.
+
+### `GET /plugin/bingoblin/remembered-manufacturers/`
+
+```json
+{
+  "remembered_manufacturer_choices": [
+    {
+      "digikey_manufacturer_id": 738,
+      "digikey_manufacturer_name": "Stackpole Electronics Inc",
+      "company_id": 14,
+      "chosen_by_username": "receiver",
+      "chosen_at": "2026-11-28T09:00:00+00:00",
+      "company": {"company_id": 14, "name": "Stackpole", "description": "", "website": "", "is_manufacturer": true, "is_supplier": false, "active": true, "web_url": "/web/company/14/"},
+      "company_is_usable_manufacturer": true
+    }
+  ]
+}
+```
+
+The list is sorted by `digikey_manufacturer_id`. `company` is null when the company was deleted. `company_is_usable_manufacturer` is false when the next scan would drop the choice.
+
+### `DELETE /plugin/bingoblin/remembered-manufacturers/738/`
+
+The response is 204 with no body. It is 404 with `{"error": "No manufacturer choice is remembered for DigiKey manufacturer id 738."}` when there is nothing to delete.
+
+## Settings and the DigiKey supplier company
+
+The settings are in Admin Center > Plugins > BinGoblin.
+
+| Setting | Meaning |
+|---|---|
+| `DIGIKEY_CLIENT_ID`, `DIGIKEY_CLIENT_SECRET` | The DigiKey API app credentials. They are protected, so the settings API shows `***`. The plugin uses one client per server process and reuses its token. Changing either setting takes effect at the next scan. |
+| `DIGIKEY_SUPPLIER_COMPANY` | The InvenTree supplier company that is DigiKey. When it is empty, the plugin uses the only supplier whose name, ignoring case and punctuation, contains "digikey". If there are several, the result is `digikey_supplier_company_unclear`. If there are none, the supplier part check is skipped and a notice says so. |
+
+Lookups use DigiKey US, English and USD, with no account ID.

@@ -25,13 +25,13 @@ export default defineConfig({
       input: ['./src/ReceivePage.tsx'],
       output: [
         {
-          dir: '../inventree_scan_import/static',
+          dir: '../bingoblin/static',
           entryFileNames: '[name].js',
           assetFileNames: 'assets/[name].[ext]',
           globals: librariesProvidedByInvenTree,
         },
         {
-          dir: '../inventree_scan_import/static',
+          dir: '../bingoblin/static',
           entryFileNames: '[name]-[hash].js',
           assetFileNames: 'assets/[name].[ext]',
           globals: librariesProvidedByInvenTree,

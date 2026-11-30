@@ -15,15 +15,47 @@ import {
   UnstyledButton,
 } from '@mantine/core';
 import type { InvenTreePluginContext } from '@inventreedb/ui';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { IdentifyResultView, type IdentifyResultActions } from './IdentifyResultView';
+import {
+  ReceiveAnswerNotice,
+  ReceivedDetails,
+  ReceivedLinks,
+  ReceivePlanPanel,
+  type ReceivePlanActions,
+  PICKER_OPTIONS_SHOWN_AT_ONCE,
+  stockLocationOptions,
+} from './ReceivePlanPanel';
+import { RememberedCategoriesTab } from './RememberedCategoriesTab';
 import { RememberedManufacturersTab } from './RememberedManufacturersTab';
 import { ScannerSetupTab } from './ScannerSetupTab';
 import { identifyRequestBody } from './identifyAnswers';
 import { IDENTIFY_ENDPOINT, type IdentifyAnswers, rememberedManufacturerEndpoint } from './identifyEndpoint';
 import { isOutcomeAQuestion, scanAttemptSummary } from './identifyOutcomePresentation';
 import { attachKeyboardWedgeCapture, isEditableElement, withControlCharactersVisible } from './keyboardWedgeCapture';
+import {
+  PART_CATEGORIES_ENDPOINT,
+  type PartCategoryListing,
+  RECEIVE_ENDPOINT,
+  STOCK_LOCATIONS_ENDPOINT,
+  type StockLocationListing,
+} from './receiveEndpoint';
+import { type PickerListings, listingById, receiveDecision } from './receiveForm';
+import { newReceiveId } from './receiveId';
+import { receivedLinks } from './receiveOutcomePresentation';
+import {
+  attemptCanQueueReceive,
+  attemptsWithReceiveAnswered,
+  attemptsWithReceiveFormChanged,
+  attemptsWithReceiveQueued,
+  attemptsWithReceiveRequestFailed,
+  attemptsWithReceiveStarted,
+  currentReceiveResponse,
+  oldestAttemptAwaitingReceive,
+  previousReceiptsToConfirm,
+  receiveOfAttempt,
+} from './receiveQueue';
 import {
   SCAN_ENDPOINT,
   type ScanRequestBody,
@@ -45,11 +77,19 @@ import {
 } from './scanQueue';
 import { ScannerBurstDetector, divertScannerBurstToScanInput } from './scannerBurstDiversion';
 import { NETUM_C750_SETUP_PROFILE } from './scannerSetupProfiles';
+import { sessionSummary, sessionSummaryText } from './sessionSummary';
+import {
+  browserLocalStorage,
+  readRememberedStockLocationId,
+  usableStockLocationId,
+  writeRememberedStockLocationId,
+} from './stockLocationMemory';
 
 const SUPPLIER_CHOICES = ['DigiKey', 'Mouser', 'LCSC'];
 const RECEIVE_TAB = 'receive';
 const SCANNER_SETUP_TAB = 'scanner-setup';
 const REMEMBERED_MANUFACTURERS_TAB = 'remembered-manufacturers';
+const REMEMBERED_CATEGORIES_TAB = 'remembered-categories';
 
 const BARCODE_FORMAT_DESCRIPTIONS: Record<string, string> = {
   iso15434: '2D label',
@@ -180,72 +220,177 @@ function ScanDecodeView({ attempt }: { attempt: ScanAttempt }) {
   return <DecodedLabelCard label={attempt.label!} typedText={attempt.typedText} />;
 }
 
-/** Expanded unless the user folded it: the newest scan, and any scan whose lookup waits for an answer. */
+/**
+ * Expanded unless the user folded it: the newest scan, any scan whose lookup waits for an answer, and any bag that
+ * waits for its Receive click. A received bag folds to its one line.
+ */
 function isExpandedByDefault(attempt: ScanAttempt, isNewest: boolean): boolean {
-  if (isNewest) return true;
+  const receive = receiveOfAttempt(attempt);
+  if (receive.status === 'received') return false;
+  if (isNewest || receive.status !== 'editing') return true;
   const response = attempt.lookup?.response;
-  return response ? isOutcomeAQuestion(response.outcome) : false;
+  if (!response) return false;
+  return isOutcomeAQuestion(response.outcome) || !!response.receive_plan;
 }
+
+/** What every card's receive panel needs from the page: its location, the picker listings, and the scan input. */
+type ReceiveContext = {
+  pageLocationId: number | null;
+  locations: StockLocationListing[] | null;
+  categories: PartCategoryListing[] | null;
+  listings: PickerListings;
+  focusScanInput: () => void;
+};
 
 function ScanAttemptCard({
   attempt,
   isExpanded,
   toggleExpanded,
   actions,
+  receiveActions,
+  receiveContext,
 }: {
   attempt: ScanAttempt;
   isExpanded: boolean;
   toggleExpanded: () => void;
   actions: IdentifyResultActions;
+  receiveActions: ReceivePlanActions;
+  receiveContext: ReceiveContext;
 }) {
   const summary = scanAttemptSummary(attempt);
   const lookup = attempt.lookup;
+  const receive = receiveOfAttempt(attempt);
+  const receivedResponse = receive.status === 'received' ? receive.lastResponse : null;
+  const links = receivedResponse ? receivedLinks(receivedResponse) : null;
+  const identify = lookup?.response ?? null;
+  const plan = identify?.receive_plan ?? null;
+  const lookupInProgress = !!lookup && lookup.status !== 'settled';
   return (
     <Paper
       withBorder
       p='xs'
+      bg={receivedResponse ? 'var(--mantine-color-green-light)' : undefined}
       data-scan-attempt={attempt.attemptId}
       data-scan-summary-badge={summary.badge}
       data-scan-expanded={isExpanded ? 'true' : 'false'}
       data-lookup-outcome={lookup?.response?.outcome ?? ''}
-      data-lookup-busy={lookup && lookup.status !== 'settled' ? 'true' : 'false'}
+      data-lookup-busy={lookupInProgress ? 'true' : 'false'}
+      data-receive-status={receive.status}
+      data-receive-outcome={receive.lastResponse?.outcome ?? ''}
+      data-received-stock-item={receivedResponse?.stock_item?.stock_item_id ?? ''}
     >
-      <UnstyledButton
-        onClick={toggleExpanded}
-        onMouseDown={(event) => event.preventDefault()}
-        tabIndex={-1}
-        w='100%'
-        data-scan-summary-line='true'
-      >
-        <Group gap='sm' wrap='nowrap'>
-          <Text size='sm' c='dimmed' w={28}>
-            #{attempt.attemptId}
-          </Text>
-          <Badge color={summary.color} variant='light' miw={110}>
-            {summary.badge}
-          </Badge>
-          <Text size='sm' truncate='end' style={{ flex: 1 }}>
-            {withControlCharactersVisible(summary.text)}
-          </Text>
-          <Text size='xs' c='dimmed'>
-            {isExpanded ? 'hide' : 'show'}
-          </Text>
-        </Group>
-      </UnstyledButton>
+      <Group gap='sm' wrap='nowrap'>
+        <UnstyledButton
+          onClick={toggleExpanded}
+          onMouseDown={(event) => event.preventDefault()}
+          tabIndex={-1}
+          style={{ flex: 1, minWidth: 0 }}
+          data-scan-summary-line='true'
+        >
+          <Group gap='sm' wrap='nowrap'>
+            <Text size='sm' c='dimmed' w={28}>
+              #{attempt.attemptId}
+            </Text>
+            <Badge color={summary.color} variant='light' miw={110}>
+              {summary.badge}
+            </Badge>
+            <Text size='sm' truncate='end' style={{ flex: 1 }}>
+              {withControlCharactersVisible(summary.text)}
+            </Text>
+            <Text size='xs' c='dimmed'>
+              {isExpanded ? 'hide' : 'show'}
+            </Text>
+          </Group>
+        </UnstyledButton>
+        {links && <ReceivedLinks stockItemUrl={links.stockItemUrl} partUrl={links.partUrl} />}
+      </Group>
       {isExpanded && (
         <Stack gap='sm' mt='sm'>
+          {receivedResponse && <ReceivedDetails response={receivedResponse} />}
           {lookup && (
             <IdentifyResultView
               response={lookup.response}
-              lookupInProgress={lookup.status !== 'settled'}
+              lookupInProgress={lookupInProgress}
               requestErrorMessage={lookup.requestErrorMessage}
               actions={actions}
+              receiveNotice={
+                <ReceiveAnswerNotice
+                  response={currentReceiveResponse(attempt)}
+                  requestErrorMessage={receive.requestErrorMessage}
+                />
+              }
+              receivePanel={
+                identify && plan && !receivedResponse ? (
+                  <ReceivePlanPanel
+                    identify={identify}
+                    plan={plan}
+                    receive={receive}
+                    previousReceipts={previousReceiptsToConfirm(attempt)}
+                    pageLocationId={receiveContext.pageLocationId}
+                    locations={receiveContext.locations}
+                    categories={receiveContext.categories}
+                    listings={receiveContext.listings}
+                    lookupInProgress={lookupInProgress}
+                    actions={receiveActions}
+                    afterPick={receiveContext.focusScanInput}
+                  />
+                ) : null
+              }
             />
           )}
           <ScanDecodeView attempt={attempt} />
         </Stack>
       )}
     </Paper>
+  );
+}
+
+/** Decision 3: one location for the page, kept in this browser; Receive is disabled while there is none. */
+function StockLocationBar({
+  locations,
+  storedLocationId,
+  pageLocationId,
+  pickerErrorMessage,
+  chooseLocation,
+}: {
+  locations: StockLocationListing[] | null;
+  storedLocationId: number | null;
+  pageLocationId: number | null;
+  pickerErrorMessage: string | null;
+  chooseLocation: (locationId: number | null) => void;
+}) {
+  const storedLocationUnusable = storedLocationId !== null && pageLocationId === null;
+  return (
+    <Stack gap={4} data-page-location-bar='true' data-page-location-id={pageLocationId ?? ''}>
+      <Select
+        label='Receive into stock location'
+        placeholder={locations === null ? 'Loading stock locations…' : 'Search stock locations'}
+        data={stockLocationOptions(locations)}
+        value={pageLocationId === null ? null : String(pageLocationId)}
+        onChange={(value) => chooseLocation(value === null || value === '' ? null : Number(value))}
+        searchable
+        clearable
+        limit={PICKER_OPTIONS_SHOWN_AT_ONCE}
+        nothingFoundMessage='No location matches'
+        autoComplete='off'
+        spellCheck={false}
+        data-page-location-input='true'
+      />
+      {pageLocationId === null && (
+        <Alert color='yellow' variant='light' p='xs' data-page-location-missing='true'>
+          <Text size='sm'>
+            {storedLocationUnusable
+              ? 'The stock location remembered in this browser no longer exists or is structural. Choose one; Receive stays disabled until then.'
+              : 'No stock location chosen. Choose one; Receive stays disabled until then (a card can also choose its own).'}
+          </Text>
+        </Alert>
+      )}
+      {pickerErrorMessage && (
+        <Alert color='red' variant='light' p='xs' title='Could not load the stock locations or categories'>
+          <Text size='sm'>{pickerErrorMessage}</Text>
+        </Alert>
+      )}
+    </Stack>
   );
 }
 
@@ -258,6 +403,21 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
   const [manualSku, setManualSku] = useState('');
   const decodeRequestInFlight = useRef(false);
   const identifyRequestInFlight = useRef(false);
+  const receiveRequestInFlight = useRef(false);
+  const [storedLocationId, setStoredLocationId] = useState<number | null>(() =>
+    readRememberedStockLocationId(browserLocalStorage()),
+  );
+  const [locations, setLocations] = useState<StockLocationListing[] | null>(null);
+  const [categories, setCategories] = useState<PartCategoryListing[] | null>(null);
+  const [pickerErrorMessage, setPickerErrorMessage] = useState<string | null>(null);
+  const pageLocationId = usableStockLocationId(storedLocationId, locations);
+  const listings: PickerListings = useMemo(
+    () => ({
+      locationsById: listingById(locations, (location) => location.location_id),
+      categoriesById: listingById(categories, (category) => category.category_id),
+    }),
+    [locations, categories],
+  );
 
   const focusScanInput = useCallback(() => scanInputRef.current?.focus(), []);
 
@@ -306,6 +466,52 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
         );
       });
   }, [attempts, context.api]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    const reportPickerFailure = (error: any) => setPickerErrorMessage(errorMessageFromFailedRequest(error));
+    setPickerErrorMessage(null);
+    context.api
+      .get(STOCK_LOCATIONS_ENDPOINT)
+      .then((response: any) => setLocations(response.data.locations))
+      .catch(reportPickerFailure);
+    context.api
+      .get(PART_CATEGORIES_ENDPOINT)
+      .then((response: any) => setCategories(response.data.categories))
+      .catch(reportPickerFailure);
+  }, [context.api, isActive]);
+
+  useEffect(() => {
+    if (receiveRequestInFlight.current) return;
+    const oldestQueued = oldestAttemptAwaitingReceive(attempts);
+    const bodyToSend = oldestQueued?.receive?.bodyToSend;
+    if (!oldestQueued?.receive || !bodyToSend) return;
+    const { attemptId } = oldestQueued;
+    const { requestNumber } = oldestQueued.receive;
+    receiveRequestInFlight.current = true;
+    setAttempts((previous) => attemptsWithReceiveStarted(previous, attemptId, requestNumber));
+    context.api
+      .post(RECEIVE_ENDPOINT, bodyToSend)
+      .then((response: any) => {
+        receiveRequestInFlight.current = false;
+        if (response.data?.outcome === 'received') {
+          setExpandedOverrides(({ [attemptId]: _foldedNow, ...others }) => others);
+        }
+        setAttempts((previous) => attemptsWithReceiveAnswered(previous, attemptId, requestNumber, response.data));
+      })
+      .catch((error: any) => {
+        receiveRequestInFlight.current = false;
+        setAttempts((previous) =>
+          attemptsWithReceiveRequestFailed(previous, attemptId, requestNumber, errorMessageFromFailedRequest(error)),
+        );
+      });
+  }, [attempts, context.api]);
+
+  const chooseLocation = (locationId: number | null) => {
+    setStoredLocationId(locationId);
+    writeRememberedStockLocationId(browserLocalStorage(), locationId);
+    focusScanInput();
+  };
 
   useEffect(() => {
     if (!isActive) return;
@@ -381,6 +587,34 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     },
   });
 
+  const receiveActionsForAttempt = (attemptId: number): ReceivePlanActions => ({
+    changeForm: (formChange) => setAttempts((previous) => attemptsWithReceiveFormChanged(previous, attemptId, formChange)),
+    pickVariant: (digikeyProductNumber) => {
+      setAttempts((previous) =>
+        attemptsWithAnswerQueued(previous, attemptId, { digikey_variant_product_number: digikeyProductNumber }),
+      );
+      focusScanInput();
+    },
+    receive: (receiveDuplicateAnyway) => {
+      setAttempts((previous) => {
+        const attempt = previous.find((each) => each.attemptId === attemptId);
+        const plan = attempt?.lookup?.response?.receive_plan;
+        if (!attempt?.lookup || !plan || !attemptCanQueueReceive(attempt)) return previous;
+        const decision = receiveDecision(
+          { plan, form: receiveOfAttempt(attempt).form, pageLocationId, listings },
+          attempt.requestBody,
+          attempt.lookup.settledAnswers,
+          receiveDuplicateAnyway,
+        );
+        return decision.body ? attemptsWithReceiveQueued(previous, attemptId, decision.body, newReceiveId()) : previous;
+      });
+      focusScanInput();
+    },
+  });
+
+  const receiveContext: ReceiveContext = { pageLocationId, locations, categories, listings, focusScanInput };
+  const summaryOfSession = sessionSummary(attempts);
+
   const toggleExpanded = (attemptId: number, currentlyExpanded: boolean) => {
     setExpandedOverrides((previous) => ({ ...previous, [attemptId]: !currentlyExpanded }));
     focusScanInput();
@@ -388,6 +622,13 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
 
   return (
     <Stack gap='md' pt='md'>
+      <StockLocationBar
+        locations={locations}
+        storedLocationId={storedLocationId}
+        pageLocationId={pageLocationId}
+        pickerErrorMessage={pickerErrorMessage}
+        chooseLocation={chooseLocation}
+      />
       <TextInput
         ref={scanInputRef}
         size='xl'
@@ -431,11 +672,19 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
       </Group>
       {attempts.length > 0 && (
         <Stack gap='xs'>
-          {attempts.length > 1 && (
-            <Title order={5}>
-              Scans this session ({attempts.length})
-            </Title>
-          )}
+          <Group justify='space-between' align='baseline'>
+            {attempts.length > 1 ? <Title order={5}>Scans this session ({attempts.length})</Title> : <span />}
+            <Text
+              size='sm'
+              c='dimmed'
+              data-session-summary='true'
+              data-session-received={summaryOfSession.received}
+              data-session-waiting={summaryOfSession.waiting}
+              data-session-blocked={summaryOfSession.blocked}
+            >
+              {sessionSummaryText(summaryOfSession)}
+            </Text>
+          </Group>
           {attempts.map((attempt, index) => {
             const isExpanded = expandedOverrides[attempt.attemptId] ?? isExpandedByDefault(attempt, index === 0);
             return (
@@ -445,6 +694,8 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
                 isExpanded={isExpanded}
                 toggleExpanded={() => toggleExpanded(attempt.attemptId, isExpanded)}
                 actions={actionsForAttempt(attempt.attemptId)}
+                receiveActions={receiveActionsForAttempt(attempt.attemptId)}
+                receiveContext={receiveContext}
               />
             );
           })}
@@ -464,6 +715,7 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
           <Tabs.Tab value={RECEIVE_TAB}>Receive</Tabs.Tab>
           <Tabs.Tab value={SCANNER_SETUP_TAB}>Scanner setup</Tabs.Tab>
           <Tabs.Tab value={REMEMBERED_MANUFACTURERS_TAB}>Remembered manufacturers</Tabs.Tab>
+          <Tabs.Tab value={REMEMBERED_CATEGORIES_TAB}>Remembered categories</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value={RECEIVE_TAB}>
           <ReceiveTab context={context} isActive={activeTab === RECEIVE_TAB} />
@@ -477,6 +729,9 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
         </Tabs.Panel>
         <Tabs.Panel value={REMEMBERED_MANUFACTURERS_TAB}>
           <RememberedManufacturersTab context={context} isActive={activeTab === REMEMBERED_MANUFACTURERS_TAB} />
+        </Tabs.Panel>
+        <Tabs.Panel value={REMEMBERED_CATEGORIES_TAB}>
+          <RememberedCategoriesTab context={context} isActive={activeTab === REMEMBERED_CATEGORIES_TAB} />
         </Tabs.Panel>
       </Tabs>
     </Stack>

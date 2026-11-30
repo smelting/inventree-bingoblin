@@ -34,7 +34,7 @@ def logged_in_storage_state(browser, inventree_server_url) -> dict:
             context.new_page(),
             inventree_server_url,
             os.environ.get('BROWSER_TEST_ADMIN_USERNAME', 'admin'),
-            os.environ.get('BROWSER_TEST_ADMIN_PASSWORD', 'scan-import-e2e-throwaway'),
+            os.environ.get('BROWSER_TEST_ADMIN_PASSWORD', 'bingoblin-e2e-throwaway'),
         )
         return context.storage_state()
     finally:
@@ -54,7 +54,7 @@ def inventree_rest_api(inventree_server_url) -> InvenTreeRestApi:
     return InvenTreeRestApi(
         inventree_server_url,
         os.environ.get('BROWSER_TEST_ADMIN_USERNAME', 'admin'),
-        os.environ.get('BROWSER_TEST_ADMIN_PASSWORD', 'scan-import-e2e-throwaway'),
+        os.environ.get('BROWSER_TEST_ADMIN_PASSWORD', 'bingoblin-e2e-throwaway'),
     )
 
 

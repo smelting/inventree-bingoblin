@@ -1,5 +1,5 @@
 """A fake DigiKey Product Information v4 for the browser-test InvenTree server, answering from the recorded responses
-in inventree_scan_import/tests/digikey_api_responses/, so no browser test ever reaches the live DigiKey API.
+in bingoblin/tests/digikey_api_responses/, so no browser test ever reaches the live DigiKey API.
 
 install_fake_digikey_into_requests() replaces requests.Session.request in the server process. Requests to a DigiKey
 API host are answered here; every other host goes to the real requests. It is installed only by
@@ -21,7 +21,7 @@ import requests
 from requests.structures import CaseInsensitiveDict
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
-RECORDED_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'inventree_scan_import' / 'tests' / 'digikey_api_responses'
+RECORDED_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'bingoblin' / 'tests' / 'digikey_api_responses'
 DIGIKEY_API_HOSTS = frozenset({'api.digikey.com', 'sandbox-api.digikey.com'})
 TOKEN_PATH = '/v1/oauth2/token'
 PRODUCT_DETAILS_PATH_PREFIX = '/products/v4/search/'

@@ -6,7 +6,7 @@ import pytest
 from fake_digikey_api import SKU_ANSWERED_WITH_SERVER_ERROR
 from keystroke_scripts import SeparatorMode, keystrokes_typed_by_hand, keystrokes_typing_barcode
 
-from inventree_scan_import.tests import barcode_payloads
+from bingoblin.tests import barcode_payloads
 
 GS, RS, EOT = '\x1d', '\x1e', '\x04'
 DIGIKEY_MANUFACTURER_NAME = 'Stackpole Electronics Inc'
@@ -62,13 +62,22 @@ def test_verified_part_with_an_exact_manufacturer_name_is_a_new_part(receive_pag
     result = receive_page.wait_for_outcome(1, 'new_part')
     assert result.locator('[data-digikey-identity="verified"]').is_visible()
     assert result.locator('[data-manufacturer-resolution="exact_name_match"]').is_visible()
-    assert 'Creating the part comes in milestone 3' in result.inner_text()
+    card = receive_page.scan_card(1)
+    assert card.locator('[data-receive-panel="new_part"] [data-receive-plan="new_part"]').is_visible()
+    assert card.locator('[data-receive-plan-row="part"][data-will-create="true"]').is_visible()
+    plan = receive_page.identify_exchanges[0].response_body['receive_plan']
+    assert plan['proposed_part']['name'] == 'RMCF0805FT33R0'
+    assert plan['manufacturer']['will_create'] is False
     assert result.locator('[data-digikey-rate-limit]').inner_text().startswith('DigiKey requests left: ')
     assert receive_page.identify_exchanges[0].request_body == {'barcode': RMCF_33R0_SCAN}
 
 
 @pytest.mark.usefixtures('fake_digikey_credentials')
-def test_part_already_in_inventree_gets_its_stock_added_and_the_finished_card_folds_away(receive_page, clean_catalog):
+def test_part_already_in_inventree_gets_its_stock_added_and_its_card_stays_open_until_received(
+    receive_page, clean_catalog
+):
+    """An identified card waits for Receive (milestone 3) and so stays unfolded under newer scans; a card folds
+    away once received (test_receive_page_receive.py)."""
     manufacturer = clean_catalog.create_company(DIGIKEY_MANUFACTURER_NAME)
     part = clean_catalog.create_part('E2E 33R 0805 resistor', ipn='E2E-R-33R')
     clean_catalog.create_manufacturer_part(part['pk'], manufacturer['pk'], 'RMCF0805FT33R0')
@@ -76,12 +85,14 @@ def test_part_already_in_inventree_gets_its_stock_added_and_the_finished_card_fo
     result = receive_page.wait_for_outcome(1, 'add_stock_to_existing_part')
     assert result.locator(f'[data-chosen-part="{part["pk"]}"]').is_visible()
     assert 'IPN E2E-R-33R' in result.inner_text()
-    assert 'Receiving the stock comes in milestone 3' in result.inner_text()
+    first_card = receive_page.scan_card(1)
+    assert first_card.locator('[data-receive-panel="add_stock_to_existing_part"]').is_visible()
+    assert receive_page.identify_exchanges[0].response_body['receive_plan']['part']['part_id'] == part['pk']
 
     type_supplier_sku_by_hand_and_press_enter(receive_page, SKU_UNKNOWN_TO_DIGIKEY)
     receive_page.wait_for_outcome(2, 'digikey_not_found')
-    first_card = receive_page.scan_card(1)
-    assert first_card.get_attribute('data-scan-expanded') == 'false'
+    assert first_card.get_attribute('data-scan-expanded') == 'true'
+    assert first_card.get_attribute('data-receive-status') == 'editing'
     assert first_card.get_attribute('data-scan-summary-badge') == 'Add stock'
     assert 'E2E-R-33R' in first_card.inner_text()
 
@@ -179,7 +190,7 @@ def test_label_mpn_that_digikey_contradicts_blocks_with_both_values(receive_page
 def test_missing_credentials_point_to_the_plugin_settings(receive_page):
     scan(receive_page, RMCF_33R0_SCAN, SeparatorMode.WINDOWS_ALT_CODE_KEYPRESS_ONLY)
     result = receive_page.wait_for_outcome(1, 'credentials_not_set')
-    assert 'Admin Center > Plugins > Scan & Import' in result.inner_text()
+    assert 'Admin Center > Plugins > BinGoblin' in result.inner_text()
     assert receive_page.summary_badge(1) == 'No credentials'
 
 

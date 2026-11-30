@@ -1,12 +1,14 @@
 /**
- * The milestone 2 contract (docs/milestone_2_api.md): POST /identify/ is stateless, so the page re-sends the scan input
+ * The milestone 2 contract (docs/api/identify.md): POST /identify/ is stateless, so the page re-sends the scan input
  * with every answer given so far, and every outcome is a 200 with the same top-level keys. The remembered
- * manufacturer choices (decision 12) are listed and deleted through their own endpoints.
+ * manufacturer choices (decision 12) are listed and deleted through their own endpoints. Milestone 3 adds the DigiKey
+ * variant answer, the product's category path and photo, and the receive plan of a final outcome (receiveEndpoint.ts).
  */
+import type { DigiKeyCategory, ReceivePlan } from './receiveEndpoint.ts';
 import type { ScanRequestBody, ScannedLabel } from './scanEndpoint.ts';
 
-export const IDENTIFY_ENDPOINT = '/plugin/scan-import/identify/';
-export const REMEMBERED_MANUFACTURERS_ENDPOINT = '/plugin/scan-import/remembered-manufacturers/';
+export const IDENTIFY_ENDPOINT = '/plugin/bingoblin/identify/';
+export const REMEMBERED_MANUFACTURERS_ENDPOINT = '/plugin/bingoblin/remembered-manufacturers/';
 
 export function rememberedManufacturerEndpoint(digikeyManufacturerId: number): string {
   return `${REMEMBERED_MANUFACTURERS_ENDPOINT}${digikeyManufacturerId}/`;
@@ -49,6 +51,8 @@ export type DigiKeyProduct = {
   is_end_of_life: boolean;
   date_last_buy_chance: string | null;
   digikey_product_numbers: DigiKeyProductNumber[];
+  category_path?: DigiKeyCategory[];
+  photo_url?: string | null;
 };
 
 export type DigiKeyCandidate = DigiKeyProduct & { candidate_key: string };
@@ -175,7 +179,8 @@ export type IdentifyAnswerName =
   | 'narrow_by_manufacturer_name'
   | 'digikey_candidate_key'
   | 'manufacturer_choice'
-  | 'manufacturer_part_choice';
+  | 'manufacturer_part_choice'
+  | 'digikey_variant_product_number';
 
 export type RejectedChoice = { choice: IdentifyAnswerName; sent_value: string; message: string };
 
@@ -209,6 +214,7 @@ export type IdentifyResponse = {
   rejected_choices: RejectedChoice[];
   digikey_error: DigiKeyError | null;
   rate_limit: DigiKeyRateLimit | null;
+  receive_plan?: ReceivePlan | null;
 };
 
 export type ManufacturerChoice = { company_id: number } | { new_manufacturer: true };
@@ -219,6 +225,7 @@ export type IdentifyAnswers = {
   digikey_candidate_key?: string;
   manufacturer_choice?: ManufacturerChoice;
   manufacturer_part_choice?: number;
+  digikey_variant_product_number?: string;
 };
 
 export type IdentifyRequestBody = ScanRequestBody & IdentifyAnswers;

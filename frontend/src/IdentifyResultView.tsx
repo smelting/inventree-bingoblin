@@ -1,9 +1,10 @@
 /**
  * One scan's DigiKey identification: the outcome (final, a question, or blocking), the verified DigiKey identity,
  * the manufacturer as InvenTree knows it, and every notice the server sent. A question's answer is handed to
- * onAnswer, which re-sends the scan with all answers so far; nothing is ever preselected.
+ * onAnswer, which re-sends the scan with all answers so far; nothing is ever preselected. A final outcome with a
+ * receive plan shows the receive panel the page passes in.
  */
-import { Alert, Anchor, Badge, Button, Group, Stack, Table, Text, TextInput } from '@mantine/core';
+import { Alert, Anchor, Badge, Button, Group, Image, Stack, Table, Text, TextInput } from '@mantine/core';
 import React, { useState } from 'react';
 
 import type {
@@ -27,6 +28,7 @@ const ANSWER_NAME_DESCRIPTIONS: Record<string, string> = {
   digikey_candidate_key: 'The DigiKey product you picked',
   manufacturer_choice: 'The manufacturer you picked',
   manufacturer_part_choice: 'The InvenTree part you picked',
+  digikey_variant_product_number: 'The DigiKey variant you picked',
 };
 
 export type IdentifyResultActions = {
@@ -122,6 +124,16 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
                 <Text>{digikeyPartNumbersText(product)}</Text>
               </Table.Td>
             </Table.Tr>
+            {product.category_path && product.category_path.length > 0 && (
+              <Table.Tr data-digikey-category-path='true'>
+                <Table.Td>
+                  <Text c='dimmed'>DigiKey category</Text>
+                </Table.Td>
+                <Table.Td>
+                  <Text>{product.category_path.map((category) => category.name).join(' › ')}</Text>
+                </Table.Td>
+              </Table.Tr>
+            )}
             {product.product_status && (
               <Table.Tr>
                 <Table.Td>
@@ -134,6 +146,17 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
             )}
           </Table.Tbody>
         </Table>
+      )}
+      {product?.photo_url && (
+        <Image
+          src={product.photo_url}
+          alt={`DigiKey photo of ${product.manufacturer_part_number}`}
+          referrerPolicy='no-referrer'
+          h={72}
+          w='auto'
+          fit='contain'
+          data-digikey-photo='true'
+        />
       )}
       {product && (
         <Group gap='md'>
@@ -477,7 +500,7 @@ function ManufacturerPicker({ response, actions }: { response: IdentifyResponse;
       )}
       <Text size='xs' c='dimmed' data-remembered-choice-note='true'>
         {manufacturer.new_manufacturer_allowed
-          ? `Picking an existing manufacturer is remembered for DigiKey's "${digikeyManufacturerName}", so later scans use it without asking; you can forget it in the Remembered manufacturers tab. A new manufacturer is not remembered until milestone 3 creates it.`
+          ? `Picking an existing manufacturer is remembered for DigiKey's "${digikeyManufacturerName}", so later scans use it without asking; you can forget it in the Remembered manufacturers tab. A new manufacturer is created when the bag is received, and remembered then.`
           : 'Several InvenTree manufacturers have exactly this name, so you pick every time and nothing is remembered.'}
       </Text>
     </Stack>
@@ -559,16 +582,19 @@ function FinalOutcomeDetails({ response }: { response: IdentifyResponse }) {
             {chosenPart.part.description ? ` — ${chosenPart.part.description}` : ''}
           </Text>
         )}
-        <Text size='sm' c='dimmed'>
-          Receiving the stock comes in milestone 3.
-        </Text>
+        {!response.receive_plan && (
+          <Text size='sm' c='dimmed'>
+            Receiving the stock comes in milestone 3: this server sent no receive plan.
+          </Text>
+        )}
       </Stack>
     );
   }
   if (response.outcome === 'new_part') {
     return (
       <Text size='sm' c='dimmed'>
-        No InvenTree part has this manufacturer and MPN. Creating the part comes in milestone 3.
+        No InvenTree part has this manufacturer and MPN.
+        {response.receive_plan ? '' : ' Creating the part comes in milestone 3: this server sent no receive plan.'}
       </Text>
     );
   }
@@ -587,7 +613,7 @@ function ManufacturerResolutionLine({
   if (manufacturer.resolution === 'new_manufacturer') {
     return (
       <Text size='sm'>
-        Manufacturer: <b>new</b> ("{response.digikey?.product?.manufacturer_name}"), created in milestone 3.
+        Manufacturer: <b>new</b> ("{response.digikey?.product?.manufacturer_name}"), created when the bag is received.
       </Text>
     );
   }
@@ -671,11 +697,15 @@ export function IdentifyResultView({
   lookupInProgress,
   requestErrorMessage,
   actions,
+  receiveNotice,
+  receivePanel,
 }: {
   response: IdentifyResponse | null;
   lookupInProgress: boolean;
   requestErrorMessage: string | null;
   actions: IdentifyResultActions;
+  receiveNotice?: React.ReactNode;
+  receivePanel?: React.ReactNode;
 }) {
   if (!response) {
     return (
@@ -700,6 +730,7 @@ export function IdentifyResultView({
   const rateLimitText = digikeyRequestsLeftText(response.rate_limit);
   return (
     <Stack gap='sm' data-identify-outcome={response.outcome} data-identify-busy={lookupInProgress ? 'true' : 'false'}>
+      {receiveNotice}
       <RejectedChoicesAlert response={response} />
       <Alert
         color={presentation.color}
@@ -738,6 +769,7 @@ export function IdentifyResultView({
           {requestErrorMessage}
         </Alert>
       )}
+      {presentation.kind === 'final' && receivePanel}
       {presentation.kind === 'question' && (
         <div style={lookupInProgress ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
           <QuestionForm response={response} actions={actions} />

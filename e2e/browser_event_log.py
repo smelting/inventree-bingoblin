@@ -12,12 +12,12 @@ INSTALL_BROWSER_EVENT_LOG_SCRIPT = r"""
     if (event.type === 'beforeinput') return `beforeinput type=${event.inputType} data=${visible(event.data)}`;
     return `input data=${visible(event.data)}`;
   };
-  window.__scanImportBrowserEventLog = [];
-  window.__scanImportUntrustedEventCount = 0;
+  window.__binGoblinBrowserEventLog = [];
+  window.__binGoblinUntrustedEventCount = 0;
   for (const eventType of ['keydown', 'keypress', 'beforeinput', 'input', 'keyup']) {
     window.addEventListener(eventType, (event) => {
-      if (!event.isTrusted) window.__scanImportUntrustedEventCount += 1;
-      window.__scanImportBrowserEventLog.push(lineFor(event));
+      if (!event.isTrusted) window.__binGoblinUntrustedEventCount += 1;
+      window.__binGoblinBrowserEventLog.push(lineFor(event));
     }, true);
   }
 }
@@ -29,8 +29,8 @@ def install_browser_event_log(page) -> None:
 
 
 def recorded_browser_event_lines(page) -> list[str]:
-    return page.evaluate('window.__scanImportBrowserEventLog')
+    return page.evaluate('window.__binGoblinBrowserEventLog')
 
 
 def untrusted_event_count(page) -> int:
-    return page.evaluate('window.__scanImportUntrustedEventCount')
+    return page.evaluate('window.__binGoblinUntrustedEventCount')

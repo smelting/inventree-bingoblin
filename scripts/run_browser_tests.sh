@@ -22,8 +22,8 @@ server_is_answering() {
 }
 
 if server_is_answering; then
-    if [ -n "${SCAN_IMPORT_BUNDLE_GIT_REF:-}" ]; then
-        echo "A server is already running on $BROWSER_TEST_SERVER_URL; stop it to serve the bundle from $SCAN_IMPORT_BUNDLE_GIT_REF" >&2
+    if [ -n "${BINGOBLIN_BUNDLE_GIT_REF:-}" ]; then
+        echo "A server is already running on $BROWSER_TEST_SERVER_URL; stop it to serve the bundle from $BINGOBLIN_BUNDLE_GIT_REF" >&2
         exit 1
     fi
     echo "Reusing the InvenTree server already running at $BROWSER_TEST_SERVER_URL"

@@ -1,5 +1,6 @@
-"""The InvenTree REST calls the identify browser tests make to arrange their data: companies, parts, manufacturer
-parts, the plugin's DigiKey settings and its remembered manufacturer choices.
+"""The InvenTree REST calls the browser tests make to arrange and check their data: companies, parts, manufacturer
+and supplier parts, part categories, stock locations and stock items, the plugin's settings and its remembered
+manufacturer and category choices.
 
 InvenTree answers /plugin/ URLs only to a session or a token, never to Basic auth, so the client trades the admin's
 Basic credentials for an API token once and sends `Authorization: Token ...` from then on. InvenTree shows a token's
@@ -19,9 +20,15 @@ DIGIKEY_CREDENTIAL_SETTING_KEYS = ('DIGIKEY_CLIENT_ID', 'DIGIKEY_CLIENT_SECRET')
 FAKE_DIGIKEY_CLIENT_ID = 'fake-e2e-client-id'
 FAKE_DIGIKEY_CLIENT_SECRET = 'fake-e2e-client-secret'
 FAKE_DIGIKEY_SERVER_LAUNCHER_NAME = 'run_inventree_server_with_fake_digikey.py'
-PLUGIN_SETTINGS_PATH = '/api/plugins/scan-import/settings/'
-REMEMBERED_MANUFACTURERS_PATH = '/plugin/scan-import/remembered-manufacturers/'
+PLUGIN_SETTINGS_PATH = '/api/plugins/bingoblin/settings/'
+REMEMBERED_MANUFACTURERS_PATH = '/plugin/bingoblin/remembered-manufacturers/'
+REMEMBERED_CATEGORIES_PATH = '/plugin/bingoblin/remembered-categories/'
+DIGIKEY_SUPPLIER_COMPANY_SETTING_KEY = 'DIGIKEY_SUPPLIER_COMPANY'
 REQUEST_TIMEOUT_SECONDS = 15
+TREE_NODE_DELETE_FIELDS = {
+    '/api/part/category/': {'delete_parts': False, 'delete_child_categories': True},
+    '/api/stock/location/': {'delete_stock_items': False, 'delete_sub_locations': True},
+}
 
 
 def server_process_answers_digikey_from_recordings() -> tuple[bool, str]:
@@ -52,7 +59,7 @@ class InvenTreeRestApi:
         self.session = requests.Session()
         token_response = self.session.get(
             f'{server_url}/api/user/token/',
-            params={'name': f'scan-import-browser-tests-{uuid.uuid4().hex[:12]}'},
+            params={'name': f'bingoblin-browser-tests-{uuid.uuid4().hex[:12]}'},
             auth=(username, password),
             timeout=REQUEST_TIMEOUT_SECONDS,
         )
@@ -86,10 +93,47 @@ class InvenTreeRestApi:
             {'part': part_id, 'manufacturer': manufacturer_id, 'MPN': manufacturer_part_number},
         )
 
+    def create_part_category(self, name: str) -> dict:
+        return self.create('/api/part/category/', {'name': name, 'description': 'e2e category'})
+
+    def create_stock_location(self, name: str) -> dict:
+        return self.create('/api/stock/location/', {'name': name, 'description': 'e2e location'})
+
+    def create_supplier_part(self, part_id: int, supplier_id: int, sku: str, manufacturer_part_id: int) -> dict:
+        return self.create(
+            '/api/company/part/',
+            {'part': part_id, 'supplier': supplier_id, 'SKU': sku, 'manufacturer_part': manufacturer_part_id},
+        )
+
+    def parts_with_manufacturer_part_number(self, manufacturer_part_number: str) -> list[dict]:
+        """The parts whose manufacturer part has exactly this MPN (InvenTree's MPN filter also matches substrings)."""
+        manufacturer_parts = self.request(
+            'GET', '/api/company/part/manufacturer/', params={'MPN': manufacturer_part_number}
+        )
+        part_ids = sorted({each['part'] for each in manufacturer_parts if each['MPN'] == manufacturer_part_number})
+        return [self.request('GET', f'/api/part/{part_id}/') for part_id in part_ids]
+
+    def supplier_parts_with_sku(self, sku: str) -> list[dict]:
+        return [each for each in self.request('GET', '/api/company/part/', params={'SKU': sku}) if each['SKU'] == sku]
+
+    def stock_items_of_part(self, part_id: int) -> list[dict]:
+        return sorted(self.request('GET', '/api/stock/', params={'part': part_id}), key=lambda each: each['pk'])
+
+    def stock_item(self, stock_item_id: int) -> dict:
+        return self.request('GET', f'/api/stock/{stock_item_id}/')
+
+    def companies_named(self, name: str) -> list[dict]:
+        return [each for each in self.request('GET', '/api/company/', params={'name': name}) if each['name'] == name]
+
     def delete_object(self, object_path: str) -> None:
-        if object_path.startswith('/api/part/'):
+        """Parts are made inactive first; a category or location is deleted with its children, never its parts or
+        stock items (InvenTree then moves those to the parent)."""
+        tree_node_delete_fields = next(
+            (fields for prefix, fields in TREE_NODE_DELETE_FIELDS.items() if object_path.startswith(prefix)), None
+        )
+        if tree_node_delete_fields is None and object_path.startswith('/api/part/'):
             self.request('PATCH', object_path, expected_statuses=(200, 404), json={'active': False})
-        self.request('DELETE', object_path, expected_statuses=(204, 404))
+        self.request('DELETE', object_path, expected_statuses=(204, 404), json=tree_node_delete_fields)
 
     def delete_everything_created(self) -> None:
         while self.created_object_paths:
@@ -99,6 +143,18 @@ class InvenTreeRestApi:
         for name in names:
             for company in self.request('GET', '/api/company/', params={'name': name}):
                 self.delete_object(f'/api/company/{company["pk"]}/')
+
+    def delete_part_categories_named(self, *names: str) -> None:
+        for name in names:
+            for category in self.request('GET', '/api/part/category/', params={'name': name}):
+                if category['name'] == name:
+                    self.delete_object(f'/api/part/category/{category["pk"]}/')
+
+    def delete_stock_locations_named(self, *names: str) -> None:
+        for name in names:
+            for location in self.request('GET', '/api/stock/location/', params={'name': name}):
+                if location['name'] == name:
+                    self.delete_object(f'/api/stock/location/{location["pk"]}/')
 
     def delete_parts_with_manufacturer_part_number(self, manufacturer_part_number: str) -> None:
         manufacturer_parts = self.request(
@@ -110,6 +166,9 @@ class InvenTreeRestApi:
 
     def set_plugin_setting(self, key: str, value: str) -> None:
         self.request('PATCH', f'{PLUGIN_SETTINGS_PATH}{key}/', json={'value': value})
+
+    def plugin_setting(self, key: str) -> str:
+        return self.request('GET', f'{PLUGIN_SETTINGS_PATH}{key}/')['value']
 
     def set_fake_digikey_credentials(self) -> None:
         self.set_plugin_setting('DIGIKEY_CLIENT_ID', FAKE_DIGIKEY_CLIENT_ID)
@@ -128,4 +187,13 @@ class InvenTreeRestApi:
                 'DELETE',
                 f'{REMEMBERED_MANUFACTURERS_PATH}{choice["digikey_manufacturer_id"]}/',
                 expected_statuses=(204, 404),
+            )
+
+    def remembered_category_choices(self) -> list[dict]:
+        return self.request('GET', REMEMBERED_CATEGORIES_PATH)['remembered_categories']
+
+    def forget_every_remembered_category_choice(self) -> None:
+        for choice in self.remembered_category_choices():
+            self.request(
+                'DELETE', f'{REMEMBERED_CATEGORIES_PATH}{choice["digikey_category_id"]}/', expected_statuses=(204, 404)
             )

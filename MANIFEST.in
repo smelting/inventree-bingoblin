@@ -1,1 +1,1 @@
-recursive-include inventree_scan_import/static *
+recursive-include bingoblin/static *

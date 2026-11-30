@@ -13,13 +13,13 @@ import re
 import sys
 from pathlib import Path
 
-from inventree_scan_import.suppliers.digikey_api.client import TOKEN_PATH, DigiKeyApiClient, DigiKeyLocale
-from inventree_scan_import.suppliers.digikey_api.credentials import digikey_credentials_from_dotenv_file
-from inventree_scan_import.suppliers.digikey_api.errors import DigiKeyApiError
-from inventree_scan_import.suppliers.digikey_api.fixture_scrubbing import scrubbed_for_fixture
-from inventree_scan_import.suppliers.digikey_api.products import DigiKeyProduct
-from inventree_scan_import.suppliers.digikey_api.rate_limit import RateLimitStatus
-from inventree_scan_import.suppliers.digikey_api.transport import HttpResponse, RequestsHttpTransport
+from bingoblin.suppliers.digikey_api.client import TOKEN_PATH, DigiKeyApiClient, DigiKeyLocale
+from bingoblin.suppliers.digikey_api.credentials import digikey_credentials_from_dotenv_file
+from bingoblin.suppliers.digikey_api.errors import DigiKeyApiError
+from bingoblin.suppliers.digikey_api.fixture_scrubbing import scrubbed_for_fixture
+from bingoblin.suppliers.digikey_api.products import DigiKeyProduct
+from bingoblin.suppliers.digikey_api.rate_limit import RateLimitStatus
+from bingoblin.suppliers.digikey_api.transport import HttpResponse, RequestsHttpTransport
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 RATE_LIMIT_HEADER_NAMES = (

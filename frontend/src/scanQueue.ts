@@ -4,9 +4,11 @@
  * Decodes run one at a time, oldest first; so do lookups. A request's answer is applied by attempt id and request
  * number, so it can only ever land on the scan it was sent for, and an answer to a superseded request is dropped.
  * A scan is looked up automatically once it decodes and is not garbled (decision 6); a garbled scan never is.
+ * A scan whose receive is queued, running or done is never looked up again: its identification is what was written.
  */
 import { answersWithNewAnswer, answersWithoutRejectedChoices } from './identifyAnswers.ts';
 import type { IdentifyAnswers, IdentifyResponse } from './identifyEndpoint.ts';
+import type { ScanReceive } from './receiveQueue.ts';
 import type { ScanRequestBody, ScannedLabel } from './scanEndpoint.ts';
 
 export type ScanLookupStatus = 'queued' | 'looking_up' | 'settled';
@@ -33,10 +35,15 @@ export type ScanAttempt = {
   label?: ScannedLabel;
   errorMessage?: string;
   lookup: ScanLookup | null;
+  receive: ScanReceive | null;
 };
 
 export function newScanAttempt(attemptId: number, typedText: string, requestBody: ScanRequestBody): ScanAttempt {
-  return { attemptId, typedText, requestBody, state: 'waiting', lookup: null };
+  return { attemptId, typedText, requestBody, state: 'waiting', lookup: null, receive: null };
+}
+
+export function receiveLocksLookup(attempt: ScanAttempt): boolean {
+  return attempt.receive !== null && attempt.receive.status !== 'editing';
 }
 
 function oldestAttemptMatching(
@@ -159,6 +166,7 @@ export function attemptsWithAnswerQueued(
   attemptId: number,
   newAnswer: IdentifyAnswers,
 ): ScanAttempt[] {
+  if (attempts.some((attempt) => attempt.attemptId === attemptId && receiveLocksLookup(attempt))) return [...attempts];
   return withLookupUpdated(attempts, attemptId, (lookup) =>
     lookup.status === 'settled' ? queuedLookup(lookup, answersWithNewAnswer(lookup.settledAnswers, newAnswer)) : null,
   );
@@ -170,6 +178,7 @@ export function attemptsWithLookupRequeued(
   attemptId: number,
   answers?: IdentifyAnswers,
 ): ScanAttempt[] {
+  if (attempts.some((attempt) => attempt.attemptId === attemptId && receiveLocksLookup(attempt))) return [...attempts];
   return withLookupUpdated(attempts, attemptId, (lookup) =>
     lookup.status === 'settled' ? queuedLookup(lookup, answers ?? lookup.settledAnswers) : null,
   );

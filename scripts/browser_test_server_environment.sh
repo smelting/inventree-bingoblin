@@ -10,7 +10,9 @@ chromium_local_system_libraries="$dev_directory/chromium-system-libraries/root/u
 export BROWSER_TEST_SERVER_PORT="${BROWSER_TEST_SERVER_PORT:-8765}"
 export BROWSER_TEST_SERVER_URL="http://127.0.0.1:$BROWSER_TEST_SERVER_PORT"
 export BROWSER_TEST_ADMIN_USERNAME="${BROWSER_TEST_ADMIN_USERNAME:-admin}"
-export BROWSER_TEST_ADMIN_PASSWORD="${BROWSER_TEST_ADMIN_PASSWORD:-scan-import-e2e-throwaway}"
+export BROWSER_TEST_ADMIN_PASSWORD="${BROWSER_TEST_ADMIN_PASSWORD:-bingoblin-e2e-throwaway}"
+export BROWSER_TEST_USER_WITHOUT_PART_ADD_USERNAME="${BROWSER_TEST_USER_WITHOUT_PART_ADD_USERNAME:-clerk-without-part-add}"
+export BROWSER_TEST_USER_WITHOUT_PART_ADD_PASSWORD="${BROWSER_TEST_USER_WITHOUT_PART_ADD_PASSWORD:-bingoblin-e2e-clerk-throwaway}"
 export BROWSER_TEST_FAKE_DIGIKEY_MARKER_FILE="$browser_test_data_directory/fake_digikey_server.pid"
 fake_digikey_server_launcher="$repository_root/scripts/run_inventree_server_with_fake_digikey.py"
 
@@ -29,6 +31,9 @@ export INVENTREE_PLUGINS_ENABLED=True
 export INVENTREE_PLUGIN_NOINSTALL=True
 export INVENTREE_AUTO_UPDATE=False
 export INVENTREE_DEBUG=False
+# The tests arrange and check data over REST in bursts, as the admin the browser is logged in as: no API throttling.
+export INVENTREE_THROTTLE_USER=none
+export INVENTREE_THROTTLE_ANON=none
 export INVENTREE_LOG_LEVEL="${INVENTREE_LOG_LEVEL:-ERROR}"
 export PATH="$virtual_environment/bin:$PATH"
 if [ -d "$chromium_local_system_libraries" ]; then

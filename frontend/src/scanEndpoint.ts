@@ -1,4 +1,4 @@
-export const SCAN_ENDPOINT = '/plugin/scan-import/scan/';
+export const SCAN_ENDPOINT = '/plugin/bingoblin/scan/';
 
 export type ScannedLabel = {
   raw_barcode: string;

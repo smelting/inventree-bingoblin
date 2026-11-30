@@ -1,0 +1,150 @@
+/**
+ * The milestone 3 contract (docs/api/receive.md): identify/ answers a final outcome with a receive_plan that says
+ * what a receive would create and what it would reuse; receive/ takes the same scan and answers plus the location,
+ * category, quantity and duplicate confirmation, re-runs the whole identification on the server and writes all or
+ * nothing. Every receive answer is a 200 carrying the identify response as of that request (null when the request failed
+ * before matching ran, or when it was a retry answered with what an earlier attempt of the same submission wrote). A
+ * receive carries the card's receive_id, kept across retries of one submission, so a retry after a lost answer is
+ * answered with the earlier result instead of writing twice. The pickers list every category and stock location;
+ * remembered category picks are listed and deleted like remembered manufacturers.
+ */
+import type {
+  IdentifyRequestBody,
+  IdentifyResponse,
+  InvenTreeCompany,
+  InvenTreeManufacturerPart,
+  InvenTreePart,
+  InvenTreeSupplierPart,
+} from './identifyEndpoint.ts';
+
+export const RECEIVE_ENDPOINT = '/plugin/bingoblin/receive/';
+export const PART_CATEGORIES_ENDPOINT = '/plugin/bingoblin/part-categories/';
+export const STOCK_LOCATIONS_ENDPOINT = '/plugin/bingoblin/stock-locations/';
+export const REMEMBERED_CATEGORIES_ENDPOINT = '/plugin/bingoblin/remembered-categories/';
+
+export function rememberedCategoryEndpoint(digikeyCategoryId: number): string {
+  return `${REMEMBERED_CATEGORIES_ENDPOINT}${digikeyCategoryId}/`;
+}
+
+export type DigiKeyCategory = { digikey_category_id: number; name: string };
+
+export type PartCategory = { category_id: number; pathstring: string; structural: boolean };
+
+export type PartCategoryListing = PartCategory & { parent_id: number | null };
+
+export type StockLocation = { location_id: number; pathstring: string; structural: boolean };
+
+export type StockLocationListing = StockLocation & { parent_id: number | null };
+
+export type StockItem = {
+  stock_item_id: number;
+  quantity: number;
+  location: { location_id: number; pathstring: string } | null;
+  batch: string | null;
+  part_id: number;
+  web_url: string | null;
+};
+
+export type PreviousReceipt = {
+  stock_item: StockItem | null;
+  received_at: string | null;
+  received_by_username: string | null;
+};
+
+/** The remembered-categories listing entry (section 4); chosen_at is '' when it was not recorded. */
+export type RememberedCategoryChoice = RememberedCategoryListing;
+
+export type CategoryResolution = 'remembered' | 'unresolved' | 'not_needed';
+
+export type ReceivePlanCategory = {
+  needed: boolean;
+  resolution: CategoryResolution;
+  category: PartCategory | null;
+  remembered_choice: RememberedCategoryChoice | null;
+  digikey_category: DigiKeyCategory | null;
+};
+
+export type ReceivePlanVariantOption = { digikey_product_number: string; package_type_name: string | null };
+
+export type ReceivePlanKind = 'new_part' | 'add_stock';
+
+export type ReceivePlan = {
+  kind: ReceivePlanKind;
+  part: InvenTreePart | null;
+  proposed_part: { name: string; description: string } | null;
+  manufacturer: { company: InvenTreeCompany | null; will_create: boolean; name: string };
+  manufacturer_part: {
+    existing: InvenTreeManufacturerPart | null;
+    will_create: boolean;
+    manufacturer_part_number: string;
+  };
+  supplier_part: {
+    existing: InvenTreeSupplierPart | null;
+    will_create: boolean;
+    sku: string | null;
+    packaging: string | null;
+  };
+  digikey_supplier: { company: InvenTreeCompany | null; will_create: boolean; name: string };
+  variant_choice_needed: boolean;
+  variant_options: ReceivePlanVariantOption[];
+  category: ReceivePlanCategory;
+  quantity_from_label: number | null;
+  batch: string | null;
+  receipt_key: string | null;
+  previous_receipts: PreviousReceipt[];
+  blocked_reason: string | null;
+};
+
+export type ReceiveRequestBody = IdentifyRequestBody & {
+  stock_location_id: number;
+  part_category_id?: number;
+  quantity: number;
+  receive_duplicate_anyway: boolean;
+  expected_receive_plan_kind: ReceivePlanKind;
+  receive_id?: string;
+};
+
+export type ReceiveOutcome =
+  | 'received'
+  | 'not_receivable'
+  | 'variant_choice_needed'
+  | 'category_needed'
+  | 'location_invalid'
+  | 'quantity_invalid'
+  | 'duplicate_receipt'
+  | 'permission_denied'
+  | 'receive_failed';
+
+export type CreatedRecords = {
+  manufacturer: InvenTreeCompany | null;
+  part: InvenTreePart | null;
+  manufacturer_part: InvenTreeManufacturerPart | null;
+  supplier_part: InvenTreeSupplierPart | null;
+  digikey_supplier: InvenTreeCompany | null;
+};
+
+export type ReceiveResponse = {
+  outcome: ReceiveOutcome;
+  message: string;
+  identify: IdentifyResponse | null;
+  created?: CreatedRecords;
+  stock_item?: StockItem;
+  notices?: string[];
+  previous_receipts?: PreviousReceipt[];
+  missing_permissions?: string[];
+};
+
+export type PartCategoriesResponse = { categories: PartCategoryListing[] };
+
+export type StockLocationsResponse = { locations: StockLocationListing[] };
+
+export type RememberedCategoryListing = {
+  digikey_category_id: number;
+  digikey_category_name: string;
+  category: PartCategory | null;
+  category_is_usable: boolean;
+  chosen_by_username: string | null;
+  chosen_at: string | null;
+};
+
+export type RememberedCategoriesResponse = { remembered_categories: RememberedCategoryListing[] };
