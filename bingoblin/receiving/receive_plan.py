@@ -24,6 +24,14 @@ Receive idempotency: every receive may carry the client's receive_id (one per ca
 it). It is stored in the stock item's receipt metadata, and stock_item_written_by_receive_id finds the stock item an
 earlier attempt of the same submission wrote, so a retry after a lost answer is answered with that item instead of
 writing a second one.
+
+Part photo: when the plan creates a part and the DOWNLOAD_PART_PHOTOS setting is on, part_photo_source says where the
+supplier's product photo is; photo_will_be_added is true only when that URL would pass the download rules (https, a
+host on the supplier's allowlist). The receive downloads it after its transaction committed (receiving/part_photo.py).
+
+Part parameters: when the plan creates a part, part_parameters says, per DigiKey parameter, which InvenTree template
+it fills and with what value, or why it is skipped (receiving/part_parameters.py). An add_stock plan has none: an
+existing part's parameters are never touched.
 """
 
 from dataclasses import dataclass, field
@@ -34,7 +42,13 @@ from stock.models import StockItem
 
 from ..scanner.scanned_label import ScannedLabel
 from ..suppliers.digikey_api.products import DigiKeyCategory, DigiKeyProduct, DigiKeyProductVariation
-from .identify_label import IdentifyOutcome, IdentifyResult, verified_component_from_lookup
+from ..suppliers.product_photos import ProductPhotoSource, photo_url_is_downloadable, product_photo_source_for
+from .identify_label import (
+    IdentifyOutcome,
+    IdentifyResult,
+    ParameterTemplateChoice,
+    verified_component_from_lookup,
+)
 from .identify_response_json import (
     company_json,
     identify_result_json,
@@ -45,7 +59,13 @@ from .identify_response_json import (
 )
 from .inventree_catalog import CompanyRecord, ManufacturerPartRecord, SupplierPartRecord
 from .inventree_matching import InventreeMatch, MatchRejectedChoice, VerifiedComponent
+from .part_parameters import (
+    PartParameterPlan,
+    part_parameter_plan_for,
+    planned_part_parameter_json,
+)
 from .remembered_categories import RememberedCategoryChoices, category_json
+from .remembered_parameter_mappings import RememberedParameterMappings
 
 RECEIPT_METADATA_KEY = 'bingoblin'
 DIGIKEY_SUPPLIER_COMPANY_NAME = 'DigiKey'
@@ -94,6 +114,8 @@ class ReceivePlan:
     previous_receipts: tuple[StockItem, ...]
     blocked_reason: str | None = None
     rejected_choices: tuple[MatchRejectedChoice, ...] = field(default_factory=tuple)
+    part_photo_source: ProductPhotoSource | None = None
+    part_parameters: PartParameterPlan = field(default_factory=PartParameterPlan)
 
     @property
     def proposed_part_name(self) -> str:
@@ -110,6 +132,10 @@ class ReceivePlan:
     @property
     def creates_part(self) -> bool:
         return self.kind is ReceivePlanKind.NEW_PART
+
+    @property
+    def photo_will_be_added(self) -> bool:
+        return self.part_photo_source is not None and photo_url_is_downloadable(self.part_photo_source)
 
     @property
     def creates_supplier_part(self) -> bool:
@@ -302,8 +328,14 @@ def receive_plan_for(
     result: IdentifyResult,
     remembered_categories: RememberedCategoryChoices,
     variant_answer: str | None,
+    *,
+    download_part_photos: bool,
+    remembered_parameter_mappings: RememberedParameterMappings,
+    parameter_template_choices: tuple[ParameterTemplateChoice, ...] = (),
+    may_write_part_parameters: bool,
 ) -> ReceivePlan | None:
-    """None unless the identify outcome is new_part or add_stock_to_existing_part."""
+    """None unless the identify outcome is new_part or add_stock_to_existing_part; download_part_photos is the
+    plugin's DOWNLOAD_PART_PHOTOS setting; may_write_part_parameters is whether the user has part.change."""
     if result.outcome not in RECEIVABLE_IDENTIFY_OUTCOMES or result.match is None or result.lookup is None:
         return None
     product = result.lookup.verified_product
@@ -316,6 +348,16 @@ def receive_plan_for(
     else:
         remembered_category, remembered_entry = None, None
     receipt_key = receipt_key_for_label(result.label)
+    part_parameters = (
+        part_parameter_plan_for(
+            product.parameters,
+            parameter_template_choices,
+            remembered_parameter_mappings,
+            may_write_part_parameters=may_write_part_parameters,
+        )
+        if kind is ReceivePlanKind.NEW_PART
+        else PartParameterPlan()
+    )
     return ReceivePlan(
         kind=kind,
         component=verified_component_from_lookup(result.lookup, result.label),
@@ -335,7 +377,11 @@ def receive_plan_for(
         receipt_key=receipt_key,
         previous_receipts=previous_receipts_for(result.label),
         blocked_reason=supplier_part.blocked_reason,
-        rejected_choices=supplier_part.rejected_choices,
+        rejected_choices=supplier_part.rejected_choices + part_parameters.rejected_choices,
+        part_parameters=part_parameters,
+        part_photo_source=product_photo_source_for(result.label.supplier, product.photo_url)
+        if kind is ReceivePlanKind.NEW_PART and download_part_photos
+        else None,
     )
 
 
@@ -429,6 +475,8 @@ def receive_plan_json(plan: ReceivePlan | None) -> dict | None:
         'receipt_key': plan.receipt_key,
         'previous_receipts': [previous_receipt_json(each) for each in plan.previous_receipts],
         'blocked_reason': plan.blocked_reason,
+        'photo_will_be_added': plan.photo_will_be_added,
+        'parameters': [planned_part_parameter_json(each) for each in plan.part_parameters.entries],
     }
 
 

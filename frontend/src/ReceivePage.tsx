@@ -27,15 +27,18 @@ import {
   PICKER_OPTIONS_SHOWN_AT_ONCE,
   stockLocationOptions,
 } from './ReceivePlanPanel';
+import { ParameterMappingTab } from './ParameterMappingTab';
 import { RememberedCategoriesTab } from './RememberedCategoriesTab';
 import { RememberedManufacturersTab } from './RememberedManufacturersTab';
 import { ScannerSetupTab } from './ScannerSetupTab';
-import { identifyRequestBody } from './identifyAnswers';
+import { identifyRequestBody, parameterTemplateChoicesWithPick } from './identifyAnswers';
 import { IDENTIFY_ENDPOINT, type IdentifyAnswers, rememberedManufacturerEndpoint } from './identifyEndpoint';
 import { isOutcomeAQuestion, scanAttemptSummary } from './identifyOutcomePresentation';
 import { attachKeyboardWedgeCapture, isEditableElement, withControlCharactersVisible } from './keyboardWedgeCapture';
 import {
+  PARAMETER_TEMPLATES_ENDPOINT,
   PART_CATEGORIES_ENDPOINT,
+  type ParameterTemplate,
   type PartCategoryListing,
   RECEIVE_ENDPOINT,
   STOCK_LOCATIONS_ENDPOINT,
@@ -90,6 +93,7 @@ const RECEIVE_TAB = 'receive';
 const SCANNER_SETUP_TAB = 'scanner-setup';
 const REMEMBERED_MANUFACTURERS_TAB = 'remembered-manufacturers';
 const REMEMBERED_CATEGORIES_TAB = 'remembered-categories';
+const PARAMETER_MAPPING_TAB = 'parameter-mapping';
 
 const BARCODE_FORMAT_DESCRIPTIONS: Record<string, string> = {
   iso15434: '2D label',
@@ -238,6 +242,7 @@ type ReceiveContext = {
   pageLocationId: number | null;
   locations: StockLocationListing[] | null;
   categories: PartCategoryListing[] | null;
+  parameterTemplates: ParameterTemplate[] | null;
   listings: PickerListings;
   focusScanInput: () => void;
 };
@@ -329,6 +334,7 @@ function ScanAttemptCard({
                     pageLocationId={receiveContext.pageLocationId}
                     locations={receiveContext.locations}
                     categories={receiveContext.categories}
+                    parameterTemplates={receiveContext.parameterTemplates}
                     listings={receiveContext.listings}
                     lookupInProgress={lookupInProgress}
                     actions={receiveActions}
@@ -409,6 +415,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
   );
   const [locations, setLocations] = useState<StockLocationListing[] | null>(null);
   const [categories, setCategories] = useState<PartCategoryListing[] | null>(null);
+  const [parameterTemplates, setParameterTemplates] = useState<ParameterTemplate[] | null>(null);
   const [pickerErrorMessage, setPickerErrorMessage] = useState<string | null>(null);
   const pageLocationId = usableStockLocationId(storedLocationId, locations);
   const listings: PickerListings = useMemo(
@@ -478,6 +485,10 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     context.api
       .get(PART_CATEGORIES_ENDPOINT)
       .then((response: any) => setCategories(response.data.categories))
+      .catch(reportPickerFailure);
+    context.api
+      .get(PARAMETER_TEMPLATES_ENDPOINT)
+      .then((response: any) => setParameterTemplates(response.data.parameter_templates))
       .catch(reportPickerFailure);
   }, [context.api, isActive]);
 
@@ -595,6 +606,15 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
       );
       focusScanInput();
     },
+    pickParameterTemplate: (digikeyParameterId, templateId) => {
+      setAttempts((previous) => {
+        const settledPicks = previous.find((each) => each.attemptId === attemptId)?.lookup?.settledAnswers
+          .parameter_template_choices;
+        const picks = parameterTemplateChoicesWithPick(settledPicks, digikeyParameterId, templateId);
+        return attemptsWithAnswerQueued(previous, attemptId, { parameter_template_choices: picks });
+      });
+      focusScanInput();
+    },
     receive: (receiveDuplicateAnyway) => {
       setAttempts((previous) => {
         const attempt = previous.find((each) => each.attemptId === attemptId);
@@ -612,7 +632,14 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     },
   });
 
-  const receiveContext: ReceiveContext = { pageLocationId, locations, categories, listings, focusScanInput };
+  const receiveContext: ReceiveContext = {
+    pageLocationId,
+    locations,
+    categories,
+    parameterTemplates,
+    listings,
+    focusScanInput,
+  };
   const summaryOfSession = sessionSummary(attempts);
 
   const toggleExpanded = (attemptId: number, currentlyExpanded: boolean) => {
@@ -716,6 +743,7 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
           <Tabs.Tab value={SCANNER_SETUP_TAB}>Scanner setup</Tabs.Tab>
           <Tabs.Tab value={REMEMBERED_MANUFACTURERS_TAB}>Remembered manufacturers</Tabs.Tab>
           <Tabs.Tab value={REMEMBERED_CATEGORIES_TAB}>Remembered categories</Tabs.Tab>
+          <Tabs.Tab value={PARAMETER_MAPPING_TAB}>Parameter mapping</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value={RECEIVE_TAB}>
           <ReceiveTab context={context} isActive={activeTab === RECEIVE_TAB} />
@@ -732,6 +760,9 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
         </Tabs.Panel>
         <Tabs.Panel value={REMEMBERED_CATEGORIES_TAB}>
           <RememberedCategoriesTab context={context} isActive={activeTab === REMEMBERED_CATEGORIES_TAB} />
+        </Tabs.Panel>
+        <Tabs.Panel value={PARAMETER_MAPPING_TAB}>
+          <ParameterMappingTab context={context} isActive={activeTab === PARAMETER_MAPPING_TAB} />
         </Tabs.Panel>
       </Tabs>
     </Stack>

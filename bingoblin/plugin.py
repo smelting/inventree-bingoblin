@@ -8,9 +8,12 @@ from plugin.mixins import SettingsMixin, UrlsMixin, UserInterfaceMixin
 
 from . import PLUGIN_VERSION
 from .api.catalog_views import (
+    ParameterTemplateListView,
     PartCategoryListView,
     RememberedCategoryDetailView,
     RememberedCategoryListView,
+    RememberedParameterMappingDetailView,
+    RememberedParameterMappingListView,
     StockLocationListView,
 )
 from .api.identify_views import (
@@ -22,11 +25,13 @@ from .api.receive_views import ReceiveView
 from .api.scan_views import ScanBarcodeView
 from .suppliers.digikey_api.client_provider import DigiKeyClientProvider, digikey_client_provider
 from .suppliers.digikey_api.credentials import DigiKeyCredentials
+from .suppliers.product_photos import ProductPhotoDownloader, product_photo_downloader
 
 RECEIVE_PAGE_ROUTE_PATH = 'receive'
 DIGIKEY_CLIENT_ID_SETTING = 'DIGIKEY_CLIENT_ID'
 DIGIKEY_CLIENT_SECRET_SETTING = 'DIGIKEY_CLIENT_SECRET'
 DIGIKEY_SUPPLIER_COMPANY_SETTING = 'DIGIKEY_SUPPLIER_COMPANY'
+DOWNLOAD_PART_PHOTOS_SETTING = 'DOWNLOAD_PART_PHOTOS'
 
 
 class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlugin):
@@ -64,6 +69,13 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
             'model': 'company.company',
             'model_filters': {'is_supplier': True},
         },
+        DOWNLOAD_PART_PHOTOS_SETTING: {
+            'name': 'Add product photos to new parts',
+            'description': 'When a receive creates a new part, download the supplier\'s product photo and set it as '
+            'the part image. Existing parts are never changed',
+            'validator': bool,
+            'default': True,
+        },
     }
 
     def digikey_credentials(self) -> DigiKeyCredentials | None:
@@ -80,6 +92,13 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
 
     def digikey_supplier_company_setting(self) -> object:
         return self.get_setting(DIGIKEY_SUPPLIER_COMPANY_SETTING)
+
+    def download_part_photos_setting(self) -> bool:
+        return bool(self.get_setting(DOWNLOAD_PART_PHOTOS_SETTING))
+
+    def product_photo_downloader(self) -> ProductPhotoDownloader:
+        """The process-wide downloader; tests replace its session_factory so no photo is fetched from the network."""
+        return product_photo_downloader
 
     def set_digikey_supplier_company_setting(self, company, user) -> None:
         self.set_setting(DIGIKEY_SUPPLIER_COMPANY_SETTING, company.pk, user=user)
@@ -110,6 +129,21 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
                 'remembered-categories/<int:digikey_category_id>/',
                 RememberedCategoryDetailView.as_view(plugin=self),
                 name='remembered-category',
+            ),
+            path(
+                'parameter-templates/',
+                ParameterTemplateListView.as_view(plugin=self),
+                name='parameter-templates',
+            ),
+            path(
+                'remembered-parameter-mappings/',
+                RememberedParameterMappingListView.as_view(plugin=self),
+                name='remembered-parameter-mappings',
+            ),
+            path(
+                'remembered-parameter-mappings/<int:digikey_parameter_id>/',
+                RememberedParameterMappingDetailView.as_view(plugin=self),
+                name='remembered-parameter-mapping',
             ),
         ]
 

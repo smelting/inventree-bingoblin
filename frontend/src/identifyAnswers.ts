@@ -2,6 +2,7 @@ import type {
   IdentifyAnswerName,
   IdentifyAnswers,
   IdentifyRequestBody,
+  ParameterTemplateChoice,
   RejectedChoice,
 } from './identifyEndpoint.ts';
 import type { ScanRequestBody } from './scanEndpoint.ts';
@@ -9,7 +10,8 @@ import type { ScanRequestBody } from './scanEndpoint.ts';
 /**
  * The order the questions come in: a typed MPN leads to the DigiKey search, its narrowing and the candidate pick, which
  * lead to the manufacturer, which leads to the InvenTree part, whose receive plan may ask which DigiKey variant the bag
- * is. Each answer was given to a question its predecessors produced.
+ * is, and whose new-part plan may ask which template each unmatched DigiKey parameter fills. Each answer was given to a
+ * question its predecessors produced.
  */
 export const IDENTIFY_ANSWER_NAMES_IN_QUESTION_ORDER: readonly IdentifyAnswerName[] = [
   'typed_manufacturer_part_number',
@@ -18,6 +20,7 @@ export const IDENTIFY_ANSWER_NAMES_IN_QUESTION_ORDER: readonly IdentifyAnswerNam
   'manufacturer_choice',
   'manufacturer_part_choice',
   'digikey_variant_product_number',
+  'parameter_template_choices',
 ];
 
 function questionPosition(answerName: IdentifyAnswerName): number {
@@ -47,17 +50,53 @@ export function answersWithNewAnswer(answers: IdentifyAnswers, newAnswer: Identi
   return { ...answersGivenBefore(answers, answeredName), [answeredName]: newAnswer[answeredName] };
 }
 
-/** The server ignored these answers and asked again, so re-sending them would only repeat the same rejection. */
+/**
+ * The server ignored these answers and asked again, so re-sending them would only repeat the same rejection. The
+ * parameter template picks are rejected one at a time (sent_value is the DigiKey ParameterId), so only those picks go.
+ */
 export function answersWithoutRejectedChoices(
   answers: IdentifyAnswers,
   rejectedChoices: readonly RejectedChoice[],
 ): IdentifyAnswers {
-  const rejectedNames = new Set(rejectedChoices.map((rejected) => rejected.choice));
+  const rejectedNames = new Set<IdentifyAnswerName>(
+    rejectedChoices.map((rejected) => rejected.choice).filter((name) => name !== 'parameter_template_choices'),
+  );
+  const rejectedParameterIds = new Set(
+    rejectedChoices
+      .filter((rejected) => rejected.choice === 'parameter_template_choices')
+      .map((rejected) => rejected.sent_value),
+  );
   const kept: IdentifyAnswers = {};
   for (const name of IDENTIFY_ANSWER_NAMES_IN_QUESTION_ORDER) {
-    if (answers[name] !== undefined && !rejectedNames.has(name)) Object.assign(kept, { [name]: answers[name] });
+    if (answers[name] === undefined || rejectedNames.has(name)) continue;
+    if (name === 'parameter_template_choices') {
+      const keptPicks = (answers.parameter_template_choices ?? []).filter(
+        (pick) => !rejectedParameterIds.has(String(pick.digikey_parameter_id)),
+      );
+      if (keptPicks.length > 0) kept.parameter_template_choices = keptPicks;
+      continue;
+    }
+    Object.assign(kept, { [name]: answers[name] });
   }
   return kept;
+}
+
+/**
+ * The picks with the one for digikeyParameterId set: a template id to fill, null to skip it always, undefined to drop
+ * the pick (back to "not mapped"). Picks keep the order they were first made in.
+ */
+export function parameterTemplateChoicesWithPick(
+  picks: readonly ParameterTemplateChoice[] | undefined,
+  digikeyParameterId: number,
+  parameterTemplateId: number | null | undefined,
+): ParameterTemplateChoice[] {
+  const existing = picks ?? [];
+  if (parameterTemplateId === undefined) {
+    return existing.filter((pick) => pick.digikey_parameter_id !== digikeyParameterId);
+  }
+  const newPick = { digikey_parameter_id: digikeyParameterId, parameter_template_id: parameterTemplateId };
+  if (!existing.some((pick) => pick.digikey_parameter_id === digikeyParameterId)) return [...existing, newPick];
+  return existing.map((pick) => (pick.digikey_parameter_id === digikeyParameterId ? newPick : pick));
 }
 
 const ANSWERS_TYPED_BY_THE_USER: ReadonlySet<IdentifyAnswerName> = new Set([

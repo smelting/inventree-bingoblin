@@ -180,7 +180,8 @@ export type IdentifyAnswerName =
   | 'digikey_candidate_key'
   | 'manufacturer_choice'
   | 'manufacturer_part_choice'
-  | 'digikey_variant_product_number';
+  | 'digikey_variant_product_number'
+  | 'parameter_template_choices';
 
 export type RejectedChoice = { choice: IdentifyAnswerName; sent_value: string; message: string };
 
@@ -226,7 +227,11 @@ export type IdentifyAnswers = {
   manufacturer_choice?: ManufacturerChoice;
   manufacturer_part_choice?: number;
   digikey_variant_product_number?: string;
+  /** One pick per unmatched DigiKey parameter of a new part: a template to fill, or null to skip it always. */
+  parameter_template_choices?: ParameterTemplateChoice[];
 };
+
+export type ParameterTemplateChoice = { digikey_parameter_id: number; parameter_template_id: number | null };
 
 export type IdentifyRequestBody = ScanRequestBody & IdentifyAnswers;
 

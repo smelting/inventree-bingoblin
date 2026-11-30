@@ -17,6 +17,15 @@ Permissions (InvenTree roles, checked with users.permissions): stock.add always;
 part or supplier part is created; adding a company (new manufacturer, or the "DigiKey" supplier) needs any role whose
 ruleset covers company_company (purchase_order, sales_order or return_order add) and is reported as
 purchase_order.add.
+
+Part photo (setting DOWNLOAD_PART_PHOTOS): when the receive created a part and the plan has a photo source, the
+supplier's photo is downloaded after the transaction committed, outside the lock, and set as the part's image. A
+photo problem never undoes the receive: the part stays without an image, part_photo_attached is false and notices say
+why. A rolled-back receive downloads nothing, and a replayed receive_id returns before any download.
+
+Part parameters (receiving/part_parameters.py): a created part gets DigiKey's parameters for the existing templates the
+plan names, inside the same transaction; parameters_filled and parameters_skipped say which and why. They need
+part.change (as in InvenTree's API); a user without it still receives, with every parameter skipped for that reason.
 """
 
 import logging
@@ -47,17 +56,24 @@ from ..receiving.receive_plan import (
     ReceivePlanKind,
     identify_response_json_with_receive_plan,
     previous_receipt_json,
-    receive_plan_for,
     stock_item_json,
     stock_item_written_by_receive_id,
 )
-from ..receiving.receive_writer import ReceivedRecords, created_record_ids_of, write_received_bag
+from ..receiving.part_photo import attach_product_photo_to_part
+from ..receiving.receive_writer import (
+    ReceivedRecords,
+    created_record_ids_of,
+    recorded_part_parameters_of,
+    write_received_bag,
+)
 from ..receiving.remembered_categories import RememberedCategoryChoices
+from ..receiving.remembered_parameter_mappings import RememberedParameterMappings
 from .identify_views import (
     IdentifyRequestSerializer,
     decoded_label_or_error_response,
     identify_request_from_attributes,
     inventree_catalog_for,
+    receive_plan_for_request,
 )
 
 logger = logging.getLogger('bingoblin')
@@ -170,16 +186,21 @@ def records_written_by(stock_item) -> ReceivedRecords:
         return model.objects.filter(pk=record_id).first() if record_id is not None else None
 
     supplier_part = stock_item.supplier_part
+    created_part = still_existing(Part, 'part')
+    parameters_filled, parameters_skipped = recorded_part_parameters_of(stock_item)
     return ReceivedRecords(
         stock_item=stock_item,
         part=stock_item.part,
         manufacturer_part=supplier_part.manufacturer_part if supplier_part else None,
         supplier_part=supplier_part,
         created_manufacturer=still_existing(Company, 'manufacturer'),
-        created_part=still_existing(Part, 'part'),
+        created_part=created_part,
         created_manufacturer_part=still_existing(ManufacturerPart, 'manufacturer_part'),
         created_supplier_part=still_existing(SupplierPart, 'supplier_part'),
         created_digikey_supplier=still_existing(Company, 'digikey_supplier'),
+        part_photo_attached=bool(created_part is not None and created_part.image),
+        parameters_filled=parameters_filled,
+        parameters_skipped=parameters_skipped,
     )
 
 
@@ -192,6 +213,9 @@ def received_response(records: ReceivedRecords, identify_json: dict | None, noti
             'created': created_records_json(records),
             'stock_item': stock_item_json(records.stock_item),
             'notices': notices,
+            'part_photo_attached': records.part_photo_attached,
+            'parameters_filled': records.parameters_filled,
+            'parameters_skipped': records.parameters_skipped,
         }
     )
 
@@ -224,6 +248,7 @@ class ReceiveView(APIView):
             return self.refused(identify_json, 'not_receivable', self.not_receivable_message(looked_up))
 
         identify_json = None
+        plan = None
         try:
             with transaction.atomic():
                 PluginConfig.objects.select_for_update().filter(key=self.plugin.SLUG).first()
@@ -232,9 +257,8 @@ class ReceiveView(APIView):
                     return replayed
                 now_iso8601 = timezone.now().isoformat()
                 catalog = inventree_catalog_for(self.plugin)
-                remembered_categories = RememberedCategoryChoices(self.plugin.SLUG)
                 result = match_verified_lookup_to_inventree(identify_request, looked_up, catalog, now_iso8601)
-                plan = receive_plan_for(result, remembered_categories, identify_request.digikey_variant_product_number)
+                plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
                 identify_json = identify_response_json_with_receive_plan(result, plan)
                 part_category, stock_location, quantity = self.checked_receive(request, attributes, result, plan)
                 records = write_received_bag(
@@ -245,7 +269,8 @@ class ReceiveView(APIView):
                     user=request.user,
                     plugin=self.plugin,
                     catalog=catalog,
-                    remembered_categories=remembered_categories,
+                    remembered_categories=RememberedCategoryChoices(self.plugin.SLUG),
+                    remembered_parameter_mappings=RememberedParameterMappings(self.plugin.SLUG),
                     now_iso8601=now_iso8601,
                     receive_id=receive_id,
                 )
@@ -259,6 +284,7 @@ class ReceiveView(APIView):
                 f'InvenTree refused to save the received bag, so nothing was written: {self.error_text(error)}',
             )
 
+        self.attach_part_photo_after_commit(records, plan)
         logger.info(
             'bingoblin: %s received %s into stock item %s',
             request.user.get_username(),
@@ -266,6 +292,20 @@ class ReceiveView(APIView):
             records.stock_item.pk,
         )
         return received_response(records, identify_json, records.notices)
+
+    def attach_part_photo_after_commit(self, records: ReceivedRecords, plan: ReceivePlan) -> None:
+        """Only for a part this receive created, and only when the plan has a photo source (setting on)."""
+        if records.created_part is None or plan.part_photo_source is None:
+            return
+        outcome = attach_product_photo_to_part(
+            records.created_part.pk,
+            plan.component.manufacturer_part_number,
+            plan.part_photo_source,
+            self.plugin.product_photo_downloader(),
+        )
+        records.part_photo_attached = outcome.attached
+        if outcome.notice:
+            records.notices.append(outcome.notice)
 
     def replayed_receive_or_none(self, receive_id: str | None, user, label) -> Response | None:
         """received for the stock item an earlier attempt of this submission wrote; receive_failed when the id wrote

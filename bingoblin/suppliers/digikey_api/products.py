@@ -22,8 +22,11 @@ class DigiKeyProductVariation:
 
 @dataclass(frozen=True)
 class DigiKeyProductParameter:
+    """parameter_id is DigiKey's ParameterId (stable across products, unlike the text); None when it is missing."""
+
     parameter_text: str
     value_text: str
+    parameter_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,10 @@ def _optional_string(container: dict, key: str) -> str | None:
     if not isinstance(value, str):
         raise _malformed(f'{key} is {type(value).__name__}, not text')
     return value or None
+
+
+def _whole_number_or_none(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _optional_integer(container: dict, key: str) -> int | None:
@@ -166,7 +173,9 @@ def digikey_product_from_json(product_json: object) -> DigiKeyProduct:
         variations=tuple(_variation_from_json(each) for each in _optional_list(product_json, 'ProductVariations')),
         other_names=tuple(each for each in _optional_list(product_json, 'OtherNames') if isinstance(each, str)),
         parameters=tuple(
-            DigiKeyProductParameter(each['ParameterText'], each['ValueText'])
+            DigiKeyProductParameter(
+                each['ParameterText'], each['ValueText'], _whole_number_or_none(each.get('ParameterId'))
+            )
             for each in _optional_list(product_json, 'Parameters')
             if isinstance(each, dict)
             and isinstance(each.get('ParameterText'), str)

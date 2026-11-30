@@ -1,0 +1,105 @@
+/**
+ * The parameter lines of a new-part card. Before Receive: the DigiKey parameters that will fill an InvenTree parameter
+ * (shown first), then the ones that will not, each with its reason and, when it has a DigiKey ParameterId and was not
+ * matched by name, a template picker. The picker shows the plan's current resolution: the template it was chosen or
+ * remembered for, "skip always", or "not mapped". Picking "not mapped" drops this card's pick, so the parameter falls
+ * back to its remembered mapping when it has one. After Receive: how many parameters were filled and skipped. Pure, so
+ * the grouping, picker options and wording are unit tested.
+ */
+import type {
+  ParameterTemplate,
+  ReceivePlan,
+  ReceivePlanParameter,
+  ReceiveResponse,
+} from './receiveEndpoint.ts';
+
+export const NOT_MAPPED_PICKER_VALUE = 'not-mapped';
+export const SKIP_ALWAYS_PICKER_VALUE = 'skip-always';
+
+export type PlanParameterGroups = { filled: ReceivePlanParameter[]; notFilled: ReceivePlanParameter[] };
+
+export function planParameterGroups(plan: ReceivePlan): PlanParameterGroups {
+  const parameters = plan.kind === 'new_part' ? (plan.parameters ?? []) : [];
+  return {
+    filled: parameters.filter((parameter) => parameter.will_fill),
+    notFilled: parameters.filter((parameter) => !parameter.will_fill),
+  };
+}
+
+export function notFilledSummary(notFilledCount: number): string {
+  return `${notFilledCount} DigiKey parameter${notFilledCount === 1 ? '' : 's'} not filled`;
+}
+
+/** A name match always wins, and a parameter without a ParameterId cannot be remembered, so neither gets a picker. */
+export function parameterCanBeMapped(parameter: ReceivePlanParameter): boolean {
+  return parameter.digikey_parameter_id !== null && parameter.resolution !== 'name_match';
+}
+
+export function parameterPickerValue(parameter: ReceivePlanParameter): string {
+  if (parameter.resolution === 'chosen_skip' || parameter.resolution === 'remembered_skip') {
+    return SKIP_ALWAYS_PICKER_VALUE;
+  }
+  if ((parameter.resolution === 'chosen' || parameter.resolution === 'remembered') && parameter.template) {
+    return String(parameter.template.parameter_template_id);
+  }
+  return NOT_MAPPED_PICKER_VALUE;
+}
+
+export type ParameterPickerOption = { value: string; label: string };
+
+export function parameterTemplateLabel(template: Pick<ParameterTemplate, 'name' | 'units'>): string {
+  return template.units ? `${template.name} (${template.units})` : template.name;
+}
+
+/** A template the plan names that the listing lacks (it loaded earlier, or is still loading) is offered first. */
+export function parameterPickerOptions(
+  parameter: ReceivePlanParameter,
+  templates: readonly ParameterTemplate[] | null,
+): ParameterPickerOption[] {
+  const listed = templates ?? [];
+  const planned = parameter.template;
+  const offered =
+    planned && !listed.some((template) => template.parameter_template_id === planned.parameter_template_id)
+      ? [planned, ...listed]
+      : listed;
+  return [
+    { value: NOT_MAPPED_PICKER_VALUE, label: 'Not mapped' },
+    { value: SKIP_ALWAYS_PICKER_VALUE, label: 'Skip always' },
+    ...offered.map((template) => ({
+      value: String(template.parameter_template_id),
+      label: `Map to ${parameterTemplateLabel(template)}`,
+    })),
+  ];
+}
+
+/** The pick a picker value means for parameterTemplateChoicesWithPick: a template id, null = skip, undefined = drop. */
+export function parameterTemplatePickFromPickerValue(pickerValue: string | null): number | null | undefined {
+  if (pickerValue === null || pickerValue === NOT_MAPPED_PICKER_VALUE) return undefined;
+  if (pickerValue === SKIP_ALWAYS_PICKER_VALUE) return null;
+  return Number(pickerValue);
+}
+
+export function plannedParameterResolutionNote(parameter: ReceivePlanParameter): string | null {
+  const remembered = parameter.remembered_choice;
+  switch (parameter.resolution) {
+    case 'name_match':
+      return 'same name';
+    case 'chosen':
+    case 'chosen_skip':
+      return 'your pick, remembered when received';
+    case 'remembered':
+    case 'remembered_skip':
+      return `mapped earlier${remembered?.chosen_by_username ? ` by ${remembered.chosen_by_username}` : ''}`;
+    default:
+      return null;
+  }
+}
+
+/** Null when the response carries no parameter rows (an add_stock receive, or an older server). */
+export function receivedParametersLine(response: ReceiveResponse): string | null {
+  const filled = response.parameters_filled ?? [];
+  const skipped = response.parameters_skipped ?? [];
+  if (filled.length === 0 && skipped.length === 0) return null;
+  const filledText = `${filled.length} part parameter${filled.length === 1 ? '' : 's'} filled from DigiKey`;
+  return skipped.length === 0 ? `${filledText}.` : `${filledText}, ${skipped.length} not filled.`;
+}

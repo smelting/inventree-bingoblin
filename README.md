@@ -28,7 +28,9 @@ It is built around one rule: **the component's identity must be right.** The man
 - **DigiKey lookup.** Every good scan is checked against DigiKey's Product Information API. A label that disagrees with DigiKey is blocked, with both values shown.
 - **Matching to your InvenTree data.** Existing manufacturers, parts and DigiKey supplier parts are found by exact values. Similar manufacturer names are suggested, never picked for you.
 - **One-click receive.** Creates whatever is missing (manufacturer, part, manufacturer part, supplier part) plus a new stock item for the bag, in one all-or-nothing transaction. Or adds a stock item to an existing part.
-- **Remembered choices.** Your manufacturer picks and category picks are remembered and reused on later scans. You can list and forget them.
+- **Product photos.** A new part gets DigiKey's product photo as its part image, checked and re-encoded first. A photo problem never stops a receive; the card says why it was skipped. Existing parts are never changed.
+- **Part parameters.** A new part gets DigiKey's parameters (resistance, tolerance, package, ...) in the InvenTree parameter templates you made. A template with DigiKey's parameter name is filled; any other DigiKey parameter can be mapped to a template once, on the card. Numbers with units are stored only when certain, never guessed. Existing parts are never changed.
+- **Remembered choices.** Your manufacturer, category and parameter-mapping picks are remembered and reused on later scans. You can list and forget them.
 - **Sticky stock location.** Choose a location once; each card can override it.
 - **Retry safety.** A retried Receive (after a lost network answer) returns the earlier result instead of saving the bag twice.
 - **Duplicate bag detection.** A bag that was already received is flagged, with a link to the earlier stock item so you can adjust or check it out in InvenTree.
@@ -88,9 +90,22 @@ Details, version pinning and troubleshooting: [Installation](https://github.com/
 
 Both are protected settings: InvenTree shows them as `***` and never sends them back to the browser. A change applies at the next scan, with no restart. The plugin uses client credentials only, so there is no DigiKey login or callback URL.
 
+Optional: turn off **Add product photos to new parts** (`DOWNLOAD_PART_PHOTOS`, on by default) if new parts should not get DigiKey's product photo as their image. Photos are downloaded only over https from `mm.digikey.com`.
+
 Optional: set **DigiKey supplier company** to the supplier in InvenTree that is DigiKey. If it is empty, the plugin uses the only supplier named like "DigiKey", or creates one called "DigiKey" on the first receive.
 
 More: [DigiKey API Setup](https://github.com/smelting/inventree-bingoblin/wiki/DigiKey-API-Setup).
+
+## Parameters
+
+BinGoblin fills parameter templates you made; it never creates one. To set them up:
+
+1. Open **Admin Center > Parameters** and add a template per value you want on your parts, for example **Resistance**, **Tolerance**, **Package**.
+2. Set **Model Type** to **Part** (or leave it empty for every model). Templates for other models, and disabled ones, are not offered.
+3. Give numeric templates **units** (`ohm`, `F`, `H`, `A`, `V`, `W`) so InvenTree can sort and filter parts by value. "51 Ohms" from DigiKey is then stored as "51 ohm". Leave units empty for text such as Tolerance or Package; the text is stored as DigiKey writes it.
+4. Receive a new part. Templates whose name matches DigiKey's parameter name fill on their own. Open "N DigiKey parameters not filled" on the card to see why the others were skipped, and map one to a template (or skip it always). The pick is remembered when you press Receive; list or forget picks on the **Parameter mapping** tab.
+
+Templates attached to the part's category (Admin Center > Part Categories, category parameters) are added too, as InvenTree does for a new part, and filled from DigiKey when they match. A starter set per part type: [Parameters](https://github.com/smelting/inventree-bingoblin/wiki/Parameters).
 
 ## Quick start
 
