@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the Playwright browser tests in e2e/ headless against InvenTree 1.7.4 with this plugin active.
 # Reuses a server already answering on BROWSER_TEST_SERVER_PORT (default 8765); otherwise prepares and starts one,
-# and stops it afterwards. Extra arguments go to pytest, e.g. -k recorded, --headed, -x.
+# and stops it afterwards. The server it starts answers DigiKey API calls from the recorded responses
+# (scripts/run_inventree_server_with_fake_digikey.py). Extra arguments go to pytest, e.g. -k recorded, --headed, -x.
 set -euo pipefail
 
 source "$(dirname "$0")/browser_test_server_environment.sh"
@@ -29,7 +30,7 @@ if server_is_answering; then
 else
     "$repository_root/scripts/start_inventree_dev_server.sh" --prepare-only
     mkdir -p "$browser_test_data_directory"
-    (cd "$inventree_manage_py_directory" && exec python manage.py runserver "127.0.0.1:$BROWSER_TEST_SERVER_PORT" --noreload --nothreading) \
+    (cd "$inventree_manage_py_directory" && exec python "$fake_digikey_server_launcher" runserver "127.0.0.1:$BROWSER_TEST_SERVER_PORT" --noreload --nothreading) \
         >"$server_log" 2>&1 &
     started_server_pid=$!
     for _ in $(seq 120); do

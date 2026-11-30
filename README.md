@@ -27,6 +27,17 @@ Identification (milestone 2, decisions in [docs/milestone_2_decisions.md](docs/m
 - An existing part with this manufacturer and MPN means "add stock" (the user picks when there are several). No match means "new part". An InvenTree DigiKey supplier part whose MPN or manufacturer disagrees with DigiKey blocks.
 - DigiKey failures (bad credentials, rate limit, timeout, server error, unreadable answer) are distinct outcomes with an operator message. They never cause a server error and never contain the credentials.
 
+On the Receive page:
+
+- Every scan that decodes and is not garbled is identified automatically. Lookups run one at a time, oldest scan first, and each answer lands only on the card of the scan it was sent for.
+- Each scan is a card, newest first. Its one-line summary shows the status (Queued, Looking up, the outcome) and the part with its quantity. Finished cards fold to that line so a run of bags stays short; the newest scan and scans waiting for an answer stay open, and any card opens or folds with a click.
+- Final outcomes: **Add stock** (green) names the InvenTree part with its IPN, and **New part** (blue). Receiving and creating come in milestone 3.
+- Questions (yellow) are answered on the card: type the MPN from the bag, narrow by manufacturer name, pick one of up to 5 DigiKey products, pick the manufacturer (similar names first, with a filter for long lists, or "New manufacturer"), or pick the InvenTree part. The answers accumulate and are re-sent with the scan; nothing is preselected.
+- Blocking outcomes are red and lead nowhere but a rescan: label versus DigiKey and InvenTree conflicts (both values side by side), garbled scans, missing credentials, DigiKey errors, unclear DigiKey supplier company, unsupported suppliers. A DigiKey timeout, server error or rate limit offers **Retry**.
+- Every card shows the DigiKey identity (verified or not, part numbers, links), lifecycle notices and notices, any earlier answer the server no longer accepted, and the DigiKey requests left. A manufacturer applied from an earlier pick is labelled **matched by your earlier choice** with a **Forget this choice** button, which looks the scan up again.
+- A **Remembered manufacturers** tab lists the remembered picks, each with **Forget**.
+- Text boxes for answers are for typing only: a burst of keys at scanner speed in any of them, or a Ctrl chord or Alt code only a scanner sends, is moved to the scan input, and the box keeps what was typed by hand.
+
 ### Field identity rules
 
 | DataMatrix field | Meaning |
@@ -215,6 +226,8 @@ SCAN_IMPORT_BUNDLE_GIT_REF=f67eef2 scripts/run_browser_tests.sh   # test the pag
 BROWSER_TEST_CPU_THROTTLING_RATE=6 scripts/run_browser_tests.sh   # slow the page's CPU like a weak PC
 ```
 
+The server these scripts start answers every DigiKey API call from the recorded responses in `inventree_scan_import/tests/digikey_api_responses/` (`e2e/fake_digikey_api.py`, installed by `scripts/run_inventree_server_with_fake_digikey.py`), so no browser test reaches the live DigiKey API. The identify tests set throwaway credentials only after checking that the running server is that launcher, and clear them afterwards. `SCAN_IMPORT_DEV_SERVER_DIGIKEY=live scripts/start_inventree_dev_server.sh` starts the dev server against the live API instead (enter real credentials in its plugin settings; the identify tests then refuse to run).
+
 The server keeps its data in `.dev/e2e-data` (sqlite) and is prepared idempotently: migrations, admin user, URL and interface plugin integration enabled, plugin activated, static files collected, and InvenTree's prebuilt web frontend downloaded once with `invoke frontend-download --tag 1.7.4`. `run_browser_tests.sh` reuses a server already listening on `BROWSER_TEST_SERVER_PORT` (default 8765), so restart that server after rebuilding the frontend.
 
 Scans come from two places:
@@ -240,7 +253,7 @@ To add a recording, log a scan in Windows Chrome with a page that writes `+Xms k
 - `inventree_scan_import/receiving/`: identification without Django (`identify_label.py`, `inventree_matching.py`, `manufacturer_similarity.py`), the response JSON (`identify_response_json.py`), and the InvenTree database adapter with the remembered manufacturer choices (`django_catalog.py`).
 - `inventree_scan_import/api/scan_views.py`: the scan endpoint. `api/identify_views.py`: the identify and remembered-manufacturer endpoints.
 - `inventree_scan_import/tests/barcode_payloads.py`: real captures from a USB scanner, byte for byte (dropped separators, shifted header, dropped characters, truncated tails), plus separator-intact scans from InvenTree's own supplier barcode tests. Add new misbehaving scans here with a test.
-- `frontend/src/`: the receive page (`ReceivePage.tsx`), keyboard-wedge capture (`keyboardWedgeCapture.ts`), the Scanner setup tab (`ScannerSetupTab.tsx`), scanner profiles as data (`scannerSetupProfiles.ts`; add a scanner model there), test-scan diagnosis (`testScanDiagnosis.ts`) and a Code 128 Code Set B encoder (`code128.ts`, `Code128Barcode.tsx`). Unit tests: `cd frontend && npm test`.
+- `frontend/src/`: the receive page (`ReceivePage.tsx`), its scan queue (`scanQueue.ts`), identify answers and outcome presentation (`identifyAnswers.ts`, `identifyOutcomePresentation.ts`, `IdentifyResultView.tsx`, `identifyEndpoint.ts`), the Remembered manufacturers tab (`RememberedManufacturersTab.tsx`), scanner-burst diversion out of answer boxes (`scannerBurstDiversion.ts`), keyboard-wedge capture (`keyboardWedgeCapture.ts`), the Scanner setup tab (`ScannerSetupTab.tsx`), scanner profiles as data (`scannerSetupProfiles.ts`; add a scanner model there), test-scan diagnosis (`testScanDiagnosis.ts`) and a Code 128 Code Set B encoder (`code128.ts`, `Code128Barcode.tsx`). Unit tests: `cd frontend && npm test`.
 - `e2e/`: Playwright browser tests, keystroke recordings and the CDP keystroke replay.
 
 ## License

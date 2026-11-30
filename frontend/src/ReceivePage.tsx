@@ -12,29 +12,44 @@ import {
   Text,
   TextInput,
   Title,
+  UnstyledButton,
 } from '@mantine/core';
 import type { InvenTreePluginContext } from '@inventreedb/ui';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
+import { IdentifyResultView, type IdentifyResultActions } from './IdentifyResultView';
+import { RememberedManufacturersTab } from './RememberedManufacturersTab';
 import { ScannerSetupTab } from './ScannerSetupTab';
+import { identifyRequestBody } from './identifyAnswers';
+import { IDENTIFY_ENDPOINT, type IdentifyAnswers, rememberedManufacturerEndpoint } from './identifyEndpoint';
+import { isOutcomeAQuestion, scanAttemptSummary } from './identifyOutcomePresentation';
 import { attachKeyboardWedgeCapture, isEditableElement, withControlCharactersVisible } from './keyboardWedgeCapture';
-import { SCAN_ENDPOINT, type ScannedLabel, errorMessageFromFailedRequest } from './scanEndpoint';
+import {
+  SCAN_ENDPOINT,
+  type ScanRequestBody,
+  type ScannedLabel,
+  errorMessageFromFailedRequest,
+} from './scanEndpoint';
+import {
+  type ScanAttempt,
+  attemptsWithAnswerQueued,
+  attemptsWithDecodeFailed,
+  attemptsWithDecodeSucceeded,
+  attemptsWithLookupAnswered,
+  attemptsWithLookupRequestFailed,
+  attemptsWithLookupRequeued,
+  attemptsWithLookupStarted,
+  newScanAttempt,
+  oldestAttemptAwaitingDecode,
+  oldestAttemptAwaitingLookup,
+} from './scanQueue';
+import { ScannerBurstDetector, divertScannerBurstToScanInput } from './scannerBurstDiversion';
 import { NETUM_C750_SETUP_PROFILE } from './scannerSetupProfiles';
 
 const SUPPLIER_CHOICES = ['DigiKey', 'Mouser', 'LCSC'];
 const RECEIVE_TAB = 'receive';
 const SCANNER_SETUP_TAB = 'scanner-setup';
-
-type ScanRequestBody = { barcode: string } | { supplier: string; supplier_sku: string };
-
-type ScanAttempt = {
-  attemptId: number;
-  typedText: string;
-  requestBody: ScanRequestBody;
-  state: 'waiting' | 'decoded' | 'failed';
-  label?: ScannedLabel;
-  errorMessage?: string;
-};
+const REMEMBERED_MANUFACTURERS_TAB = 'remembered-manufacturers';
 
 const BARCODE_FORMAT_DESCRIPTIONS: Record<string, string> = {
   iso15434: '2D label',
@@ -148,7 +163,7 @@ function DecodedLabelCard({ label, typedText }: { label: ScannedLabel; typedText
   );
 }
 
-function ScanAttemptCard({ attempt }: { attempt: ScanAttempt }) {
+function ScanDecodeView({ attempt }: { attempt: ScanAttempt }) {
   if (attempt.state === 'waiting') {
     return <Text c='dimmed'>Decoding {withControlCharactersVisible(attempt.typedText)}</Text>;
   }
@@ -165,64 +180,161 @@ function ScanAttemptCard({ attempt }: { attempt: ScanAttempt }) {
   return <DecodedLabelCard label={attempt.label!} typedText={attempt.typedText} />;
 }
 
-function attemptSummary(attempt: ScanAttempt): string {
-  if (attempt.state === 'waiting') return 'decoding';
-  if (attempt.state === 'failed') return attempt.errorMessage ?? 'failed';
-  const label = attempt.label!;
-  if (label.scan_is_garbled) return 'Garbled scan, rescan this label';
-  return [label.supplier, label.supplier_sku, label.manufacturer_part_number, label.quantity]
-    .filter((part) => part !== null && part !== undefined)
-    .join(' · ');
+/** Expanded unless the user folded it: the newest scan, and any scan whose lookup waits for an answer. */
+function isExpandedByDefault(attempt: ScanAttempt, isNewest: boolean): boolean {
+  if (isNewest) return true;
+  const response = attempt.lookup?.response;
+  return response ? isOutcomeAQuestion(response.outcome) : false;
+}
+
+function ScanAttemptCard({
+  attempt,
+  isExpanded,
+  toggleExpanded,
+  actions,
+}: {
+  attempt: ScanAttempt;
+  isExpanded: boolean;
+  toggleExpanded: () => void;
+  actions: IdentifyResultActions;
+}) {
+  const summary = scanAttemptSummary(attempt);
+  const lookup = attempt.lookup;
+  return (
+    <Paper
+      withBorder
+      p='xs'
+      data-scan-attempt={attempt.attemptId}
+      data-scan-summary-badge={summary.badge}
+      data-scan-expanded={isExpanded ? 'true' : 'false'}
+      data-lookup-outcome={lookup?.response?.outcome ?? ''}
+      data-lookup-busy={lookup && lookup.status !== 'settled' ? 'true' : 'false'}
+    >
+      <UnstyledButton
+        onClick={toggleExpanded}
+        onMouseDown={(event) => event.preventDefault()}
+        tabIndex={-1}
+        w='100%'
+        data-scan-summary-line='true'
+      >
+        <Group gap='sm' wrap='nowrap'>
+          <Text size='sm' c='dimmed' w={28}>
+            #{attempt.attemptId}
+          </Text>
+          <Badge color={summary.color} variant='light' miw={110}>
+            {summary.badge}
+          </Badge>
+          <Text size='sm' truncate='end' style={{ flex: 1 }}>
+            {withControlCharactersVisible(summary.text)}
+          </Text>
+          <Text size='xs' c='dimmed'>
+            {isExpanded ? 'hide' : 'show'}
+          </Text>
+        </Group>
+      </UnstyledButton>
+      {isExpanded && (
+        <Stack gap='sm' mt='sm'>
+          {lookup && (
+            <IdentifyResultView
+              response={lookup.response}
+              lookupInProgress={lookup.status !== 'settled'}
+              requestErrorMessage={lookup.requestErrorMessage}
+              actions={actions}
+            />
+          )}
+          <ScanDecodeView attempt={attempt} />
+        </Stack>
+      )}
+    </Paper>
+  );
 }
 
 function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; isActive: boolean }) {
   const scanInputRef = useRef<HTMLInputElement>(null);
   const nextAttemptId = useRef(1);
   const [attempts, setAttempts] = useState<ScanAttempt[]>([]);
+  const [expandedOverrides, setExpandedOverrides] = useState<Record<number, boolean>>({});
   const [manualSupplier, setManualSupplier] = useState<string | null>('DigiKey');
   const [manualSku, setManualSku] = useState('');
-  const requestInFlight = useRef(false);
+  const decodeRequestInFlight = useRef(false);
+  const identifyRequestInFlight = useRef(false);
 
   const focusScanInput = useCallback(() => scanInputRef.current?.focus(), []);
 
   const enqueueScan = useCallback((typedText: string, requestBody: ScanRequestBody) => {
     const attemptId = nextAttemptId.current++;
-    setAttempts((previous) => [
-      { attemptId, typedText, requestBody, state: 'waiting' },
-      ...previous,
-    ]);
+    setAttempts((previous) => [newScanAttempt(attemptId, typedText, requestBody), ...previous]);
   }, []);
 
   useEffect(() => {
-    if (requestInFlight.current) return;
-    const oldestWaiting = [...attempts].reverse().find((attempt) => attempt.state === 'waiting');
+    if (decodeRequestInFlight.current) return;
+    const oldestWaiting = oldestAttemptAwaitingDecode(attempts);
     if (!oldestWaiting) return;
-    requestInFlight.current = true;
-    const settle = (update: Partial<ScanAttempt>) => {
-      requestInFlight.current = false;
-      setAttempts((previous) =>
-        previous.map((attempt) =>
-          attempt.attemptId === oldestWaiting.attemptId ? { ...attempt, ...update } : attempt,
-        ),
-      );
-    };
+    decodeRequestInFlight.current = true;
     context.api
       .post(SCAN_ENDPOINT, oldestWaiting.requestBody)
-      .then((response: any) => settle({ state: 'decoded', label: response.data.label }))
-      .catch((error: any) =>
-        settle({ state: 'failed', errorMessage: errorMessageFromFailedRequest(error) }),
-      );
+      .then((response: any) => {
+        decodeRequestInFlight.current = false;
+        setAttempts((previous) => attemptsWithDecodeSucceeded(previous, oldestWaiting.attemptId, response.data.label));
+      })
+      .catch((error: any) => {
+        decodeRequestInFlight.current = false;
+        setAttempts((previous) =>
+          attemptsWithDecodeFailed(previous, oldestWaiting.attemptId, errorMessageFromFailedRequest(error)),
+        );
+      });
+  }, [attempts, context.api]);
+
+  useEffect(() => {
+    if (identifyRequestInFlight.current) return;
+    const oldestQueued = oldestAttemptAwaitingLookup(attempts);
+    if (!oldestQueued?.lookup) return;
+    const { attemptId } = oldestQueued;
+    const { requestNumber, answersToSend } = oldestQueued.lookup;
+    identifyRequestInFlight.current = true;
+    setAttempts((previous) => attemptsWithLookupStarted(previous, attemptId, requestNumber));
+    context.api
+      .post(IDENTIFY_ENDPOINT, identifyRequestBody(oldestQueued.requestBody, answersToSend))
+      .then((response: any) => {
+        identifyRequestInFlight.current = false;
+        setAttempts((previous) => attemptsWithLookupAnswered(previous, attemptId, requestNumber, response.data));
+      })
+      .catch((error: any) => {
+        identifyRequestInFlight.current = false;
+        setAttempts((previous) =>
+          attemptsWithLookupRequestFailed(previous, attemptId, requestNumber, errorMessageFromFailedRequest(error)),
+        );
+      });
   }, [attempts, context.api]);
 
   useEffect(() => {
     if (!isActive) return;
     focusScanInput();
-    const redirectStrayTypingToScanInput = (event: KeyboardEvent) => {
-      if (isEditableElement(document.activeElement)) return;
+    const scannerBurstDetector = new ScannerBurstDetector();
+    let personTextBoxBeingWatched: HTMLInputElement | null = null;
+    const keepScansInScanInput = (event: KeyboardEvent) => {
+      const scanInput = scanInputRef.current;
+      const activeElement = document.activeElement;
+      if (!scanInput || activeElement === scanInput) {
+        scannerBurstDetector.reset();
+        return;
+      }
+      if (activeElement instanceof HTMLInputElement && isEditableElement(activeElement)) {
+        if (activeElement !== personTextBoxBeingWatched) {
+          scannerBurstDetector.reset();
+          personTextBoxBeingWatched = activeElement;
+        }
+        const verdict = scannerBurstDetector.observeKeydown(event, activeElement.value);
+        if (verdict.scannerBurstDetected) {
+          divertScannerBurstToScanInput(event, activeElement, scanInput, verdict.valueBeforeBurst);
+        }
+        return;
+      }
+      if (isEditableElement(activeElement)) return;
       if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) focusScanInput();
     };
-    window.addEventListener('keydown', redirectStrayTypingToScanInput, true);
-    return () => window.removeEventListener('keydown', redirectStrayTypingToScanInput, true);
+    window.addEventListener('keydown', keepScansInScanInput, true);
+    return () => window.removeEventListener('keydown', keepScansInScanInput, true);
   }, [focusScanInput, isActive]);
 
   useEffect(() => {
@@ -240,7 +352,39 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     focusScanInput();
   };
 
-  const [latestAttempt, ...earlierAttempts] = attempts;
+  const actionsForAttempt = (attemptId: number): IdentifyResultActions => ({
+    answer: (newAnswer: IdentifyAnswers) => {
+      setAttempts((previous) => attemptsWithAnswerQueued(previous, attemptId, newAnswer));
+      focusScanInput();
+    },
+    retry: () => {
+      setAttempts((previous) => attemptsWithLookupRequeued(previous, attemptId));
+      focusScanInput();
+    },
+    forgetRememberedManufacturer: (digikeyManufacturerId: number) => {
+      const lookUpAgainEveryScanThatUsedIt = () =>
+        setAttempts((previous) =>
+          previous.reduce(
+            (updated, attempt) =>
+              attempt.lookup?.response?.manufacturer?.remembered_choice?.digikey_manufacturer_id ===
+              digikeyManufacturerId
+                ? attemptsWithLookupRequeued(updated, attempt.attemptId)
+                : updated,
+            previous,
+          ),
+        );
+      context.api
+        .delete(rememberedManufacturerEndpoint(digikeyManufacturerId))
+        .catch(() => undefined)
+        .finally(lookUpAgainEveryScanThatUsedIt);
+      focusScanInput();
+    },
+  });
+
+  const toggleExpanded = (attemptId: number, currentlyExpanded: boolean) => {
+    setExpandedOverrides((previous) => ({ ...previous, [attemptId]: !currentlyExpanded }));
+    focusScanInput();
+  };
 
   return (
     <Stack gap='md' pt='md'>
@@ -256,6 +400,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
         }
         autoComplete='off'
         spellCheck={false}
+        data-scan-input='true'
       />
       <Group align='end' gap='sm'>
         <Select
@@ -276,35 +421,34 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
               submitManualEntry();
             }
           }}
+          autoComplete='off'
+          spellCheck={false}
           style={{ flexGrow: 1 }}
         />
         <Button onClick={submitManualEntry} disabled={!manualSku.trim()}>
           Look up
         </Button>
       </Group>
-      {latestAttempt && (
-        <Paper withBorder p='md'>
-          <ScanAttemptCard attempt={latestAttempt} />
-        </Paper>
-      )}
-      {earlierAttempts.length > 0 && (
-        <Paper withBorder p='md'>
-          <Title order={5} mb='xs'>
-            Earlier scans this session
-          </Title>
-          <Table>
-            <Table.Tbody>
-              {earlierAttempts.map((attempt) => (
-                <Table.Tr key={attempt.attemptId}>
-                  <Table.Td w={40}>{attempt.attemptId}</Table.Td>
-                  <Table.Td c={attempt.state === 'failed' || attempt.label?.scan_is_garbled ? 'red' : undefined}>
-                    {attemptSummary(attempt)}
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </Paper>
+      {attempts.length > 0 && (
+        <Stack gap='xs'>
+          {attempts.length > 1 && (
+            <Title order={5}>
+              Scans this session ({attempts.length})
+            </Title>
+          )}
+          {attempts.map((attempt, index) => {
+            const isExpanded = expandedOverrides[attempt.attemptId] ?? isExpandedByDefault(attempt, index === 0);
+            return (
+              <ScanAttemptCard
+                key={attempt.attemptId}
+                attempt={attempt}
+                isExpanded={isExpanded}
+                toggleExpanded={() => toggleExpanded(attempt.attemptId, isExpanded)}
+                actions={actionsForAttempt(attempt.attemptId)}
+              />
+            );
+          })}
+        </Stack>
       )}
     </Stack>
   );
@@ -319,6 +463,7 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
         <Tabs.List>
           <Tabs.Tab value={RECEIVE_TAB}>Receive</Tabs.Tab>
           <Tabs.Tab value={SCANNER_SETUP_TAB}>Scanner setup</Tabs.Tab>
+          <Tabs.Tab value={REMEMBERED_MANUFACTURERS_TAB}>Remembered manufacturers</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value={RECEIVE_TAB}>
           <ReceiveTab context={context} isActive={activeTab === RECEIVE_TAB} />
@@ -329,6 +474,9 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
             profile={NETUM_C750_SETUP_PROFILE}
             isActive={activeTab === SCANNER_SETUP_TAB}
           />
+        </Tabs.Panel>
+        <Tabs.Panel value={REMEMBERED_MANUFACTURERS_TAB}>
+          <RememberedManufacturersTab context={context} isActive={activeTab === REMEMBERED_MANUFACTURERS_TAB} />
         </Tabs.Panel>
       </Tabs>
     </Stack>

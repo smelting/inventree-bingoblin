@@ -23,3 +23,5 @@ export function errorMessageFromFailedRequest(error: any): string {
   if (responseData && typeof responseData === 'object') return JSON.stringify(responseData);
   return error?.message ?? 'The scan request failed.';
 }
+
+export type ScanRequestBody = { barcode: string } | { supplier: string; supplier_sku: string };

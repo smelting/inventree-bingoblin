@@ -2,6 +2,7 @@
 # Prepares (idempotently) and runs a throwaway InvenTree with the scan-import plugin active, data in .dev/e2e-data.
 # Usage: start_inventree_dev_server.sh [--prepare-only]. Port from BROWSER_TEST_SERVER_PORT (default 8765).
 # SCAN_IMPORT_BUNDLE_GIT_REF=<ref> serves the plugin's frontend bundle as committed at <ref> instead of the working tree.
+# DigiKey API calls are answered from the recorded test responses unless SCAN_IMPORT_DEV_SERVER_DIGIKEY=live.
 set -euo pipefail
 
 source "$(dirname "$0")/browser_test_server_environment.sh"
@@ -40,4 +41,10 @@ if [ "${1:-}" = "--prepare-only" ]; then
     exit 0
 fi
 echo "InvenTree $inventree_target_version serving $BROWSER_TEST_SERVER_URL (login $BROWSER_TEST_ADMIN_USERNAME / $BROWSER_TEST_ADMIN_PASSWORD)"
-exec python manage.py runserver "127.0.0.1:$BROWSER_TEST_SERVER_PORT" --noreload --nothreading
+if [ "${SCAN_IMPORT_DEV_SERVER_DIGIKEY:-fake}" = "live" ]; then
+    rm -f "$BROWSER_TEST_FAKE_DIGIKEY_MARKER_FILE"
+    echo "DigiKey API calls go to the live DigiKey API; the browser tests refuse to run against this server"
+    exec python manage.py runserver "127.0.0.1:$BROWSER_TEST_SERVER_PORT" --noreload --nothreading
+fi
+echo "DigiKey API calls are answered from the recorded responses (SCAN_IMPORT_DEV_SERVER_DIGIKEY=live for the real API)"
+exec python "$fake_digikey_server_launcher" runserver "127.0.0.1:$BROWSER_TEST_SERVER_PORT" --noreload --nothreading

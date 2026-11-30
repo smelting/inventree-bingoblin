@@ -1,0 +1,149 @@
+/**
+ * How each identify outcome looks on the page, and the one-line summary of a scan card. Pure, so the mapping is unit
+ * tested.
+ *
+ * Final outcomes are green (add stock) or blue (new part); questions are yellow and wait for the user; blocking
+ * outcomes are red and lead nowhere but a rescan or another scan. Nothing is ever preselected for the user.
+ */
+import type { DigiKeyRateLimit, IdentifyOutcome, IdentifyResponse } from './identifyEndpoint.ts';
+import type { ScanAttempt } from './scanQueue.ts';
+
+export type OutcomeKind = 'final' | 'question' | 'blocking';
+
+export type OutcomePresentation = {
+  kind: OutcomeKind;
+  color: 'green' | 'blue' | 'yellow' | 'red';
+  title: string;
+  badge: string;
+  retryOffered: boolean;
+};
+
+const FINAL_ADD_STOCK: OutcomePresentation = {
+  kind: 'final',
+  color: 'green',
+  title: 'Add stock to an existing part',
+  badge: 'Add stock',
+  retryOffered: false,
+};
+
+function question(title: string, badge: string): OutcomePresentation {
+  return { kind: 'question', color: 'yellow', title, badge, retryOffered: false };
+}
+
+function blocking(title: string, badge: string, retryOffered = false): OutcomePresentation {
+  return { kind: 'blocking', color: 'red', title, badge, retryOffered };
+}
+
+export const PRESENTATION_BY_OUTCOME: Record<IdentifyOutcome, OutcomePresentation> = {
+  add_stock_to_existing_part: FINAL_ADD_STOCK,
+  new_part: { kind: 'final', color: 'blue', title: 'New part', badge: 'New part', retryOffered: false },
+  digikey_not_found: question('DigiKey part number not found', 'Type the MPN'),
+  choose_digikey_candidate: question('Pick the DigiKey product on the bag', 'Pick product'),
+  too_many_matches: question('Too many matches', 'Narrow down'),
+  choose_manufacturer: question('Pick the manufacturer', 'Pick manufacturer'),
+  choose_existing_part: question('Pick the InvenTree part', 'Pick part'),
+  identity_conflict: blocking('Blocked: the label and DigiKey disagree', 'Blocked: label vs DigiKey'),
+  inventree_conflict: blocking('Blocked: an InvenTree supplier part disagrees with DigiKey', 'Blocked: InvenTree conflict'),
+  refused_garbled_scan: blocking('Garbled scan — rescan this label', 'Garbled'),
+  nothing_to_look_up: blocking('Nothing to look up', 'Nothing to look up'),
+  supplier_not_supported: blocking('Supplier not supported yet', 'Not supported'),
+  credentials_not_set: blocking('DigiKey API credentials are not set', 'No credentials'),
+  digikey_authentication_failed: blocking('DigiKey refused the credentials', 'DigiKey refused'),
+  digikey_rate_limited: blocking("DigiKey's request limit is reached", 'Rate limited', true),
+  digikey_unreachable: blocking('DigiKey did not answer', 'DigiKey unreachable', true),
+  digikey_server_error: blocking('DigiKey server error', 'DigiKey error', true),
+  digikey_request_rejected: blocking('DigiKey rejected the request', 'DigiKey rejected'),
+  digikey_malformed_response: blocking('DigiKey answered with something unreadable', 'DigiKey unreadable'),
+  digikey_supplier_company_unclear: blocking('Blocked: the DigiKey supplier company is unclear', 'Supplier unclear'),
+};
+
+/** An outcome this page does not know (a newer server) blocks, so it can never lead to receiving. */
+export function presentationOfOutcome(outcome: string): OutcomePresentation {
+  return (
+    PRESENTATION_BY_OUTCOME[outcome as IdentifyOutcome] ??
+    blocking(`Unknown outcome "${outcome}" — not usable by this page`, 'Unknown outcome')
+  );
+}
+
+export function isOutcomeAQuestion(outcome: string): boolean {
+  return presentationOfOutcome(outcome).kind === 'question';
+}
+
+/** Manufacturer and MPN as InvenTree will know them (the resolved company), else as DigiKey or the label has them. */
+export function partIdentityText(response: IdentifyResponse): string {
+  const chosenPart = response.inventree?.chosen_part;
+  if (response.outcome === 'add_stock_to_existing_part' && chosenPart) {
+    const ipnText = chosenPart.part.ipn ? ` (IPN ${chosenPart.part.ipn})` : '';
+    return `${chosenPart.part.full_name || chosenPart.part.name}${ipnText} · ${chosenPart.manufacturer.name} ${chosenPart.manufacturer_part_number}`;
+  }
+  const product = response.digikey?.product;
+  if (product) {
+    const manufacturerName =
+      response.outcome === 'new_part' && response.manufacturer?.company
+        ? response.manufacturer.company.name
+        : product.manufacturer_name;
+    return `${manufacturerName} ${product.manufacturer_part_number}`;
+  }
+  const label = response.label;
+  return [label.supplier_sku, label.manufacturer_part_number].filter(Boolean).join(' · ');
+}
+
+export type ScanSummary = { badge: string; color: string; text: string };
+
+function labelText(attempt: ScanAttempt): string {
+  const label = attempt.label;
+  if (!label) return attempt.typedText;
+  return [label.supplier, label.supplier_sku, label.manufacturer_part_number]
+    .filter((part) => part !== null && part !== undefined && part !== '')
+    .join(' · ');
+}
+
+function withQuantity(text: string, attempt: ScanAttempt): string {
+  const quantity = attempt.label?.quantity;
+  return quantity === null || quantity === undefined ? text : `${text} · qty ${quantity}`;
+}
+
+/** The collapsed card: where the scan stands, and which part it is. */
+export function scanAttemptSummary(attempt: ScanAttempt): ScanSummary {
+  if (attempt.state === 'waiting') return { badge: 'Decoding', color: 'gray', text: attempt.typedText };
+  if (attempt.state === 'failed') {
+    return { badge: 'Not recognized', color: 'red', text: attempt.errorMessage ?? 'The scan was not recognized.' };
+  }
+  if (attempt.label?.scan_is_garbled) return { badge: 'Garbled', color: 'red', text: 'Rescan this label' };
+  const lookup = attempt.lookup;
+  if (!lookup) return { badge: 'Decoded', color: 'gray', text: withQuantity(labelText(attempt), attempt) };
+  if (lookup.status === 'queued' || lookup.status === 'looking_up') {
+    const badge = lookup.response ? 'Checking answer' : lookup.status === 'queued' ? 'Queued' : 'Looking up';
+    return { badge, color: 'gray', text: withQuantity(labelText(attempt), attempt) };
+  }
+  if (!lookup.response) {
+    return { badge: 'Lookup failed', color: 'red', text: lookup.requestErrorMessage ?? 'The lookup failed.' };
+  }
+  const presentation = presentationOfOutcome(lookup.response.outcome);
+  return {
+    badge: presentation.badge,
+    color: presentation.color,
+    text: withQuantity(partIdentityText(lookup.response), attempt),
+  };
+}
+
+/** Small print for the page: how many DigiKey requests are left; null when DigiKey sent no limit headers. */
+export function digikeyRequestsLeftText(rateLimit: DigiKeyRateLimit | null): string | null {
+  if (!rateLimit) return null;
+  const parts: string[] = [];
+  if (rateLimit.daily_remaining !== null) {
+    parts.push(
+      rateLimit.daily_limit !== null
+        ? `${rateLimit.daily_remaining} of ${rateLimit.daily_limit} today`
+        : `${rateLimit.daily_remaining} today`,
+    );
+  }
+  if (rateLimit.burst_remaining !== null) {
+    parts.push(
+      rateLimit.burst_limit_per_minute !== null
+        ? `${rateLimit.burst_remaining} of ${rateLimit.burst_limit_per_minute} this minute`
+        : `${rateLimit.burst_remaining} this minute`,
+    );
+  }
+  return parts.length ? `DigiKey requests left: ${parts.join(', ')}` : null;
+}

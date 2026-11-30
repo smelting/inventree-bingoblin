@@ -1,0 +1,233 @@
+/**
+ * The milestone 2 contract (docs/milestone_2_api.md): POST /identify/ is stateless, so the page re-sends the scan input
+ * with every answer given so far, and every outcome is a 200 with the same top-level keys. The remembered
+ * manufacturer choices (decision 12) are listed and deleted through their own endpoints.
+ */
+import type { ScanRequestBody, ScannedLabel } from './scanEndpoint.ts';
+
+export const IDENTIFY_ENDPOINT = '/plugin/scan-import/identify/';
+export const REMEMBERED_MANUFACTURERS_ENDPOINT = '/plugin/scan-import/remembered-manufacturers/';
+
+export function rememberedManufacturerEndpoint(digikeyManufacturerId: number): string {
+  return `${REMEMBERED_MANUFACTURERS_ENDPOINT}${digikeyManufacturerId}/`;
+}
+
+export type IdentifyOutcome =
+  | 'refused_garbled_scan'
+  | 'nothing_to_look_up'
+  | 'supplier_not_supported'
+  | 'credentials_not_set'
+  | 'digikey_authentication_failed'
+  | 'digikey_rate_limited'
+  | 'digikey_unreachable'
+  | 'digikey_server_error'
+  | 'digikey_request_rejected'
+  | 'digikey_malformed_response'
+  | 'digikey_not_found'
+  | 'choose_digikey_candidate'
+  | 'too_many_matches'
+  | 'identity_conflict'
+  | 'digikey_supplier_company_unclear'
+  | 'inventree_conflict'
+  | 'choose_manufacturer'
+  | 'choose_existing_part'
+  | 'add_stock_to_existing_part'
+  | 'new_part';
+
+export type DigiKeyProductNumber = { digikey_product_number: string; package_type_name: string | null };
+
+export type DigiKeyProduct = {
+  manufacturer_name: string;
+  digikey_manufacturer_id: number | null;
+  manufacturer_part_number: string;
+  product_description: string | null;
+  detailed_description: string | null;
+  datasheet_url: string | null;
+  product_url: string | null;
+  product_status: string | null;
+  is_discontinued: boolean;
+  is_end_of_life: boolean;
+  date_last_buy_chance: string | null;
+  digikey_product_numbers: DigiKeyProductNumber[];
+};
+
+export type DigiKeyCandidate = DigiKeyProduct & { candidate_key: string };
+
+export type DigiKeySection = {
+  verified: boolean;
+  looked_up_by: 'digikey_part_number' | 'manufacturer_part_number' | null;
+  looked_up_value: string | null;
+  explanation: string;
+  label_sku_unknown_to_digikey: string | null;
+  searched_manufacturer_part_number: string | null;
+  searched_manufacturer_part_number_source: 'label' | 'typed_by_user' | null;
+  manual_mpn_entry_offered: boolean;
+  product: DigiKeyProduct | null;
+  matched_digikey_product_number: string | null;
+  matched_package_type_name: string | null;
+  candidates: DigiKeyCandidate[];
+  exact_match_count: number | null;
+  exact_match_manufacturer_names: string[];
+  candidate_list_may_be_incomplete: boolean;
+};
+
+export type InvenTreeCompany = {
+  company_id: number;
+  name: string;
+  description: string;
+  website: string;
+  is_manufacturer: boolean;
+  is_supplier: boolean;
+  active: boolean;
+  web_url: string | null;
+};
+
+export type InvenTreePart = {
+  part_id: number;
+  name: string;
+  full_name: string;
+  ipn: string | null;
+  description: string;
+  active: boolean;
+  web_url: string | null;
+};
+
+export type InvenTreeManufacturerPart = {
+  manufacturer_part_id: number;
+  manufacturer_part_number: string;
+  manufacturer: InvenTreeCompany;
+  part: InvenTreePart;
+  web_url: string | null;
+};
+
+export type InvenTreeSupplierPart = {
+  supplier_part_id: number;
+  sku: string;
+  supplier: InvenTreeCompany;
+  part: InvenTreePart;
+  manufacturer_part: InvenTreeManufacturerPart | null;
+  active: boolean;
+  web_url: string | null;
+};
+
+export type RememberedManufacturerChoice = {
+  digikey_manufacturer_id: number;
+  digikey_manufacturer_name: string;
+  company_id: number;
+  chosen_by_username: string | null;
+  chosen_at: string | null;
+};
+
+export type ManufacturerOption = {
+  company: InvenTreeCompany;
+  similarity: number;
+  is_similar: boolean;
+  is_exact_name_match: boolean;
+};
+
+export type ManufacturerResolution =
+  | 'exact_name_match'
+  | 'matched_by_remembered_choice'
+  | 'user_pick'
+  | 'new_manufacturer'
+  | 'unresolved';
+
+export type ManufacturerSection = {
+  resolution: ManufacturerResolution;
+  company: InvenTreeCompany | null;
+  remembered_choice: RememberedManufacturerChoice | null;
+  options: ManufacturerOption[];
+  new_manufacturer_allowed: boolean;
+};
+
+export type InvenTreeSection = {
+  matched_parts: InvenTreeManufacturerPart[];
+  chosen_part: InvenTreeManufacturerPart | null;
+  same_manufacturer_part_number_under_other_manufacturers: InvenTreeManufacturerPart[];
+  digikey_supplier: InvenTreeCompany | null;
+  digikey_supplier_parts: InvenTreeSupplierPart[];
+  unclear_digikey_suppliers: InvenTreeCompany[];
+};
+
+export type IdentityConflict = {
+  kind: 'manufacturer_part_number_differs' | 'sku_not_among_product_variations' | string;
+  label_value: string;
+  digikey_values: string[];
+  message: string;
+};
+
+export type InvenTreeConflict = {
+  kind:
+    | 'supplier_part_manufacturer_part_number_differs'
+    | 'supplier_part_manufacturer_differs'
+    | 'supplier_part_has_no_manufacturer_part'
+    | string;
+  supplier_part: InvenTreeSupplierPart;
+  inventree_manufacturer_name: string | null;
+  inventree_manufacturer_part_number: string | null;
+  digikey_manufacturer_name: string;
+  digikey_manufacturer_part_number: string;
+  message: string;
+};
+
+export type IdentifyAnswerName =
+  | 'typed_manufacturer_part_number'
+  | 'narrow_by_manufacturer_name'
+  | 'digikey_candidate_key'
+  | 'manufacturer_choice'
+  | 'manufacturer_part_choice';
+
+export type RejectedChoice = { choice: IdentifyAnswerName; sent_value: string; message: string };
+
+export type DigiKeyError = {
+  error_type: string;
+  error_text: string;
+  http_status: number | null;
+  request_id: string | null;
+  retry_after_seconds: number | null;
+};
+
+export type DigiKeyRateLimit = {
+  daily_limit: number | null;
+  daily_remaining: number | null;
+  burst_limit_per_minute: number | null;
+  burst_remaining: number | null;
+  retry_after_seconds: number | null;
+};
+
+export type IdentifyResponse = {
+  outcome: IdentifyOutcome;
+  message: string;
+  label: ScannedLabel;
+  digikey: DigiKeySection | null;
+  identity_conflicts: IdentityConflict[];
+  lifecycle_notices: string[];
+  manufacturer: ManufacturerSection | null;
+  inventree: InvenTreeSection | null;
+  inventree_conflicts: InvenTreeConflict[];
+  notices: string[];
+  rejected_choices: RejectedChoice[];
+  digikey_error: DigiKeyError | null;
+  rate_limit: DigiKeyRateLimit | null;
+};
+
+export type ManufacturerChoice = { company_id: number } | { new_manufacturer: true };
+
+export type IdentifyAnswers = {
+  typed_manufacturer_part_number?: string;
+  narrow_by_manufacturer_name?: string;
+  digikey_candidate_key?: string;
+  manufacturer_choice?: ManufacturerChoice;
+  manufacturer_part_choice?: number;
+};
+
+export type IdentifyRequestBody = ScanRequestBody & IdentifyAnswers;
+
+export type RememberedManufacturerChoiceListing = RememberedManufacturerChoice & {
+  company: InvenTreeCompany | null;
+  company_is_usable_manufacturer: boolean;
+};
+
+export type RememberedManufacturerChoicesResponse = {
+  remembered_manufacturer_choices: RememberedManufacturerChoiceListing[];
+};

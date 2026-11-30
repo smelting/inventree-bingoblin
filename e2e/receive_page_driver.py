@@ -1,4 +1,5 @@
-"""Drives the Scan & Receive page inside the real InvenTree web UI and captures every decode request it makes."""
+"""Drives the Scan & Receive page inside the real InvenTree web UI and captures every decode and identify request it
+makes."""
 
 import dataclasses
 import os
@@ -11,6 +12,7 @@ from keystroke_scripts import Keystroke
 
 RECEIVE_PAGE_PATH = '/web/plugin/scan-import/receive'
 SCAN_ENDPOINT_PATH = '/plugin/scan-import/scan/'
+IDENTIFY_ENDPOINT_PATH = '/plugin/scan-import/identify/'
 SCAN_INPUT_ACCESSIBLE_NAME = re.compile(r'^\s*scan', re.IGNORECASE)
 MANUAL_SKU_INPUT_ACCESSIBLE_NAME = re.compile(r'supplier part number', re.IGNORECASE)
 QUIET_PERIOD_PROVING_NO_FURTHER_SCAN_SECONDS = 1.0
@@ -35,6 +37,10 @@ def is_scan_request(request) -> bool:
     return request.method == 'POST' and request.url.split('?')[0].endswith(SCAN_ENDPOINT_PATH)
 
 
+def is_identify_request(request) -> bool:
+    return request.method == 'POST' and request.url.split('?')[0].endswith(IDENTIFY_ENDPOINT_PATH)
+
+
 @dataclasses.dataclass
 class ScanExchange:
     """One POST to the scan endpoint: what the page sent and what the server answered."""
@@ -51,6 +57,10 @@ class ScanExchange:
     def label(self) -> dict | None:
         return self.response_body.get('label')
 
+    @property
+    def outcome(self) -> str | None:
+        return self.response_body.get('outcome')
+
 
 class ReceivePageDriver:
     """The page, its scan input, and every scan exchange so far, in the order the responses arrived.
@@ -62,8 +72,10 @@ class ReceivePageDriver:
         self.page = page
         self.server_url = server_url
         self.scan_exchanges: list[ScanExchange] = []
+        self.identify_exchanges: list[ScanExchange] = []
         self.cdp_session = page.context.new_cdp_session(page)
         page.on('response', self.record_scan_exchange)
+        page.on('response', self.record_identify_exchange)
         if CPU_THROTTLING_RATE != 1:
             self.cdp_session.send('Emulation.setCPUThrottlingRate', {'rate': CPU_THROTTLING_RATE})
 
@@ -84,9 +96,10 @@ class ReceivePageDriver:
     def manual_sku_input(self):
         return self.page.get_by_role('textbox', name=MANUAL_SKU_INPUT_ACCESSIBLE_NAME).first
 
-    def open_tab(self, tab_name: str) -> None:
+    def open_tab(self, tab_name: str, tab_focuses_an_input: bool = True) -> None:
         self.page.get_by_role('tab', name=tab_name, exact=True).click()
-        self.page.wait_for_function('document.activeElement && document.activeElement.tagName === "INPUT"', timeout=10_000)
+        if tab_focuses_an_input:
+            self.page.wait_for_function('document.activeElement && document.activeElement.tagName === "INPUT"', timeout=10_000)
 
     def open_scanner_setup_tab(self) -> None:
         self.open_tab('Scanner setup')
@@ -133,6 +146,51 @@ class ReceivePageDriver:
         except ValueError:
             response_body = {'unparsed': response.text()}
         self.scan_exchanges.append(ScanExchange(response.request.post_data_json or {}, response.status, response_body))
+
+    def record_identify_exchange(self, response) -> None:
+        if not is_identify_request(response.request):
+            return
+        try:
+            response_body = response.json()
+        except ValueError:
+            response_body = {'unparsed': response.text()}
+        self.identify_exchanges.append(ScanExchange(response.request.post_data_json or {}, response.status, response_body))
+
+    def scan_card(self, attempt_number: int):
+        """The card of the attempt_number-th scan of this page visit (1 is the first)."""
+        return self.page.locator(f'[data-scan-attempt="{attempt_number}"]')
+
+    def wait_for_outcome(self, attempt_number: int, outcome: str, timeout_ms: float = 15_000):
+        """The card's identify result, once the scan's latest lookup settled on outcome; a folded card is unfolded."""
+        card = self.scan_card(attempt_number)
+        settled_card = self.page.locator(
+            f'[data-scan-attempt="{attempt_number}"][data-lookup-outcome="{outcome}"][data-lookup-busy="false"]'
+        )
+        try:
+            settled_card.wait_for(state='visible', timeout=timeout_ms)
+        except Exception as error:
+            card_text = card.inner_text(timeout=1_000) if card.count() else 'no such card'
+            raise AssertionError(
+                f'scan {attempt_number} never settled on {outcome}; identify answers so far: '
+                f'{[exchange.outcome for exchange in self.identify_exchanges]}; the card shows:\n{card_text}'
+            ) from error
+        if card.get_attribute('data-scan-expanded') != 'true':
+            card.locator('[data-scan-summary-line]').click()
+        result = card.locator(f'[data-identify-outcome="{outcome}"]')
+        result.wait_for(state='visible', timeout=5_000)
+        return result
+
+    def summary_badge(self, attempt_number: int) -> str:
+        return self.scan_card(attempt_number).get_attribute('data-scan-summary-badge')
+
+    def answer_input(self, answer_field_name: str):
+        return self.page.locator(f'input[data-identify-answer-input="{answer_field_name}"]:visible')
+
+    def wait_for_identify_exchanges(self, expected_count: int, timeout_seconds: float = 20.0) -> list[ScanExchange]:
+        deadline = time.monotonic() + timeout_seconds
+        while len(self.identify_exchanges) < expected_count and time.monotonic() < deadline:
+            self.page.wait_for_timeout(50)
+        return list(self.identify_exchanges)
 
     def type_keystrokes(self, keystrokes: list[Keystroke], delay_scale: float = 1.0) -> None:
         replay_keystrokes(self.page, keystrokes, delay_scale, cdp_session=self.cdp_session)

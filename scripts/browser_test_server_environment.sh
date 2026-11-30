@@ -11,6 +11,8 @@ export BROWSER_TEST_SERVER_PORT="${BROWSER_TEST_SERVER_PORT:-8765}"
 export BROWSER_TEST_SERVER_URL="http://127.0.0.1:$BROWSER_TEST_SERVER_PORT"
 export BROWSER_TEST_ADMIN_USERNAME="${BROWSER_TEST_ADMIN_USERNAME:-admin}"
 export BROWSER_TEST_ADMIN_PASSWORD="${BROWSER_TEST_ADMIN_PASSWORD:-scan-import-e2e-throwaway}"
+export BROWSER_TEST_FAKE_DIGIKEY_MARKER_FILE="$browser_test_data_directory/fake_digikey_server.pid"
+fake_digikey_server_launcher="$repository_root/scripts/run_inventree_server_with_fake_digikey.py"
 
 export INVENTREE_CONFIG_FILE="$browser_test_data_directory/config.yaml"
 export INVENTREE_SECRET_KEY_FILE="$browser_test_data_directory/secret_key.txt"
