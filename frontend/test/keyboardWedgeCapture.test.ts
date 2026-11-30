@@ -6,6 +6,10 @@ import {
   WindowsAltCodeDecoder,
   controlCharacterForKeydown,
   controlCharacterForKeypress,
+  keydownIsStrayTypingForTheScanInput,
+  scanInputMayTakeBackFocus,
+  selectionHoldsSelectedText,
+  type ScanInputRefocusFacts,
   type TimerFunctions,
 } from '../src/keyboardWedgeCapture.ts';
 
@@ -169,5 +173,59 @@ describe('ScanCompletionAfterQuietEnter', () => {
     completion.enterPressed();
     advanceMilliseconds(100);
     assert.equal(completions, 1);
+  });
+});
+
+describe('the focus-keeper leaves a text selection alone', () => {
+  const idlePage: ScanInputRefocusFacts = {
+    scanPageIsActive: true,
+    focusIsOnTheDocumentBody: true,
+    pointerButtonIsHeld: false,
+    textIsSelected: false,
+  };
+
+  it('takes focus back to the scan input when the page is idle', () => {
+    assert.equal(scanInputMayTakeBackFocus(idlePage), true);
+  });
+
+  it('waits while a mouse button is held, so a drag-select is not cut short', () => {
+    assert.equal(scanInputMayTakeBackFocus({ ...idlePage, pointerButtonIsHeld: true }), false);
+  });
+
+  it('leaves a finished selection in place for Ctrl+C', () => {
+    assert.equal(scanInputMayTakeBackFocus({ ...idlePage, textIsSelected: true }), false);
+  });
+
+  it('never takes focus from a control the person moved to, or on another tab', () => {
+    assert.equal(scanInputMayTakeBackFocus({ ...idlePage, focusIsOnTheDocumentBody: false }), false);
+    assert.equal(scanInputMayTakeBackFocus({ ...idlePage, scanPageIsActive: false }), false);
+  });
+
+  it('counts only a non-collapsed selection with text as selected text', () => {
+    assert.equal(selectionHoldsSelectedText(null), false);
+    assert.equal(selectionHoldsSelectedText({ isCollapsed: true, toString: () => '' }), false);
+    assert.equal(selectionHoldsSelectedText({ isCollapsed: false, toString: () => '' }), false);
+    assert.equal(selectionHoldsSelectedText({ isCollapsed: false, toString: () => 'E2243101460' }), true);
+  });
+});
+
+describe('which keydowns outside a text box are moved to the scan input', () => {
+  const plainKey = (key: string) => ({ key, ctrlKey: false, metaKey: false });
+
+  it('moves a printable key, which is what a scanner types first', () => {
+    for (const key of ['[', '{', 'P', '7', '`']) assert.equal(keydownIsStrayTypingForTheScanInput(plainKey(key)), true);
+  });
+
+  it('leaves Ctrl+C, Cmd+C and other shortcuts to the browser so a copy is never scan input', () => {
+    for (const key of ['c', 'C', 'a', 'f']) {
+      assert.equal(keydownIsStrayTypingForTheScanInput({ key, ctrlKey: true, metaKey: false }), false);
+      assert.equal(keydownIsStrayTypingForTheScanInput({ key, ctrlKey: false, metaKey: true }), false);
+    }
+  });
+
+  it('leaves named keys alone', () => {
+    for (const key of ['Control', 'Shift', 'Enter', 'Tab', 'ArrowDown']) {
+      assert.equal(keydownIsStrayTypingForTheScanInput(plainKey(key)), false);
+    }
   });
 });

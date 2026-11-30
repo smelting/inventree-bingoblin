@@ -7,6 +7,7 @@ import {
   type CompletedKeyboardWedgeScan,
   attachKeyboardWedgeCapture,
   isEditableElement,
+  keydownIsStrayTypingForTheScanInput,
   withControlCharactersVisible,
 } from './keyboardWedgeCapture';
 import { SCAN_ENDPOINT, type ScannedLabel, errorMessageFromFailedRequest } from './scanEndpoint';
@@ -262,7 +263,7 @@ export function ScannerSetupTab({
     if (!isActive) return;
     const redirectStrayTypingToCapture = (event: KeyboardEvent) => {
       if (isEditableElement(document.activeElement)) return;
-      if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) captureInputRef.current?.focus({ preventScroll: true });
+      if (keydownIsStrayTypingForTheScanInput(event)) captureInputRef.current?.focus({ preventScroll: true });
     };
     window.addEventListener('keydown', redirectStrayTypingToCapture, true);
     return () => window.removeEventListener('keydown', redirectStrayTypingToCapture, true);

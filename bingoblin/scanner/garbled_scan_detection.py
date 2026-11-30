@@ -2,8 +2,14 @@
 
 A field that breaks its character rule is never shown: it becomes None, gets its own warning and marks the whole
 scan garbled, because a scan that is wrong in one place cannot be trusted anywhere.
+
+Date codes are the exception to whole-value rules: 9D/10D carry the manufacturer's own date code, whose form varies
+by manufacturer (YYWW, YYMMDD, YYYYWW, YYYYMMDD, YYWW with a letter, lot-style text). Only characters no real label
+prints (a digit shifted to !@#$%^&*(), a control character) mark the scan garbled; an unfamiliar but printable code
+is kept as raw text with a soft warning, because a date code is never used to identify the part.
 """
 
+import datetime
 import re
 from dataclasses import dataclass
 
@@ -34,9 +40,43 @@ MANUFACTURER_PART_NUMBER_RULE = FieldCharacterRule(
 LOT_CODE_RULE = FieldCharacterRule(
     'lot code', re.compile(r'[A-Za-z0-9\-/.]+'), re.compile(r'[A-Za-z0-9\-/.]')
 )
-DATE_CODE_9D_RULE = FieldCharacterRule('date code (9D)', re.compile(r'\d{4}'), re.compile(r'\d'))
-DATE_CODE_10D_RULE = FieldCharacterRule('date code (10D)', re.compile(r'\d{6}|\d{8}'), re.compile(r'\d'))
+DATE_CODE_PRINTABLE_CHARACTER = re.compile(r'[A-Za-z0-9\-/.]')
+DATE_CODE_9D_FIELD_LABEL = 'date code (9D)'
+DATE_CODE_10D_FIELD_LABEL = 'date code (10D)'
+RECOGNIZED_DATE_CODE_FORM_NAMES = ('YYWW', 'YYMMDD', 'YYYYWW', 'YYYYMMDD', 'YYWW followed by a letter')
 COUNTRY_RULE = FieldCharacterRule('country of origin', re.compile(r'[A-Z]{2}'), re.compile(r'[A-Z]'))
+
+
+def _is_iso_week_number(week_text: str) -> bool:
+    return 1 <= int(week_text) <= 53
+
+
+def _is_calendar_date(year: int, month_text: str, day_text: str) -> bool:
+    try:
+        datetime.date(year, int(month_text), int(day_text))
+    except ValueError:
+        return False
+    return True
+
+
+def recognized_date_code_form(date_code: str) -> str | None:
+    """The name of the manufacturer date-code form date_code has, or None when it has none of them.
+
+    YYWW and 'YYWW followed by a letter' need a week 01..53, YYMMDD and YYYYMMDD a real calendar date, and YYYYWW a
+    19xx/20xx year. A six-digit code is read as YYMMDD first, then as YYYYWW.
+    """
+    if re.fullmatch(r'\d{4}', date_code) and _is_iso_week_number(date_code[2:]):
+        return 'YYWW'
+    if re.fullmatch(r'\d{4}[A-Z]', date_code) and _is_iso_week_number(date_code[2:4]):
+        return 'YYWW followed by a letter'
+    if re.fullmatch(r'\d{6}', date_code):
+        if _is_calendar_date(2000 + int(date_code[:2]), date_code[2:4], date_code[4:]):
+            return 'YYMMDD'
+        if date_code[:2] in ('19', '20') and _is_iso_week_number(date_code[4:]):
+            return 'YYYYWW'
+    if re.fullmatch(r'\d{8}', date_code) and _is_calendar_date(int(date_code[:4]), date_code[4:6], date_code[6:]):
+        return 'YYYYMMDD'
+    return None
 
 
 def _parentheses_balance(text: str) -> bool:
@@ -81,6 +121,28 @@ class ScanAudit:
             f'The {rule.field_label} "{value}" {detail}; it was discarded.',
         )
         return None
+
+    def checked_date_code(self, field_label: str, date_code: str | None) -> str | None:
+        """The date code as raw text unless it holds characters no label prints, which marks the scan garbled.
+
+        A printable code in none of RECOGNIZED_DATE_CODE_FORM_NAMES is still kept, with a soft warning only.
+        """
+        if date_code is None:
+            return None
+        offending = ''.join(sorted({each for each in date_code if not DATE_CODE_PRINTABLE_CHARACTER.fullmatch(each)}))
+        if offending:
+            detail = f'contains characters that cannot be on a real label ({offending!r})'
+            self.mark_garbled(
+                f'{field_label} {date_code!r} {detail}',
+                f'The {field_label} "{date_code}" {detail}; it was discarded.',
+            )
+            return None
+        if recognized_date_code_form(date_code) is None:
+            self.warnings.append(
+                f'The {field_label} "{date_code}" is not in a common form '
+                f'({", ".join(RECOGNIZED_DATE_CODE_FORM_NAMES)}); it was kept exactly as printed.'
+            )
+        return date_code
 
     def final_warnings(self) -> tuple[str, ...]:
         if not self.scan_is_garbled:

@@ -34,7 +34,14 @@ import { ScannerSetupTab } from './ScannerSetupTab';
 import { identifyRequestBody, parameterTemplateChoicesWithPick } from './identifyAnswers';
 import { IDENTIFY_ENDPOINT, type IdentifyAnswers, rememberedManufacturerEndpoint } from './identifyEndpoint';
 import { isOutcomeAQuestion, scanAttemptSummary } from './identifyOutcomePresentation';
-import { attachKeyboardWedgeCapture, isEditableElement, withControlCharactersVisible } from './keyboardWedgeCapture';
+import {
+  attachKeyboardWedgeCapture,
+  documentHasTextSelected,
+  isEditableElement,
+  keydownIsStrayTypingForTheScanInput,
+  scanInputMayTakeBackFocus,
+  withControlCharactersVisible,
+} from './keyboardWedgeCapture';
 import {
   PARAMETER_TEMPLATES_ENDPOINT,
   PART_CATEGORIES_ENDPOINT,
@@ -247,6 +254,12 @@ type ReceiveContext = {
   focusScanInput: () => void;
 };
 
+/** A click that ends a drag-select inside the summary line selects its text; it does not fold or unfold the card. */
+function toggleUnlessTextWasJustSelected(toggleExpanded: () => void): void {
+  if (documentHasTextSelected()) return;
+  toggleExpanded();
+}
+
 function ScanAttemptCard({
   attempt,
   isExpanded,
@@ -286,8 +299,9 @@ function ScanAttemptCard({
     >
       <Group gap='sm' wrap='nowrap'>
         <UnstyledButton
-          onClick={toggleExpanded}
-          onMouseDown={(event) => event.preventDefault()}
+          component='div'
+          role='button'
+          onClick={() => toggleUnlessTextWasJustSelected(toggleExpanded)}
           tabIndex={-1}
           style={{ flex: 1, minWidth: 0 }}
           data-scan-summary-line='true'
@@ -299,7 +313,7 @@ function ScanAttemptCard({
             <Badge color={summary.color} variant='light' miw={110}>
               {summary.badge}
             </Badge>
-            <Text size='sm' truncate='end' style={{ flex: 1 }}>
+            <Text size='sm' truncate='end' style={{ flex: 1 }} data-scan-summary-text='true'>
               {withControlCharactersVisible(summary.text)}
             </Text>
             <Text size='xs' c='dimmed'>
@@ -426,7 +440,40 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     [locations, categories],
   );
 
-  const focusScanInput = useCallback(() => scanInputRef.current?.focus(), []);
+  const pointerButtonIsHeld = useRef(false);
+  const scanPageIsActive = useRef(isActive);
+  scanPageIsActive.current = isActive;
+  const focusScanInput = useCallback(() => {
+    if (!documentHasTextSelected()) scanInputRef.current?.focus();
+  }, []);
+  const returnFocusToScanInputWhenIdle = useCallback(() => {
+    const focusedElement = document.activeElement;
+    const facts = {
+      scanPageIsActive: scanPageIsActive.current,
+      focusIsOnTheDocumentBody: focusedElement === null || focusedElement === document.body,
+      pointerButtonIsHeld: pointerButtonIsHeld.current,
+      textIsSelected: documentHasTextSelected(),
+    };
+    if (scanInputMayTakeBackFocus(facts)) scanInputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const notePointerPressed = () => {
+      pointerButtonIsHeld.current = true;
+    };
+    const notePointerReleased = () => {
+      pointerButtonIsHeld.current = false;
+      window.setTimeout(returnFocusToScanInputWhenIdle, 0);
+    };
+    window.addEventListener('pointerdown', notePointerPressed, true);
+    window.addEventListener('pointerup', notePointerReleased, true);
+    window.addEventListener('pointercancel', notePointerReleased, true);
+    return () => {
+      window.removeEventListener('pointerdown', notePointerPressed, true);
+      window.removeEventListener('pointerup', notePointerReleased, true);
+      window.removeEventListener('pointercancel', notePointerReleased, true);
+    };
+  }, [returnFocusToScanInputWhenIdle]);
 
   const enqueueScan = useCallback((typedText: string, requestBody: ScanRequestBody) => {
     const attemptId = nextAttemptId.current++;
@@ -548,7 +595,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
         return;
       }
       if (isEditableElement(activeElement)) return;
-      if (event.key.length === 1 && !event.ctrlKey && !event.metaKey) focusScanInput();
+      if (keydownIsStrayTypingForTheScanInput(event)) scanInput.focus();
     };
     window.addEventListener('keydown', keepScansInScanInput, true);
     return () => window.removeEventListener('keydown', keepScansInScanInput, true);
@@ -661,11 +708,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
         size='xl'
         label='Scan a component bag'
         placeholder='Scanner input lands here'
-        onBlur={() =>
-          window.setTimeout(() => {
-            if (isActive && document.activeElement === document.body) focusScanInput();
-          }, 0)
-        }
+        onBlur={() => window.setTimeout(returnFocusToScanInputWhenIdle, 0)}
         autoComplete='off'
         spellCheck={false}
         data-scan-input='true'

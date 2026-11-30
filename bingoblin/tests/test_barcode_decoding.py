@@ -2,6 +2,7 @@
 
 import unittest
 
+from bingoblin.scanner.garbled_scan_detection import recognized_date_code_form
 from bingoblin.scanner.identify import (
     decode_scanned_barcode,
     label_from_manually_entered_sku,
@@ -365,6 +366,130 @@ class BacktickSeparatedScanTest(unittest.TestCase):
     def test_manual_entry_with_backtick_is_not_reinterpreted(self):
         label = label_from_manually_entered_sku(Supplier.DIGIKEY, '[)>06`ABC`DEF-ND')
         self.assertEqual(label.supplier_sku, '[)>06`ABC`DEF-ND')
+
+
+class DigiKeyYymmddDateCodeTest(unittest.TestCase):
+    """Picked labels whose manufacturer date code in 9D is six-digit YYMMDD, not YYWW, once refused as garbled."""
+
+    EXPECTED_FIELDS_BY_LABEL_FIELDS = {
+        payloads.SITE_DIGIKEY_PANASONIC_ERJ_6DQFR82V_FIELDS: (
+            'P19306CT-ND', 'ERJ-6DQFR82V', '230928', '5484688639', 'JP'
+        ),
+        payloads.SITE_DIGIKEY_SAMSUNG_CL21C101_FIELDS: (
+            '1276-1261-1-ND', 'CL21C101JCANNNC', '240613', 'BK3ST1X', 'CN'
+        ),
+        payloads.SITE_DIGIKEY_SAMSUNG_CL21C102_FIELDS: (
+            '1276-2981-1-ND', 'CL21C102JCFNNNE', '240419', 'AK3UP4Y', 'PH'
+        ),
+    }
+    SEPARATOR_MODES = {
+        'backtick': (payloads.as_backtick_separated, BarcodeFormat.ISO15434_WITH_SEPARATORS),
+        'group_separator': (payloads.as_group_separated, BarcodeFormat.ISO15434_WITH_SEPARATORS),
+        'separators_lost': (
+            lambda fields: payloads.without_separators(payloads.as_group_separated(fields)),
+            BarcodeFormat.ISO15434_SEPARATORS_LOST,
+        ),
+    }
+
+    def test_every_label_decodes_in_every_separator_mode_and_is_not_garbled(self):
+        for label_fields, expected in self.EXPECTED_FIELDS_BY_LABEL_FIELDS.items():
+            sku, manufacturer_part_number, date_code, lot_code, country = expected
+            for mode_name, (typed_as, expected_format) in self.SEPARATOR_MODES.items():
+                with self.subTest(sku=sku, mode=mode_name):
+                    label = decode_scanned_barcode(typed_as(label_fields))
+                    self.assertEqual(label.barcode_format, expected_format)
+                    self.assertEqual(label.supplier_sku, sku)
+                    self.assertEqual(label.manufacturer_part_number, manufacturer_part_number)
+                    self.assertEqual(label.quantity, 100)
+                    self.assertEqual(label.date_code, date_code)
+                    self.assertEqual(label.lot_code, lot_code)
+                    self.assertEqual(label.country_of_origin, country)
+                    self.assertFalse(label.scan_is_garbled, label.warnings)
+                    self.assertFalse(any('date code' in warning for warning in label.warnings), label.warnings)
+
+    def test_backtick_labels_have_only_the_expected_soft_warning(self):
+        panasonic = decode_scanned_barcode(
+            payloads.as_backtick_separated(payloads.SITE_DIGIKEY_PANASONIC_ERJ_6DQFR82V_FIELDS)
+        )
+        self.assertEqual(len(panasonic.warnings), 1)
+        self.assertIn('does not appear inside the DigiKey part number', panasonic.warnings[0])
+        for samsung_fields in (
+            payloads.SITE_DIGIKEY_SAMSUNG_CL21C101_FIELDS,
+            payloads.SITE_DIGIKEY_SAMSUNG_CL21C102_FIELDS,
+        ):
+            self.assertEqual(decode_scanned_barcode(payloads.as_backtick_separated(samsung_fields)).warnings, ())
+
+    def test_date_code_is_kept_as_raw_text_in_the_json(self):
+        label = decode_scanned_barcode(
+            payloads.as_backtick_separated(payloads.SITE_DIGIKEY_SAMSUNG_CL21C101_FIELDS)
+        )
+        self.assertEqual(label.as_json_dict()['date_code'], '240613')
+
+    def test_digit_shifted_to_a_symbol_inside_the_date_code_is_still_garbled(self):
+        garbled_fields = tuple(
+            each.replace('9D230928', '9D23)(28') for each in payloads.SITE_DIGIKEY_PANASONIC_ERJ_6DQFR82V_FIELDS
+        )
+        for mode_name, (typed_as, _) in self.SEPARATOR_MODES.items():
+            with self.subTest(mode=mode_name):
+                label = decode_scanned_barcode(typed_as(garbled_fields))
+                self.assertIsNone(label.date_code)
+                self.assertTrue(label.scan_is_garbled)
+                self.assertTrue(any('looks garbled' in warning for warning in label.warnings))
+                self.assertTrue(any('date code (9D)' in warning and ')(' in warning for warning in label.warnings))
+
+
+class DateCodeFormTest(unittest.TestCase):
+    """Manufacturer date codes vary; only unprintable characters mark a scan garbled."""
+
+    INTACT_FIELDS = payloads.SITE_DIGIKEY_SAMSUNG_CL21C101_FIELDS
+
+    def decoded_with_date_code(self, date_code):
+        fields = tuple('9D' + date_code if each.startswith('9D') else each for each in self.INTACT_FIELDS)
+        return decode_scanned_barcode(payloads.as_backtick_separated(fields))
+
+    def test_recognized_forms(self):
+        expected_form_by_date_code = {
+            '2250': 'YYWW',
+            '2401': 'YYWW',
+            '2453': 'YYWW',
+            '230928': 'YYMMDD',
+            '240229': 'YYMMDD',
+            '202415': 'YYYYWW',
+            '20240613': 'YYYYMMDD',
+            '2345A': 'YYWW followed by a letter',
+        }
+        for date_code, form_name in expected_form_by_date_code.items():
+            with self.subTest(date_code=date_code):
+                self.assertEqual(recognized_date_code_form(date_code), form_name)
+                label = self.decoded_with_date_code(date_code)
+                self.assertEqual(label.date_code, date_code)
+                self.assertFalse(label.scan_is_garbled)
+                self.assertFalse(any('date code' in warning for warning in label.warnings), label.warnings)
+
+    def test_unusual_printable_codes_are_kept_with_a_soft_warning(self):
+        for date_code in ('2460', '2400', '230230', '23092', 'AK3UP4Y', 'B2-45', '2024/06'):
+            with self.subTest(date_code=date_code):
+                self.assertIsNone(recognized_date_code_form(date_code))
+                label = self.decoded_with_date_code(date_code)
+                self.assertEqual(label.date_code, date_code)
+                self.assertFalse(label.scan_is_garbled)
+                self.assertTrue(
+                    any(f'"{date_code}" is not in a common form' in warning for warning in label.warnings),
+                    label.warnings,
+                )
+
+    def test_unprintable_characters_mark_the_scan_garbled(self):
+        for date_code in ('24@6', '2#0613', '24^%', '2406\x0713', '24 06'):
+            with self.subTest(date_code=date_code):
+                label = self.decoded_with_date_code(date_code)
+                self.assertIsNone(label.date_code)
+                self.assertTrue(label.scan_is_garbled)
+
+    def test_ten_d_date_code_is_read_when_nine_d_is_absent(self):
+        fields = tuple('10D240613' if each.startswith('9D') else each for each in self.INTACT_FIELDS)
+        label = decode_scanned_barcode(payloads.as_backtick_separated(fields))
+        self.assertEqual(label.date_code, '240613')
+        self.assertFalse(label.scan_is_garbled)
 
 
 class DigiKeyPartNumberOnlyTest(unittest.TestCase):
