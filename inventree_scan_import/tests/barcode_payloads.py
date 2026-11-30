@@ -142,3 +142,21 @@ def without_separators(payload: str) -> str:
 
 def as_windows_alt_code_glyphs(payload: str) -> str:
     return payload.replace(GS, '↔').replace(RS, '▲').replace(EOT, '♦')
+
+SITE_DIGIKEY_YAGEO_PREPACK_FIELDS = (
+    'J00000000.11111111.22222222.33333333AAAA',
+    'PYAG4099CT-ND',
+    '1PPU5931FKNPA0U5L',
+    '9D2135',
+    '14Z210829',
+    '1T18K2430282',
+    '4LTW',
+    '11ZPREPACK',
+    '15Z1.0.1',
+    '12Z1234567',
+    'Q5',
+    '13Z0',
+    '20Z' + '0' * 113,
+)
+"""A DigiKey prepack label as the C750 typed it (backtick separators); the J license plate and 12Z are dummies."""
+SITE_DIGIKEY_YAGEO_PREPACK_BACKTICK_SEPARATORS = '[)>06`' + '`'.join(SITE_DIGIKEY_YAGEO_PREPACK_FIELDS)

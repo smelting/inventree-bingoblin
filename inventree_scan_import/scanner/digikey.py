@@ -2,7 +2,9 @@
 
 DigiKey field meanings: P customer part number, or the DigiKey part number when the order has none;
 30P DigiKey part number; 1P manufacturer part number; Q quantity; 1T lot; 9D/10D date code; 4L country;
-K customer PO; 1K sales order; 10K invoice; 11Z..20Z DigiKey internal (11Z is always 'PICK').
+K customer PO; 1K sales order; 10K invoice; 11Z..20Z DigiKey internal (11Z is 'PICK' on a picked bag and
+'PREPACK' on a prepacked one). Prepack labels also carry J (a unique license plate), 14Z and 15Z (label version),
+and no 30P, K, 1K or 10K.
 """
 
 import re
@@ -29,8 +31,13 @@ from .scanned_label import (
 DIGIKEY_PART_NUMBER_PATTERN = re.compile(r'\S+-ND')
 DIGIKEY_PICK_MARKER_IDENTIFIER = '11Z'
 DIGIKEY_PICK_MARKER_VALUE = 'PICK'
+DIGIKEY_PREPACK_MARKER_VALUE = 'PREPACK'
+DIGIKEY_PICK_MARKER_VALUES = frozenset({DIGIKEY_PICK_MARKER_VALUE, DIGIKEY_PREPACK_MARKER_VALUE})
 KNOWN_DIGIKEY_IDENTIFIERS = frozenset(
-    {'P', '1P', '30P', 'K', '1K', '10K', '9D', '10D', '1T', '11K', '4L', 'Q', '11Z', '12Z', '13Z', '20Z', '1V'}
+    {
+        'P', '1P', '30P', 'K', '1K', '10K', '9D', '10D', '1T', '11K', '4L', 'Q',
+        '11Z', '12Z', '13Z', '14Z', '15Z', '20Z', '1V', 'J',
+    }
 )
 
 SEPARATORS_LOST_WARNING = (
@@ -59,7 +66,7 @@ def envelope_is_digikey(envelope: Iso15434Envelope) -> bool:
         return 'ND1P' in body or '11ZPICK' in body or body.startswith('30P')
     values_by_identifier = {each.identifier: each.value for each in envelope.fields}
     return (
-        values_by_identifier.get(DIGIKEY_PICK_MARKER_IDENTIFIER) == DIGIKEY_PICK_MARKER_VALUE
+        values_by_identifier.get(DIGIKEY_PICK_MARKER_IDENTIFIER) in DIGIKEY_PICK_MARKER_VALUES
         or is_digikey_part_number(values_by_identifier.get('30P', ''))
         or is_digikey_part_number(values_by_identifier.get('P', ''))
     )
@@ -135,8 +142,8 @@ def _audit_structure(fields: tuple[DataIdentifierField, ...], audit: ScanAudit) 
         if identifier not in present_identifiers:
             audit.mark_garbled(f'truncated: field {identifier} ({meaning}) is missing')
     pick_marker_values = {each.value for each in fields if each.identifier == DIGIKEY_PICK_MARKER_IDENTIFIER}
-    if pick_marker_values - {DIGIKEY_PICK_MARKER_VALUE, ''}:
-        audit.mark_garbled(f'pick marker 11Z is {sorted(pick_marker_values)} instead of PICK')
+    if pick_marker_values - DIGIKEY_PICK_MARKER_VALUES - {''}:
+        audit.mark_garbled(f'pick marker 11Z is {sorted(pick_marker_values)} instead of PICK or PREPACK')
 
 
 def _single_value_per_identifier(

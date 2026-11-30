@@ -8,7 +8,7 @@ Status: Milestone 2 of 4. Each DigiKey scan is identified through the DigiKey AP
 
 Adds a **Scan & Receive** navigation item. The page is served at `/web/plugin/scan-import/receive` and takes input from a USB HID keyboard-wedge scanner.
 
-- Decodes DigiKey 2D DataMatrix labels (ISO/IEC 15434 format 06) and bare DigiKey `-ND` part number barcodes.
+- Decodes DigiKey 2D DataMatrix labels (ISO/IEC 15434 format 06), both picked (`11Z` PICK) and prepacked (`11Z` PREPACK, with `J`, `14Z`, `15Z`) bags, and bare DigiKey `-ND` part number barcodes.
 - Shows supplier SKU, manufacturer part number (MPN), quantity, lot, date code, country, warnings, and the raw scan as typed (control characters shown as GS, RS, EOT; a backtick stays a backtick).
 - A garbled scan is shown as a red **Garbled scan — rescan this label**; its fields appear only struck through under an "unreliable, not used" disclosure.
 - A **Scanner setup** tab: a step-by-step wizard for a supported scanner (NETUM C750) that shows one Code 128 code at a time, reads each setting back from the scanner, and judges a test scan that names the missing setting. Nothing typed there reaches the Receive queue.

@@ -425,3 +425,32 @@ class ManualEntryTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class DigiKeyPrepackLabelTest(unittest.TestCase):
+    """Prepack bags: 11Z is PREPACK, J/14Z/15Z appear, and P is the DigiKey part number because 30P is absent."""
+
+    CAPTURE = payloads.SITE_DIGIKEY_YAGEO_PREPACK_BACKTICK_SEPARATORS
+
+    def test_prepack_label_decodes_and_is_not_garbled(self):
+        label = decode_scanned_barcode(self.CAPTURE + '\r')
+        self.assertEqual(label.supplier, Supplier.DIGIKEY)
+        self.assertEqual(label.supplier_sku, 'YAG4099CT-ND')
+        self.assertEqual(label.manufacturer_part_number, 'PU5931FKNPA0U5L')
+        self.assertEqual(label.quantity, 5)
+        self.assertEqual(label.lot_code, '18K2430282')
+        self.assertEqual(label.date_code, '2135')
+        self.assertEqual(label.country_of_origin, 'TW')
+        self.assertIsNone(label.customer_part_number)
+        self.assertIsNone(label.supplier_sales_order)
+        self.assertIsNone(label.supplier_invoice)
+        self.assertFalse(label.scan_is_garbled)
+        self.assertFalse(any('garbled' in warning for warning in label.warnings))
+
+    def test_unknown_pick_marker_value_is_still_garbled(self):
+        label = decode_scanned_barcode(self.CAPTURE.replace('11ZPREPACK', '11ZPREPA%K'))
+        self.assertTrue(label.scan_is_garbled)
+
+    def test_unknown_identifier_is_still_garbled(self):
+        label = decode_scanned_barcode(self.CAPTURE.replace('`15Z1.0.1', '`16Z1.0.1'))
+        self.assertTrue(label.scan_is_garbled)
