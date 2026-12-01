@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Runs the plugin's tests inside the pinned InvenTree checkout built by create_inventree_test_environment.sh.
+# Runs the plugin's tests inside the pinned InvenTree checkout built by create_inventree_test_environment.sh, one worker
+# process per CPU, on a copy of a test database migrated once and kept in .dev/test-data (see
+# run_inventree_tests_on_migrated_database_template.py). Arguments go to `manage.py test` (default: bingoblin) and come
+# after the default --parallel, so e.g. `--parallel 1` runs in one process.
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,4 +24,5 @@ export INVENTREE_PLUGIN_TESTING_SETUP=True
 export INVENTREE_DEBUG=False
 
 cd "$dev_directory/InvenTree/src/backend/InvenTree"
-"$dev_directory/venv/bin/python" manage.py test --noinput "${@:-bingoblin}"
+"$dev_directory/venv/bin/python" "$repository_root/scripts/run_inventree_tests_on_migrated_database_template.py" \
+    "$test_data_directory" --noinput --parallel auto "${@:-bingoblin}"

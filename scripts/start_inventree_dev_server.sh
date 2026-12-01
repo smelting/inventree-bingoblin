@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Prepares (idempotently) and runs a throwaway InvenTree with the bingoblin plugin active, data in .dev/e2e-data.
+# A new database starts as a copy of .dev/e2e-data/migrated-database-<fingerprint>.sqlite3, the database as first
+# migrated, for as long as the migration files keep that fingerprint (scripts/inventree_migration_fingerprint.py).
 # Usage: start_inventree_dev_server.sh [--prepare-only]. Port from BROWSER_TEST_SERVER_PORT (default 8765).
 # BINGOBLIN_BUNDLE_GIT_REF=<ref> serves the plugin's frontend bundle as committed at <ref> instead of the working tree.
 # DigiKey API calls are answered from the recorded test responses unless BINGOBLIN_DEV_SERVER_DIGIKEY=live.
@@ -25,7 +27,20 @@ if [ "$(cat "$inventree_frontend_tag_file" 2>/dev/null)" != "$inventree_target_v
 fi
 
 cd "$inventree_manage_py_directory"
+migrated_database_template="$browser_test_data_directory/migrated-database-$(python "$repository_root/scripts/inventree_migration_fingerprint.py").sqlite3"
+database_is_new=false
+if [ ! -f "$INVENTREE_DB_NAME" ]; then
+    database_is_new=true
+    if [ -f "$migrated_database_template" ]; then
+        cp "$migrated_database_template" "$INVENTREE_DB_NAME"
+    fi
+fi
 python manage.py migrate --noinput -v 0
+if [ "$database_is_new" = true ] && [ ! -f "$migrated_database_template" ]; then
+    find "$browser_test_data_directory" -maxdepth 1 -name 'migrated-database-*.sqlite3' -delete
+    cp "$INVENTREE_DB_NAME" "$migrated_database_template.partial"
+    mv "$migrated_database_template.partial" "$migrated_database_template"
+fi
 python manage.py shell -v 0 -c "import runpy; runpy.run_path('$repository_root/scripts/configure_inventree_for_browser_tests.py')"
 python manage.py collectstatic --noinput --clear -v 0
 python manage.py collectplugins -v 0

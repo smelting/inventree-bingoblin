@@ -76,13 +76,27 @@ jobs:
         run: ./scripts/create_inventree_test_environment.sh
         env:
           PROVIDE_PLAYWRIGHT_CHROMIUM: "false"
+      - name: Fingerprint InvenTree's migrations
+        id: migrations
+        working-directory: .dev/InvenTree/src/backend/InvenTree
+        run: echo "fingerprint=$("$GITHUB_WORKSPACE/.dev/venv/bin/python" "$GITHUB_WORKSPACE/scripts/inventree_migration_fingerprint.py")" >> "$GITHUB_OUTPUT"
+      # run_tests.sh writes the template only while migrating it, so the copy saved after the tests is still clean.
+      - name: Cache migrated test database template
+        uses: actions/cache@v4
+        with:
+          path: .dev/test-data/migrated-test-database-*.sqlite3
+          key: server-test-database-${{ steps.migrations.outputs.fingerprint }}
       - name: Run server tests
         run: ./scripts/run_tests.sh
 
-  browser-tests:
-    name: Browser tests
+  browser-test-shards:
+    name: Browser tests (shard ${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -105,17 +119,50 @@ jobs:
         run: ./scripts/create_inventree_test_environment.sh
         env:
           PROVIDE_PLAYWRIGHT_CHROMIUM: "false"
-      - name: Install Playwright Chromium with system dependencies
-        run: .dev/venv/bin/playwright install --with-deps chromium
+      - name: Fingerprint InvenTree's migrations and read the Playwright version
+        id: versions
+        working-directory: .dev/InvenTree/src/backend/InvenTree
+        run: |
+          echo "migrations=$("$GITHUB_WORKSPACE/.dev/venv/bin/python" "$GITHUB_WORKSPACE/scripts/inventree_migration_fingerprint.py")" >> "$GITHUB_OUTPUT"
+          echo "playwright=$("$GITHUB_WORKSPACE/.dev/venv/bin/python" -c "import importlib.metadata; print(importlib.metadata.version('playwright'))")" >> "$GITHUB_OUTPUT"
+      # The runner image already has the system libraries Chromium needs, so only the headless shell is fetched.
+      - name: Cache Playwright headless Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-headless-shell-${{ runner.os }}-${{ steps.versions.outputs.playwright }}
+      - name: Install Playwright headless Chromium
+        run: |
+          .dev/venv/bin/playwright install --only-shell chromium
+          ./scripts/provide_chromium_system_libraries.sh
+      # start_inventree_dev_server.sh writes the template only while migrating it, so the copy saved after the tests is still clean.
+      - name: Cache migrated browser-test database template
+        uses: actions/cache@v4
+        with:
+          path: .dev/e2e-data/migrated-database-*.sqlite3
+          key: browser-test-database-${{ steps.versions.outputs.migrations }}
       - name: Run browser tests
-        run: ./scripts/run_browser_tests.sh --tracing retain-on-failure --screenshot only-on-failure
+        run: ./scripts/run_browser_tests.sh --test-shard ${{ matrix.shard }}/3 --tracing retain-on-failure --screenshot only-on-failure
       - name: Upload Playwright traces, screenshots and server log
         if: failure()
         uses: actions/upload-artifact@v5
         with:
-          name: browser-test-results
+          name: browser-test-results-shard-${{ matrix.shard }}
           path: |
             e2e/test-results/
             .dev/e2e-data/server.log
           if-no-files-found: ignore
           retention-days: 14
+
+  # The Pre Merge ruleset requires a check named "Browser tests": it passes only when every shard passed.
+  browser-tests:
+    name: Browser tests
+    needs: browser-test-shards
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every browser test shard passed
+        run: |
+          echo "Browser test shards: ${{ needs.browser-test-shards.result }}"
+          test "${{ needs.browser-test-shards.result }}" = success
