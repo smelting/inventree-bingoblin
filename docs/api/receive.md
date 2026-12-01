@@ -116,6 +116,8 @@ Body: everything `identify/` takes (the scan or manual entry plus all answers), 
 | `receive_duplicate_anyway` | bool | must be true when `previous_receipts` is non-empty |
 | `expected_receive_plan_kind` | `"new_part"` \| `"add_stock"` | optional; the `receive_plan.kind` the card showed. When it differs (for example, another user created the part meanwhile), the answer is `not_receivable` and nothing is written. The Receive page always sends it. |
 | `receive_id` | string, at most 100 characters | optional; the id of this submission (see *Idempotency*). Blank or null means none. |
+| `category_parameter_values` | list | optional; `[{parameter_template_id, value}]`, the values typed for the new part's category templates (see *Category parameters*). `""` clears a proposed value. Rows for templates outside the category are ignored. |
+| `leave_missing_parameters_empty` | bool | optional; the user ticked "leave the rest empty": templates no source filled stay empty instead of refusing the receive |
 
 Missing, null or wrongly typed ids and quantities (text, booleans, fractions) give their outcome below, not a 400.
 
@@ -136,17 +138,19 @@ Response 200, always with `outcome`, `message`, `identify` (the full identify re
 
 | `outcome` | Meaning | Extra keys |
 |---|---|---|
-| `received` | Written. | `created`: `{manufacturer, part, manufacturer_part, supplier_part, digikey_supplier}` each the created record or null when reused; `stock_item`; `notices`: list of strings; `part_photo_attached`: bool, true when the part created by this receive now has the supplier's photo as its image (false for `add_stock`, and when the photo was not added: a notice then says why); `parameters_filled`: `[{digikey_parameter_id, digikey_name, template: {parameter_template_id, name}, value}]`; `parameters_skipped`: `[{digikey_parameter_id, digikey_name, digikey_value, template: {parameter_template_id, name} \| null, reason}]`; `parameters_left_out_empty`: `[{parameter_template_id, name}]`, the empty category parameters deleted again (all three `[]` for `add_stock`); `identity_conflict_resolutions`: the recorded choices above (`[]` when there were none) |
+| `received` | Written. | `created`: `{manufacturer, part, manufacturer_part, supplier_part, digikey_supplier}` each the created record or null when reused; `stock_item`; `notices`: list of strings; `part_photo_attached`: bool, true when the part created by this receive now has the supplier's photo as its image (false for `add_stock`, and when the photo was not added: a notice then says why); `parameters_filled`: `[{digikey_parameter_id, digikey_name, template: {parameter_template_id, name}, value}]`; `parameters_skipped`: `[{digikey_parameter_id, digikey_name, digikey_value, template: {parameter_template_id, name} \| null, reason}]`; `parameters_left_out_empty`: `[{parameter_template_id, name}]`, the empty category parameters deleted again (all three `[]` for `add_stock`); `identity_conflict_resolutions`: the recorded choices above (`[]` when there were none); `category_parameters`: how each template of the new part's category was filled, as recorded in `bingoblin.category_parameters` (`[]` for `add_stock`) |
 | `not_receivable` | The identify outcome is not `new_part`/`add_stock_to_existing_part` (a question or a block, possibly because the data changed since the card was shown), or `receive_plan.blocked_reason` is set, or `expected_receive_plan_kind` no longer holds. The UI shows `identify` as the card's new state. | |
 | `variant_choice_needed` | `digikey_variant_product_number` missing or invalid. | |
 | `category_needed` | Category missing, unknown or structural. | |
 | `location_invalid` | Location missing, unknown or structural. | |
 | `quantity_invalid` | | |
+| `category_parameters_missing` | A template of the new part's category has no value from any source and `leave_missing_parameters_empty` is not set. `identify` carries the plan with the rows. | `category_parameter_errors: [{parameter_template_id, name, error}]` |
+| `category_parameter_values_invalid` | A typed value is not valid for its template (for example "sixteen" in a template in V). `identify`'s rows carry `typed_value` and `error`. | `category_parameter_errors` |
 | `duplicate_receipt` | Already received; resend with `receive_duplicate_anyway: true`. | `previous_receipts` |
 | `permission_denied` | The user lacks an InvenTree permission this receive needs. | `missing_permissions: ["part.add", "purchase_order.add", "stock.add"]` (only the missing ones) |
 | `receive_failed` | InvenTree refused to save a record (or another unexpected error), or the `receive_id` already received another scan. Nothing was written; the message names the error. | |
 
-Checks run in this order, and the first that fails answers: `not_receivable`, `permission_denied`, `variant_choice_needed`, `category_needed`, `location_invalid`, `quantity_invalid`, `duplicate_receipt`.
+Checks run in this order, and the first that fails answers: `not_receivable`, `permission_denied`, `variant_choice_needed`, `category_needed`, `category_parameter_values_invalid`, `category_parameters_missing`, `location_invalid`, `quantity_invalid`, `duplicate_receipt`.
 
 Permissions (InvenTree roles):
 - `stock.add`: always.
@@ -228,6 +232,47 @@ Examples (`identify` left out):
 ```json
 {"outcome": "permission_denied", "message": "You need the InvenTree permission stock.add to receive this bag.", "missing_permissions": ["stock.add"]}
 ```
+
+## Category parameters
+
+Nothing a category asks for is dropped silently. For a `new_part` whose category is picked (`part_category_id`, sent with `identify/` too, so the card shows the picked category's rows) or remembered, `receive_plan.category_parameters` lists every parameter template of that category and its parents, each with exactly one source:
+
+| `source` | Meaning |
+|---|---|
+| `supplier` | The label's supplier fills it (its row is also in `parameters`). LCSC's package (`encapStandard`) arrives as one more LCSC parameter named "Package", which fills a "Package" template by name and the starter tree's "Package / Case" by its LCSC alias. |
+| `category_default` | The category's default value. A proposal: the user may overwrite it or clear it. |
+| `digikey_fallback` | For a non-DigiKey bag (LCSC, later Mouser): the value DigiKey gives for the same part. A proposal, as above. |
+| `user` | The value the user typed, as stored. |
+| `left_empty` | No source, and `leave_missing_parameters_empty` is set. |
+| `missing` | No source yet. `receive/` refuses with `category_parameters_missing`. |
+
+```json
+"category_parameters": {
+  "category": {"category_id": 12, "pathstring": "Capacitors/MLCC", "structural": false},
+  "rows": [
+    {"template": {"parameter_template_id": 5, "name": "Package / Case", "units": "", "...": "..."}, "source": "supplier", "value": "0402", "proposed_value": null, "proposed_source": null, "supplier_parameter_name": "Package", "typed_value": null, "error": null},
+    {"template": {"parameter_template_id": 6, "name": "Mounting Type", "...": "..."}, "source": "digikey_fallback", "value": "Surface Mount, MLCC", "proposed_value": "Surface Mount, MLCC", "proposed_source": "digikey_fallback", "supplier_parameter_name": "Mounting Type", "typed_value": null, "error": null},
+    {"template": {"parameter_template_id": 7, "name": "Operating Temperature", "...": "..."}, "source": "missing", "value": null, "proposed_value": null, "proposed_source": null, "supplier_parameter_name": null, "typed_value": null, "error": null}
+  ],
+  "digikey_fallback": {"status": "filled", "message": "DigiKey filled 2 of 3 missing parameters from its listing of \"CL05B104KO5NNNC\" by Samsung Electro-Mechanics."},
+  "missing_count": 1,
+  "error_count": 0,
+  "leave_missing_empty": false
+}
+```
+
+It is null for `add_stock`, while no category is chosen, and when the user lacks `part.change`. Rows are sorted by template name.
+
+**Typed values** are checked by the server, which is the only judge: a checkbox template takes yes/no, true/false, 1/0, on/off (stored `True`/`False`); a template with choices takes one of them (case-insensitive, stored as the template spells it); a template with units takes one quantity in those units, stored as a number with at most an SI prefix (`100nF` → `100n`, `0.1 µF` → `0.1u`, `4.7K` → `4.7k` unless the units are kelvin); anything else is stored as trimmed text. A refused value keeps the row `missing` with `typed_value` and `error`.
+
+**DigiKey fallback** (`digikey_fallback.status`): asked only for a non-DigiKey bag whose templates are still empty after the supplier and the category defaults, with DigiKey credentials set and more than 100 requests left today. It uses the cached keyword search for the MPN and takes a value only when:
+- the product's MPN equals the label's exactly, and DigiKey's manufacturer is the same company (the same name, or the DigiKey manufacturer remembered for that InvenTree company);
+- the search was not truncated;
+- every packaging variant (cut tape, reel, Digi-Reel) of that MPN gives the same value; a template they disagree on is left to the user.
+
+DigiKey's values fill parameters only: no DigiKey supplier part is created. Statuses: `not_needed` (no message), `filled`, `no_values`, `no_credentials`, `quota_low`, `no_exact_match`, `failed`. Every status but `not_needed` has a one-line `message` the card shows. None of them blocks the receive.
+
+**Recording.** The receipt metadata `bingoblin.category_parameters` lists `{parameter_template_id, name, source, value}` per template (`digikey_parameter_name` for a DigiKey value), and the stock note adds "from DigiKey: Mounting Type Surface Mount, MLCC; Voltage - Rated 16". A `left_empty` template is treated as any empty category parameter: deleted again unless `KEEP_EMPTY_CATEGORY_PARAMETERS` is on (see above).
 
 ## LCSC bags
 

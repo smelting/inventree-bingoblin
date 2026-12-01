@@ -41,6 +41,7 @@ The server never trusts the page. It decodes the scan itself, so the page cannot
 | `manufacturer_choice` | no | Answers `choose_manufacturer`: either `{"company_id": <id from manufacturer.options>}` or `{"new_manufacturer": true}` (only when `manufacturer.new_manufacturer_allowed`). Sending both, or neither, gives a 400. |
 | `manufacturer_part_choice` | no | Answers `choose_existing_part`: a `manufacturer_part_id` from `inventree.matched_parts`. |
 | `check_mode` | no | `"stock_check"` or `"part_check"`: also answer `check_plan`, what a check of this bag would do. See [check.md](check.md), section 1. Null or absent: `check_plan` is null. |
+| `part_category_id`, `category_parameter_values`, `leave_missing_parameters_empty` | no | The category picked on the card and the values typed for its parameter templates: the plan's `category_parameters` is then that category's. See [receive.md](receive.md), *Category parameters*. |
 | `digikey_variant_product_number`, `parameter_template_choices` | no | Answers to the receive plan's questions (which DigiKey variant the bag is; which InvenTree parameter template each unmatched DigiKey parameter of a new part fills). See [receive.md](receive.md), section 1. |
 
 Blank strings and `null` mean "not sent".

@@ -19,7 +19,12 @@ import type {
   InvenTreeSupplierPart,
   RecordedConflictResolution,
 } from './identifyEndpoint.ts';
-import type { CategoryParameterError, CategoryParameterPlan, CategoryParameterValue } from './categoryParameterForm.ts';
+import type {
+  CategoryParameterError,
+  CategoryParameterPlan,
+  CategoryParameterValue,
+  RecordedCategoryParameter,
+} from './categoryParameterForm.ts';
 import { supplierQueryOf } from './supplierWording.ts';
 
 export const RECEIVE_ENDPOINT = '/plugin/bingoblin/receive/';
@@ -240,6 +245,8 @@ export type ReceiveResponse = {
   missing_permissions?: string[];
   /** received: the label-versus-DigiKey overrides recorded with the stock item. */
   identity_conflict_resolutions?: RecordedConflictResolution[];
+  /** received: how each template of the new part's category was filled or left empty ([] for add_stock). */
+  category_parameters?: RecordedCategoryParameter[];
   /** category_parameters_missing / category_parameter_values_invalid: one row per template that stops the receive. */
   category_parameter_errors?: CategoryParameterError[];
 };

@@ -341,6 +341,7 @@ class CategoryParameterReceiveTest(MlccTestCase):
                 'Voltage - Rated': 'digikey_fallback',
             },
         )
+        self.assertEqual(data['category_parameters'], self.receipt_of(data)['category_parameters'])
         stock_item = StockItem.objects.get(pk=data['stock_item']['stock_item_id'])
         notes = ' '.join(each.notes or '' for each in self.stock_tracking_entries(stock_item))
         self.assertIn('from DigiKey: Mounting Type Surface Mount, MLCC; Voltage - Rated 16', notes)

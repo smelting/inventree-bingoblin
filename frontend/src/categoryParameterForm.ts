@@ -185,3 +185,18 @@ export function recordedCategoryParameterLine(row: RecordedCategoryParameter): s
   if (row.source === 'left_empty' || row.value === null) return `${row.name} left empty`;
   return `${row.name}: ${row.value} (${RECORDED_SOURCE_WORDING[row.source]})`;
 }
+
+/**
+ * The recorded rows a received or checked card lists: every template not filled by the supplier, except one left empty
+ * that the card already names among the empty category parameters deleted again (leftOutEmptyTemplateIds).
+ */
+export function recordedRowsToList(
+  recorded: readonly RecordedCategoryParameter[] | null | undefined,
+  leftOutEmptyTemplateIds: readonly number[] = [],
+): RecordedCategoryParameter[] {
+  return (recorded ?? []).filter(
+    (row) =>
+      row.source !== 'supplier' &&
+      !(row.source === 'left_empty' && leftOutEmptyTemplateIds.includes(row.parameter_template_id)),
+  );
+}

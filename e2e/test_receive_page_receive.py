@@ -13,6 +13,7 @@ import os
 import re
 
 import pytest
+from playwright.sync_api import expect
 from keystroke_scripts import SeparatorMode, keystrokes_typing_barcode
 from receive_page_driver import ReceivePageDriver, log_in_through_web_ui
 
@@ -142,8 +143,13 @@ def choose_page_location(receive_page, location: dict) -> None:
 
 
 def pick_category(receive_page, attempt_number: int, category: dict) -> None:
-    category_input = receive_page.scan_card(attempt_number).locator('input[data-receive-category-input]')
+    """Picks category on the card and waits for the card to look the bag up again with it, which brings the
+    parameter templates of that category."""
+    card = receive_page.scan_card(attempt_number)
+    category_input = card.locator('input[data-receive-category-input]')
     pick_from_select(receive_page.page, category_input, category['pathstring'])
+    expect(category_input).to_have_value(category['pathstring'])
+    expect(card).to_have_attribute('data-lookup-busy', 'false', timeout=20_000)
 
 
 def receive_panel(receive_page, attempt_number: int):

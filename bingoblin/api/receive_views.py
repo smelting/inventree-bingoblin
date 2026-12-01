@@ -80,8 +80,9 @@ from ..receiving.part_photo import attach_product_photo_to_part
 from ..receiving.receive_writer import (
     ReceivedRecords,
     created_record_ids_of,
-    recorded_part_parameters_of,
+    recorded_category_parameters_of,
     recorded_identity_conflict_resolutions_of,
+    recorded_part_parameters_of,
     write_received_bag,
 )
 from ..receiving.remembered_categories import RememberedCategoryChoices
@@ -212,6 +213,7 @@ def records_written_by(stock_item) -> ReceivedRecords:
         parameters_skipped=recorded_parameters.skipped,
         parameters_left_out_empty=recorded_parameters.left_out_empty,
         identity_conflict_resolutions=recorded_identity_conflict_resolutions_of(stock_item),
+        category_parameters=recorded_category_parameters_of(stock_item),
     )
 
 
@@ -229,6 +231,7 @@ def received_response(records: ReceivedRecords, identify_json: dict | None, noti
             'parameters_skipped': records.parameters_skipped,
             'parameters_left_out_empty': records.parameters_left_out_empty,
             'identity_conflict_resolutions': records.identity_conflict_resolutions,
+            'category_parameters': records.category_parameters,
         }
     )
 

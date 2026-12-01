@@ -2,7 +2,8 @@
  * The "Category parameters" block of a receive or part check card: one input per template of the part's category
  * that the supplier did not fill (a select for choices, Yes/No for a checkbox, a value in the template's units, or
  * text), the badge of a kept proposal, the server's refusal of a typed value, the one line about DigiKey's fallback,
- * and the "leave the rest empty" tick. The wording and the decisions live in categoryParameterForm.ts.
+ * and the "leave the rest empty" tick; nothing for a category without templates. The wording and the decisions live in
+ * categoryParameterForm.ts.
  */
 import { Badge, Checkbox, Group, Select, Stack, Text, TextInput } from '@mantine/core';
 import React from 'react';
@@ -98,6 +99,7 @@ export function CategoryParametersSection({
   actions: CategoryParameterActions;
   supplierName: string;
 }) {
+  if (plan.rows.length === 0) return null;
   const asked = rowsToAsk(plan);
   const filledCount = rowsFilledBySupplier(plan).length;
   const blankCount = blankRows(plan, inputs).length;

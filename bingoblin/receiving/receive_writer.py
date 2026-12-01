@@ -97,6 +97,7 @@ class ReceivedRecords:
     parameters_skipped: list[dict] = field(default_factory=list)
     parameters_left_out_empty: list[dict] = field(default_factory=list)
     identity_conflict_resolutions: list[dict] = field(default_factory=list)
+    category_parameters: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,13 @@ def recorded_part_parameters_of(stock_item: StockItem) -> RecordedPartParameters
 def recorded_identity_conflict_resolutions_of(stock_item: StockItem) -> list[dict]:
     """The label-versus-DigiKey overrides the receive that wrote stock_item recorded; empty when there were none."""
     recorded = ((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get('identity_conflict_resolutions')
+    return [each for each in recorded if isinstance(each, dict)] if isinstance(recorded, list) else []
+
+
+def recorded_category_parameters_of(stock_item: StockItem) -> list[dict]:
+    """How the receive that wrote stock_item filled each template of the new part's category (source and value); empty
+    when it recorded none (add_stock, a user without part.change, a receipt older than 0.9.0)."""
+    recorded = ((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get('category_parameters')
     return [each for each in recorded if isinstance(each, dict)] if isinstance(recorded, list) else []
 
 
@@ -400,4 +408,5 @@ def write_received_bag(
         parameters_skipped=parameters_written.skipped if parameters_written is not None else [],
         parameters_left_out_empty=parameters_written.left_out_empty if parameters_written is not None else [],
         identity_conflict_resolutions=recorded_identity_conflict_resolutions_of(stock_item),
+        category_parameters=recorded_category_parameters_of(stock_item),
     )

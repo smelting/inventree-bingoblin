@@ -11,6 +11,7 @@ import {
   keptProposalTemplateIds,
   proposalBadgeText,
   recordedCategoryParameterLine,
+  recordedRowsToList,
   rowErrorShown,
   rowsToAsk,
   textShown,
@@ -118,5 +119,19 @@ describe('the wording', () => {
     );
     assert.equal(recordedCategoryParameterLine({ ...recorded, source: 'user', value: 'SMD' }), 'Mounting Type: SMD (typed)');
     assert.equal(recordedCategoryParameterLine({ ...recorded, source: 'left_empty', value: null }), 'Mounting Type left empty');
+  });
+
+  it('lists every recorded row but the supplier\'s, and a left-empty one only when the card does not already name it', () => {
+    const recorded = [
+      { parameter_template_id: 1, name: 'Capacitance', source: 'supplier' as const, value: '100nF' },
+      { parameter_template_id: 2, name: 'Mounting Type', source: 'digikey_fallback' as const, value: 'Surface Mount' },
+      { parameter_template_id: 3, name: 'ESR', source: 'left_empty' as const, value: null },
+      { parameter_template_id: 4, name: 'Operating Temperature', source: 'left_empty' as const, value: null },
+    ];
+    assert.deepEqual(
+      recordedRowsToList(recorded, [3]).map((row) => row.name),
+      ['Mounting Type', 'Operating Temperature'],
+    );
+    assert.deepEqual(recordedRowsToList(undefined), []);
   });
 });

@@ -12,7 +12,7 @@ import { Alert, Anchor, Badge, Button, Checkbox, Group, Image, Radio, Select, St
 import React, { useState } from 'react';
 
 import { CategoryParametersSection } from './CategoryParametersSection.tsx';
-import { recordedCategoryParameterLine } from './categoryParameterForm.ts';
+import { recordedCategoryParameterLine, recordedRowsToList } from './categoryParameterForm.ts';
 import type { CheckPlan, CheckResponse, ParameterCheck, PartCheckPlan, StockCheckPlan } from './checkEndpoint.ts';
 import {
   PARAMETER_CHECK_STATUS_COLORS,
@@ -639,18 +639,16 @@ export function CheckedDetails({ response }: { response: CheckResponse }) {
             {row.template?.name ?? row.digikey_name} not changed: {row.reason}
           </Text>
         ))}
-        {(response.category_parameters ?? [])
-          .filter((row) => row.source !== 'supplier')
-          .map((row) => (
-            <Text
-              key={`category:${row.parameter_template_id}`}
-              size='sm'
-              data-check-category-parameter={row.name}
-              data-check-category-parameter-source={row.source}
-            >
-              {recordedCategoryParameterLine(row)}
-            </Text>
-          ))}
+        {recordedRowsToList(response.category_parameters).map((row) => (
+          <Text
+            key={`category:${row.parameter_template_id}`}
+            size='sm'
+            data-check-category-parameter={row.name}
+            data-check-category-parameter-source={row.source}
+          >
+            {recordedCategoryParameterLine(row)}
+          </Text>
+        ))}
         {response.photo_attached && (
           <Text size='sm' data-check-photo-attached='true'>
             {response.photo_action === 'replace'

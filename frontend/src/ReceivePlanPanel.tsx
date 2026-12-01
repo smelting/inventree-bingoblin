@@ -15,6 +15,7 @@ import { Alert, Anchor, Badge, Button, Group, Image, Select, Stack, Table, Text,
 import React, { useState } from 'react';
 
 import { CategoryParametersSection } from './CategoryParametersSection.tsx';
+import { recordedCategoryParameterLine, recordedRowsToList } from './categoryParameterForm.ts';
 import type { IdentifyResponse } from './identifyEndpoint.ts';
 import { inSupplierWording, useSupplierName } from './supplierWording.ts';
 import type {
@@ -805,6 +806,19 @@ export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
             {leftOutLine}
           </Text>
         )}
+        {recordedRowsToList(
+          response.category_parameters,
+          (response.parameters_left_out_empty ?? []).map((each) => each.parameter_template_id),
+        ).map((row) => (
+          <Text
+            key={`category:${row.parameter_template_id}`}
+            size='sm'
+            data-received-category-parameter={row.name}
+            data-received-category-parameter-source={row.source}
+          >
+            {recordedCategoryParameterLine(row)}
+          </Text>
+        ))}
         {receivedDetailLines(response).map((line) =>
           line.kind === 'part_photo_attached' ? (
             <Text key={`photo:${line.text}`} size='sm' data-received-part-photo='attached'>
