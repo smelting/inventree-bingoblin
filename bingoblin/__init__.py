@@ -1,3 +1,3 @@
 """BinGoblin: receive supplier-labelled component bags into InvenTree stock by barcode."""
 
-PLUGIN_VERSION = "0.9.0"
+PLUGIN_VERSION = "0.13.0"

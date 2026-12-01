@@ -162,6 +162,18 @@ export type ParameterSkipped = {
   reason: string;
 };
 
+export type ExistingStockLocation = {
+  /** null for stock that has no location. */
+  location_id: number | null;
+  pathstring: string | null;
+  web_url: string | null;
+  quantity: number;
+  stock_item_count: number;
+};
+
+/** The part's in-stock stock by location, biggest quantity first; more_location_count are left off the list. */
+export type ExistingStock = { locations: ExistingStockLocation[]; more_location_count: number };
+
 export type ReceivePlan = {
   kind: ReceivePlanKind;
   part: InvenTreePart | null;
@@ -196,6 +208,8 @@ export type ReceivePlan = {
    * of that category and its source (categoryParameterForm.ts); null otherwise.
    */
   category_parameters?: CategoryParameterPlan | null;
+  /** add_stock only, and null without the stock.view permission. */
+  existing_stock?: ExistingStock | null;
 };
 
 export type ReceiveRequestBody = IdentifyRequestBody & {

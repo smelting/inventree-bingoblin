@@ -15,6 +15,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 from keystroke_scripts import SeparatorMode, keystrokes_typing_barcode
+from playwright.sync_api import expect
 from receive_page_driver import ReceivePageDriver, log_in_through_web_ui
 
 from bingoblin.tests import barcode_payloads
@@ -374,6 +375,54 @@ def test_existing_part_gets_only_a_stock_item_in_the_bags_own_location(receiving
     assert rest_api.parts_with_manufacturer_part_number(RMCF_33R0_MANUFACTURER_PART_NUMBER) == [
         rest_api.request('GET', f'/api/part/{part["pk"]}/')
     ]
+
+
+def test_second_bag_of_a_stocked_part_shows_where_it_is_and_receives_into_that_location_on_request(
+    receiving_catalog, receive_page
+):
+    rest_api = receiving_catalog.rest_api
+    manufacturer = rest_api.create_company(DIGIKEY_MANUFACTURER_NAME)
+    part = rest_api.create_part('E2E 33R 0805 resistor', ipn='E2E-R-33R')
+    manufacturer_part = rest_api.create_manufacturer_part(
+        part['pk'], manufacturer['pk'], RMCF_33R0_MANUFACTURER_PART_NUMBER
+    )
+    rest_api.create_supplier_part(
+        part['pk'], receiving_catalog.digikey_supplier['pk'], RMCF_33R0_DIGIKEY_PART_NUMBER, manufacturer_part['pk']
+    )
+    choose_page_location(receive_page, receiving_catalog.location)
+    scan(receive_page, RMCF_33R0_SCAN)
+    receive_page.wait_for_outcome(1, 'add_stock_to_existing_part')
+    assert receive_page.scan_card(1).locator('[data-existing-stock]').count() == 0
+    press_receive(receive_page, 1)
+    wait_for_receive_answer(receive_page, 1, 'received')
+
+    choose_page_location(receive_page, receiving_catalog.other_location)
+    scan(receive_page, RMCF_33R0_SCAN)
+    receive_page.wait_for_outcome(2, 'add_stock_to_existing_part')
+    card = receive_page.scan_card(2)
+    hint = card.locator('[data-existing-stock]')
+    hint.wait_for(state='visible')
+    first_location = receiving_catalog.location
+    assert 'Already in stock' in hint.inner_text()
+    assert f'{RMCF_33R0_LABEL_QUANTITY} in {first_location["pathstring"]}' in hint.inner_text()
+    link = hint.locator(f'[data-existing-stock-location="{first_location["pk"]}"] a')
+    assert link.get_attribute('target') == '_blank'
+    assert link.get_attribute('href').endswith(f'/stock/location/{first_location["pk"]}')
+    notice = hint.locator('[data-existing-stock-differs]')
+    assert receiving_catalog.other_location['pathstring'] in notice.inner_text()
+    assert first_location['pathstring'] in notice.inner_text()
+    assert rest_api.stock_items_of_part(part['pk'])[0]['location'] == first_location['pk']
+
+    hint.locator(f'button[data-existing-stock-receive-into="{first_location["pk"]}"]').click()
+    expect(card.locator('input[data-receive-location-override-input]')).to_have_value(first_location['pathstring'])
+    expect(hint.locator('[data-existing-stock-differs]')).to_have_count(0)
+    expect(hint.locator('button[data-existing-stock-receive-into]')).to_have_count(0)
+    assert receive_page.page.locator('[data-page-location-bar]').get_attribute('data-page-location-id') == str(
+        receiving_catalog.other_location['pk']
+    )
+    press_receive(receive_page, 2, button_hook='data-receive-again-anyway')
+    wait_for_receive_answer(receive_page, 2, 'received')
+    assert [each['location'] for each in rest_api.stock_items_of_part(part['pk'])] == [first_location['pk']] * 2
 
 
 def test_category_picked_for_one_part_is_preselected_for_the_next_and_can_be_forgotten(receiving_catalog, receive_page):

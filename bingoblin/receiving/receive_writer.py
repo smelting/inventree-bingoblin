@@ -174,7 +174,7 @@ def recorded_identity_conflict_resolutions_of(stock_item: StockItem) -> list[dic
 
 def recorded_category_parameters_of(stock_item: StockItem) -> list[dict]:
     """How the receive that wrote stock_item filled each template of the new part's category (source and value); empty
-    when it recorded none (add_stock, a user without part.change, a receipt older than 0.9.0)."""
+    when it recorded none (add_stock, a user without part.change, a receipt older than 0.13.0)."""
     recorded = ((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get('category_parameters')
     return [each for each in recorded if isinstance(each, dict)] if isinstance(recorded, list) else []
 

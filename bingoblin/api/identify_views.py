@@ -217,6 +217,7 @@ def receive_plan_for_request(result: IdentifyResult, identify_request: IdentifyR
         remembered_parameter_mappings=RememberedParameterMappings(plugin.SLUG, result.label.supplier),
         parameter_template_choices=identify_request.parameter_template_choices,
         may_write_part_parameters=may_write_part_parameters,
+        may_view_stock=check_user_role(user, 'stock', 'view'),
     )
     return with_category_parameters(plan, identify_request, plugin, may_write_part_parameters)
 
