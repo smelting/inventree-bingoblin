@@ -1,3 +1,5 @@
 Live DigiKey Product Information v4 responses recorded 2026-11-29 with `scripts/digikey_api_smoke.py --save-fixtures` (site US, en, USD), scrubbed of account and pricing-agreement data (`AccountIdUsed`, `CustomerIdUsed`, `MyPricing`), request trace ids and any credential, and trimmed: `FilterOptions`, `MediaLinks` and `ChildCategories` dropped, two price breaks kept per variation. Files named `*.trimmed.json` drop more; each file's `_fixture_provenance` says what.
 
 `product_details_296-15799-1-ND.json` is the one exception: written by hand (its `_fixture_provenance` says synthetic) for the obsolete cut-tape case, a label whose DigiKey part number DigiKey no longer lists because only the tape-and-reel packaging is left.
+
+`keyword_search_CL05B104KO5NNNC.synthetic.json` is written by hand too (its `_fixture_provenance` says synthetic): the keyword search the DigiKey fallback of an LCSC bag makes for the Samsung MLCC C1525, with two packagings whose parameters agree and no Operating Temperature. The browser tests' fake DigiKey answers from it as well.

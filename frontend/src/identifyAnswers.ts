@@ -29,10 +29,17 @@ function questionPosition(answerName: IdentifyAnswerName): number {
   return IDENTIFY_ANSWER_NAMES_IN_QUESTION_ORDER.indexOf(answerName);
 }
 
-/** Only the answers to questions that come before answerName; later answers belonged to what it led to. */
+function withPartCategoryOf(source: IdentifyAnswers): IdentifyAnswers {
+  return source.part_category_id === undefined ? {} : { part_category_id: source.part_category_id };
+}
+
+/**
+ * Only the answers to questions that come before answerName; later answers belonged to what it led to. The card's
+ * part category (part_category_id) answers no question, so it is always kept.
+ */
 export function answersGivenBefore(answers: IdentifyAnswers, answerName: IdentifyAnswerName): IdentifyAnswers {
   const position = questionPosition(answerName);
-  const kept: IdentifyAnswers = {};
+  const kept: IdentifyAnswers = withPartCategoryOf(answers);
   for (const earlierName of IDENTIFY_ANSWER_NAMES_IN_QUESTION_ORDER.slice(0, position)) {
     if (answers[earlierName] !== undefined) Object.assign(kept, { [earlierName]: answers[earlierName] });
   }
@@ -68,7 +75,7 @@ export function answersWithoutRejectedChoices(
       .filter((rejected) => rejected.choice === 'parameter_template_choices')
       .map((rejected) => rejected.sent_value),
   );
-  const kept: IdentifyAnswers = {};
+  const kept: IdentifyAnswers = withPartCategoryOf(answers);
   for (const name of IDENTIFY_ANSWER_NAMES_IN_QUESTION_ORDER) {
     if (answers[name] === undefined || rejectedNames.has(name)) continue;
     if (name === 'parameter_template_choices') {
@@ -101,6 +108,12 @@ export function parameterTemplateChoicesWithPick(
   return existing.map((pick) => (pick.digikey_parameter_id === digikeyParameterId ? newPick : pick));
 }
 
+/** The answers with the card's part category set (null: none picked, the plan's remembered one counts). */
+export function answersWithPartCategory(answers: IdentifyAnswers, partCategoryId: number | null): IdentifyAnswers {
+  const { part_category_id: _previous, ...others } = answers;
+  return partCategoryId === null ? others : { ...others, part_category_id: partCategoryId };
+}
+
 const ANSWERS_TYPED_BY_THE_USER: ReadonlySet<IdentifyAnswerName> = new Set([
   'typed_manufacturer_part_number',
   'narrow_by_manufacturer_name',
@@ -111,7 +124,7 @@ const ANSWERS_TYPED_BY_THE_USER: ReadonlySet<IdentifyAnswerName> = new Set([
  * when blank; the candidate key is opaque and sent back unchanged.
  */
 export function identifyRequestBody(scanRequestBody: ScanRequestBody, answers: IdentifyAnswers): IdentifyRequestBody {
-  const body: IdentifyRequestBody = { ...scanRequestBody };
+  const body: IdentifyRequestBody = { ...scanRequestBody, ...withPartCategoryOf(answers) };
   for (const name of IDENTIFY_ANSWER_NAMES_IN_QUESTION_ORDER) {
     const answer = answers[name];
     if (answer === undefined) continue;

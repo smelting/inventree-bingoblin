@@ -3,10 +3,18 @@
 Token: POST {base}/v1/oauth2/token, form client_id, client_secret, grant_type=client_credentials.
 API calls carry X-DIGIKEY-Client-Id, Authorization: Bearer, and the X-DIGIKEY-Locale-Site/Language/Currency headers.
 Neither the client secret nor the token ever appears in an exception message or repr.
+
+last_rate_limit is the consumption DigiKey reported on its latest successful answer (None before the first), so a
+caller can leave a daily reserve. cached_keyword_search keeps successful keyword search answers for
+KEYWORD_SEARCH_CACHE_SECONDS (at most KEYWORD_SEARCH_CACHE_MAXIMUM_ENTRIES, oldest dropped first), keyed by the trimmed
+keywords and limit; a failure is never kept. Only the parameter fallback uses it: identifying a label always asks
+DigiKey afresh.
 """
 
 import json
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -36,6 +44,8 @@ TOKEN_PATH = '/v1/oauth2/token'
 PRODUCT_INFORMATION_PATH = '/products/v4/search'
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 KEYWORD_SEARCH_PAGE_LIMIT = 50
+KEYWORD_SEARCH_CACHE_SECONDS = 60 * 60
+KEYWORD_SEARCH_CACHE_MAXIMUM_ENTRIES = 500
 
 
 @dataclass(frozen=True)
@@ -118,6 +128,9 @@ class DigiKeyApiClient:
         self._base_url = base_url.rstrip('/')
         self._clock = clock
         self._cached_access_token: _CachedAccessToken | None = None
+        self.last_rate_limit: RateLimitStatus | None = None
+        self._keyword_search_answers: OrderedDict[tuple[str, int], tuple[float, KeywordSearchLookup]] = OrderedDict()
+        self._keyword_search_answers_lock = threading.Lock()
 
     def __repr__(self) -> str:
         return f'DigiKeyApiClient(base_url={self._base_url!r}, locale={self._locale!r})'
@@ -143,6 +156,7 @@ class DigiKeyApiClient:
         status_code = response.status_code
         if status_code == 429:
             rate_limit = RateLimitStatus.from_lowercased_headers(response.headers)
+            self.last_rate_limit = rate_limit
             retry_hint = (
                 f'; retry after {rate_limit.retry_after_seconds} s'
                 if rate_limit.retry_after_seconds is not None
@@ -234,9 +248,9 @@ class DigiKeyApiClient:
             raise DigiKeyMalformedResponseError(
                 f'DigiKey {what} answered with a body that is not JSON.', response.status_code
             )
-        return DigiKeyJsonResponse(
-            response.status_code, response_json, RateLimitStatus.from_lowercased_headers(response.headers)
-        )
+        rate_limit = RateLimitStatus.from_lowercased_headers(response.headers)
+        self.last_rate_limit = rate_limit
+        return DigiKeyJsonResponse(response.status_code, response_json, rate_limit)
 
     def product_details_json(self, product_number: str, manufacturer_id: int | None = None) -> DigiKeyJsonResponse:
         """product_number is a DigiKey part number or an MPN; it is percent-encoded whole ('/', '#' included)."""
@@ -264,3 +278,28 @@ class DigiKeyApiClient:
     def keyword_search(self, keywords: str, limit: int = KEYWORD_SEARCH_PAGE_LIMIT) -> KeywordSearchLookup:
         raw = self.keyword_search_json(keywords, limit)
         return KeywordSearchLookup(keyword_search_result_from_json(raw.json_body), raw.rate_limit)
+
+    def cached_keyword_search_or_none(self, keywords: str, limit: int = KEYWORD_SEARCH_PAGE_LIMIT) -> KeywordSearchLookup | None:
+        """The kept answer for these keywords while it is fresh, else None; never asks DigiKey."""
+        key = (keywords.strip(), limit)
+        with self._keyword_search_answers_lock:
+            kept = self._keyword_search_answers.get(key)
+            if kept is None:
+                return None
+            kept_at, lookup = kept
+            if self._clock() - kept_at > KEYWORD_SEARCH_CACHE_SECONDS:
+                del self._keyword_search_answers[key]
+                return None
+            return lookup
+
+    def cached_keyword_search(self, keywords: str, limit: int = KEYWORD_SEARCH_PAGE_LIMIT) -> KeywordSearchLookup:
+        """keyword_search, answered from the kept answer while it is fresh."""
+        kept = self.cached_keyword_search_or_none(keywords, limit)
+        if kept is not None:
+            return kept
+        lookup = self.keyword_search(keywords, limit)
+        with self._keyword_search_answers_lock:
+            self._keyword_search_answers[(keywords.strip(), limit)] = (self._clock(), lookup)
+            while len(self._keyword_search_answers) > KEYWORD_SEARCH_CACHE_MAXIMUM_ENTRIES:
+                self._keyword_search_answers.popitem(last=False)
+        return lookup

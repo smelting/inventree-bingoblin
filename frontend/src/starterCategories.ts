@@ -256,6 +256,20 @@ export function selectionSummary(plan: StarterPlanResponse, selected: ReadonlySe
   return summary;
 }
 
+/** The confirm step's question: creating the selected leaves while any category is new; once every selected category
+exists, adding the missing parameters to the existing leaves that gain some, so it never offers to create what exists. */
+export function confirmQuestion(summary: StarterSelectionSummary, parentLabel: string): string {
+  const parameterCount = summary.categoryParameters.create;
+  const leafCount = summary.existingLeafAdditions.length;
+  if (summary.categories.create === 0 && parameterCount > 0 && leafCount > 0) {
+    const parameters = parameterCount === 1 ? 'parameter' : 'parameters';
+    const categories = leafCount === 1 ? 'existing category' : 'existing categories';
+    return `Add ${parameterCount} ${parameters} to ${leafCount} ${categories}?`;
+  }
+  const leaves = summary.selectedLeafCount === 1 ? 'leaf' : 'leaves';
+  return `Create ${summary.selectedLeafCount} ${leaves} under ${parentLabel}?`;
+}
+
 /** The "Make structural" ticks to show: the parent's, then each existing non-structural family with a selected leaf. */
 export function offeredStructuralChanges(plan: StarterPlanResponse, selected: ReadonlySet<string>): OfferedStructuralChange[] {
   const offered: OfferedStructuralChange[] = [];

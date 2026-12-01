@@ -11,13 +11,14 @@ dummies; the user is the throwaway test admin. Everything arranged or written is
 test_take_label_digikey_conflict_screenshots takes the label-versus-DigiKey scenes on their own page (select it
 with -k label_digikey_conflict). In the main test one scene follows the next, as on a shop floor: receive the
 capacitor bag (plan, then received card), a garbled scan, a stock check of the same bag, a part check after its parameters were aged by hand, a part check of a bag whose part
-does not exist, an LCSC bag (received, then a label whose MPN LCSC does not confirm), then the page's other tabs and
+does not exist, an LCSC bag (received, then a label whose MPN LCSC does not confirm), an LCSC MLCC bag whose category
+asks for one parameter more than LCSC and DigiKey know (asked, typed in, received), then the page's other tabs and
 the plugin's settings in InvenTree's admin center. The Starter categories tab has its own scene on a database without
 the capacitor catalog: a hand-made non-structural Capacitors and a Resistance template in kohm, then the tree created
 at the top level, then Resistors / Thermistors as an older tree left it, showing what a newer tree adds; what it
 created is deleted again.
 
-LCSC is the recorded fake too (e2e/fake_lcsc_api.py, answering the recorded C17168); its photo host is answered in the
+LCSC is the recorded fake too (e2e/fake_lcsc_api.py, answering the recorded C17168 and C1525); its photo host is answered in the
 browser with a drawing of a chip resistor. The LCSC label's sales order and pick batch are the dummies of SITE_LCSC.
 
 test_take_mouser_screenshots takes the Mouser scenes on their own page (select it with -k mouser): a TCAN332DR bag
@@ -35,7 +36,9 @@ from pathlib import Path
 import pytest
 from fake_mouser_api import FAKE_MOUSER_SEARCH_API_KEY
 from PIL import Image, ImageDraw
+from playwright.sync_api import expect
 from receive_page_driver import ReceivePageDriver
+from test_receive_page_category_parameters import MLCC_MANUFACTURER_NAME, MLCC_MANUFACTURER_PART_NUMBER, MLCC_SCAN
 from test_receive_page_check_mode import check_panel, choose_scan_mode, press_check_apply, wait_for_check_answer
 from test_receive_page_receive import (
     choose_page_location,
@@ -123,8 +126,20 @@ WIKI_TEMPLATE_UNITS_BY_NAME = {
     'Package': '',
     'Mounting': '',
     'ESR': 'ohm',
+    'Operating Temperature': '',
 }
 CATEGORY_TEMPLATE_NAMES = ('Capacitance', 'Voltage Rating', 'ESR')
+MLCC_CATEGORY_NAME = 'MLCC'
+MLCC_CATEGORY_TEMPLATE_NAMES = (
+    'Capacitance',
+    'Tolerance',
+    'Voltage Rating',
+    'Temp Coefficient',
+    'Package',
+    'Mounting',
+    'Operating Temperature',
+)
+MLCC_OPERATING_TEMPERATURE = '-55°C ~ 125°C'
 DIGIKEY_PARAMETER_MAPPINGS_PICKED_ON_THE_CARD = {
     14: 'Voltage Rating',
     17: 'Temp Coefficient',
@@ -146,6 +161,7 @@ class WikiCatalog:
     rest_api: object
     category: dict
     resistor_category: dict
+    mlcc_category: dict
     location: dict
     templates_by_name: dict[str, dict]
 
@@ -248,6 +264,7 @@ def delete_everything_the_scenes_may_have_written(rest_api) -> None:
         PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER,
         LCSC_MANUFACTURER_PART_NUMBER,
         OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER,
+        MLCC_MANUFACTURER_PART_NUMBER,
         MOUSER_MANUFACTURER_PART_NUMBER,
     ):
         rest_api.delete_parts_with_manufacturer_part_number(manufacturer_part_number)
@@ -258,9 +275,12 @@ def delete_everything_the_scenes_may_have_written(rest_api) -> None:
         LCSC_MANUFACTURER_NAME,
         LCSC_SUPPLIER_NAME,
         OBSOLETE_CUT_TAPE_MANUFACTURER_NAME,
+        MLCC_MANUFACTURER_NAME,
         MOUSER_SUPPLIER_NAME,
     )
-    rest_api.delete_part_categories_named(TOP_CATEGORY_NAME, CATEGORY_NAME, RESISTOR_CATEGORY_NAME, MOUSER_CATEGORY_NAME)
+    rest_api.delete_part_categories_named(
+        TOP_CATEGORY_NAME, CATEGORY_NAME, MLCC_CATEGORY_NAME, RESISTOR_CATEGORY_NAME, MOUSER_CATEGORY_NAME
+    )
     rest_api.delete_stock_locations_named(LOCATION_NAME, EXISTING_STOCK_DRAWER_NAME, RECEIVING_BENCH_NAME)
     rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, '')
     rest_api.set_plugin_setting(LCSC_SUPPLIER_SETTING_KEY, '')
@@ -285,7 +305,8 @@ def wiki_catalog(screenshot_writer, inventree_test_data, fake_digikey_credential
     """A DigiKey supplier, the capacitor's and the resistor's manufacturers, Capacitors / Ceramic with Capacitance,
     Voltage Rating and an ESR that a ceramic capacitor has no value for attached, the location Shelf A, and the part
     parameter templates of the wiki's starter set for capacitors; for the LCSC bag, Chip resistors with Resistance,
-    Power, Voltage Rating and Tolerance attached, and no LCSC supplier (the receive creates it)."""
+    Power, Voltage Rating and Tolerance attached, and no LCSC supplier (the receive creates it); for the LCSC MLCC bag,
+    Capacitors / MLCC with seven templates and its manufacturer Samsung Electro-Mechanics."""
     rest_api = inventree_test_data
     delete_everything_the_scenes_may_have_written(rest_api)
     digikey_supplier = rest_api.create(
@@ -296,6 +317,7 @@ def wiki_catalog(screenshot_writer, inventree_test_data, fake_digikey_credential
     rest_api.create_company(CAPACITOR_MANUFACTURER_NAME)
     rest_api.create_company(PART_NOT_IN_INVENTREE_MANUFACTURER_NAME)
     rest_api.create_company(OBSOLETE_CUT_TAPE_MANUFACTURER_NAME)
+    rest_api.create_company(MLCC_MANUFACTURER_NAME)
     top_category = rest_api.create('/api/part/category/', {'name': TOP_CATEGORY_NAME, 'description': 'Capacitors'})
     category = rest_api.create(
         '/api/part/category/', {'name': CATEGORY_NAME, 'description': 'MLCC', 'parent': top_category['pk']}
@@ -307,6 +329,14 @@ def wiki_catalog(screenshot_writer, inventree_test_data, fake_digikey_credential
         rest_api.create(
             '/api/part/category/parameters/',
             {'category': category['pk'], 'template': templates_by_name[template_name]['pk'], 'default_value': ''},
+        )
+    mlcc_category = rest_api.create(
+        '/api/part/category/', {'name': MLCC_CATEGORY_NAME, 'description': 'MLCC from LCSC', 'parent': top_category['pk']}
+    )
+    for template_name in MLCC_CATEGORY_TEMPLATE_NAMES:
+        rest_api.create(
+            '/api/part/category/parameters/',
+            {'category': mlcc_category['pk'], 'template': templates_by_name[template_name]['pk'], 'default_value': ''},
         )
     templates_by_name |= {
         name: rest_api.create_part_parameter_template(name, units=units)
@@ -324,6 +354,7 @@ def wiki_catalog(screenshot_writer, inventree_test_data, fake_digikey_credential
         rest_api=rest_api,
         category=category,
         resistor_category=resistor_category,
+        mlcc_category=mlcc_category,
         location=rest_api.create('/api/stock/location/', {'name': LOCATION_NAME, 'description': 'Small parts drawers'}),
         templates_by_name=templates_by_name,
     )
@@ -404,6 +435,13 @@ def map_digikey_parameters_on_the_card(receive_page, attempt_number: int) -> Non
         toggle.click()
 
 
+def leave_the_rest_of_the_category_parameters_empty(card_or_panel) -> None:
+    """Ticks "Leave the rest empty" under the category parameters, when the card asks about any."""
+    leave_empty = card_or_panel.locator('input[data-category-parameters-leave-empty]')
+    if leave_empty.count():
+        leave_empty.check()
+
+
 def receive_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> int:
     """The scan page, the capacitor's receive plan and its received card; the received stock item's id."""
     choose_page_location(receive_page, catalog.location)
@@ -413,6 +451,9 @@ def receive_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> int
     receive_page.wait_for_outcome(1, 'new_part')
     map_digikey_parameters_on_the_card(receive_page, 1)
     pick_category(receive_page, 1, catalog.category)
+    card = receive_page.wait_for_outcome(1, 'new_part')
+    card.locator(f'[data-category-parameters="{catalog.category["pk"]}"]').wait_for(state='visible', timeout=20_000)
+    leave_the_rest_of_the_category_parameters_empty(card)
     receive_page.scan_input.click()
     save_viewport_from_the_top(receive_page.page, screenshot_writer, 'hero-scan-page-with-receive-plan')
     save_card_down_to(receive_page, screenshot_writer, 1, 'button[data-receive-submit]', 'receive-plan-new-part')
@@ -476,6 +517,7 @@ def part_check_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> 
     panel.locator('[data-check-parameter="Capacitance"]').wait_for()
     for folded_group_toggle in panel.locator('button[data-check-parameters-toggle]').all():
         folded_group_toggle.click()
+    leave_the_rest_of_the_category_parameters_empty(panel)
     save_card_down_to(receive_page, screenshot_writer, 4, 'button[data-check-apply="part_check"]', 'part-check-preview')
     press_check_apply(receive_page, 4, 'part_check')
     wait_for_check_answer(receive_page, 4, 'checked')
@@ -497,6 +539,9 @@ def lcsc_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
     card.locator('button[data-new-manufacturer]').click()
     receive_page.wait_for_outcome(6, 'new_part')
     pick_category(receive_page, 6, catalog.resistor_category)
+    card = receive_page.wait_for_outcome(6, 'new_part')
+    card.locator(f'[data-category-parameters="{catalog.resistor_category["pk"]}"]').wait_for(state='visible', timeout=20_000)
+    leave_the_rest_of_the_category_parameters_empty(card)
     receive_page.scan_input.click()
     save_card_down_to(receive_page, screenshot_writer, 6, 'button[data-receive-submit]', 'lcsc-receive-plan')
     press_receive(receive_page, 6)
@@ -506,6 +551,26 @@ def lcsc_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
     scan(receive_page, LCSC_SCAN_WITH_ANOTHER_MPN)
     receive_page.wait_for_outcome(7, 'identity_conflict')
     save_whole_card(receive_page, screenshot_writer, 7, 'lcsc-identity-conflict')
+
+
+def category_parameters_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
+    """The LCSC MLCC bag in Capacitors / MLCC, the category starter categories suggest for it: LCSC fills five of its seven templates, DigiKey fills Mounting as a
+    fallback (through the mapping picked on the capacitor's card), and Receive waits for Operating Temperature; once it
+    is typed in, the received card says where each value came from."""
+    scan(receive_page, MLCC_SCAN)
+    card = receive_page.wait_for_outcome(8, 'new_part')
+    card.locator('button[data-category-confirm-suggestion]').click()
+    expect(receive_page.scan_card(8)).to_have_attribute('data-lookup-busy', 'false', timeout=20_000)
+    section = card.locator(f'[data-category-parameters="{catalog.mlcc_category["pk"]}"]')
+    section.wait_for(state='visible', timeout=20_000)
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 8, 'button[data-receive-submit]', 'category-parameters-asked')
+    section.locator('input[data-category-parameter-input="Operating Temperature"]').fill(MLCC_OPERATING_TEMPERATURE)
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 8, 'button[data-receive-submit]', 'category-parameters-typed')
+    press_receive(receive_page, 8)
+    wait_for_receive_answer(receive_page, 8, 'received')
+    save_card_down_to(receive_page, screenshot_writer, 8, '[data-received-details]', 'category-parameters-received')
 
 
 def tab_scenes(receive_page, screenshot_writer) -> None:
@@ -705,6 +770,7 @@ def test_take_wiki_screenshots(wiki_catalog, wiki_page, screenshot_writer, stock
     part_check_scenes(wiki_page, wiki_catalog, screenshot_writer)
     part_not_found_scene(wiki_page, screenshot_writer)
     lcsc_scenes(wiki_page, wiki_catalog, screenshot_writer)
+    category_parameters_scenes(wiki_page, wiki_catalog, screenshot_writer)
     tab_scenes(wiki_page, screenshot_writer)
     plugin_settings_scene(wiki_page, screenshot_writer)
 

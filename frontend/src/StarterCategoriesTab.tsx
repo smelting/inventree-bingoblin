@@ -38,6 +38,7 @@ import {
   type StarterStatus,
   type StarterStructuralChange,
   TOP_LEVEL_PICKER_VALUE,
+  confirmQuestion,
   everyLeafPath,
   familySelection,
   familyStatus,
@@ -307,8 +308,8 @@ function ConfirmPanel({
   return (
     <Paper withBorder p='md' data-starter-confirm='true'>
       <Stack gap='sm'>
-        <Text fw={600}>
-          Create {summary.selectedLeafCount} {summary.selectedLeafCount === 1 ? 'leaf' : 'leaves'} under {parentLabel}?
+        <Text fw={600} data-starter-confirm-question='true'>
+          {confirmQuestion(summary, parentLabel)}
         </Text>
         <SummaryTable summary={summary} />
         {madeStructuralPathstrings.length > 0 && (

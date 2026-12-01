@@ -11,6 +11,8 @@
 import { Alert, Anchor, Badge, Button, Checkbox, Group, Image, Radio, Select, Stack, Table, Text, TextInput } from '@mantine/core';
 import React, { useState } from 'react';
 
+import { CategoryParametersSection } from './CategoryParametersSection.tsx';
+import { recordedCategoryParameterLine, recordedRowsToList } from './categoryParameterForm.ts';
 import type { CheckPlan, CheckResponse, ParameterCheck, PartCheckPlan, StockCheckPlan } from './checkEndpoint.ts';
 import {
   PARAMETER_CHECK_STATUS_COLORS,
@@ -26,6 +28,8 @@ import {
 import {
   type CheckForm,
   type ScanCheck,
+  categoryParametersAsTicked,
+  checkCategoryParameterInputsOf,
   chosenStockCheckCandidate,
   offeredLabelQuantity,
   parameterRowIsTicked,
@@ -410,6 +414,7 @@ function PartCheckSection({
 }) {
   const supplierName = useSupplierName();
   const groups = partCheckRowGroups(plan.parameters);
+  const categoryParameters = categoryParametersAsTicked(plan, form);
   return (
     <Stack gap='xs' data-part-check='true'>
       <Text size='sm' fw={600}>
@@ -438,6 +443,21 @@ function PartCheckSection({
         actions={actions}
         dataName='not-offered'
       />
+      {categoryParameters && (
+        <CategoryParametersSection
+          plan={categoryParameters}
+          inputs={checkCategoryParameterInputsOf(form)}
+          disabled={disabled}
+          supplierName={supplierName}
+          actions={{
+            typeValue: (parameterTemplateId, text) =>
+              actions.changeForm({
+                categoryParameterTexts: { ...form.categoryParameterTexts, [parameterTemplateId]: text },
+              }),
+            leaveMissingEmpty: (leave) => actions.changeForm({ leaveMissingParametersEmpty: leave }),
+          }}
+        />
+      )}
       <PhotoRow plan={plan} form={form} disabled={disabled} actions={actions} />
     </Stack>
   );
@@ -617,6 +637,16 @@ export function CheckedDetails({ response }: { response: CheckResponse }) {
             data-check-not-changed={row.template?.name ?? row.digikey_name}
           >
             {row.template?.name ?? row.digikey_name} not changed: {row.reason}
+          </Text>
+        ))}
+        {recordedRowsToList(response.category_parameters).map((row) => (
+          <Text
+            key={`category:${row.parameter_template_id}`}
+            size='sm'
+            data-check-category-parameter={row.name}
+            data-check-category-parameter-source={row.source}
+          >
+            {recordedCategoryParameterLine(row)}
           </Text>
         ))}
         {response.photo_attached && (

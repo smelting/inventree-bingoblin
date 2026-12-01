@@ -29,6 +29,8 @@ const EVERY_RECEIVE_OUTCOME: ReceiveOutcome[] = [
   'category_needed',
   'location_invalid',
   'quantity_invalid',
+  'category_parameters_missing',
+  'category_parameter_values_invalid',
   'duplicate_receipt',
   'permission_denied',
   'receive_failed',

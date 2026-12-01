@@ -17,7 +17,8 @@ from ..receiving.identify_response_json import manufacturer_part_json, part_json
 from ..receiving.remembered_parameter_mappings import RememberedParameterMappings
 from ..suppliers.digikey_api.conflict_resolution import AppliedConflictResolution
 from .check_identification import CheckedPartIdentification, CheckMode, checked_part_identification
-from .part_check import PartCheckPlan, part_check_plan_for, part_check_plan_json
+from ..receiving.digikey_parameter_fallback import digikey_fallback_asker
+from .part_check import PartCheckPlan, part_check_plan_for, part_check_plan_json, with_category_parameters_of_part
 from .stock_check import StockCheckPlan, stock_check_plan_for, stock_check_plan_json
 
 PERMISSION_BY_CHECK_MODE = {CheckMode.STOCK_CHECK: ('stock', 'change'), CheckMode.PART_CHECK: ('part', 'change')}
@@ -52,8 +53,15 @@ def missing_check_permissions(mode: CheckMode, user) -> tuple[str, ...]:
 
 
 def check_plan_for(
-    result: IdentifyResult, identify_request: IdentifyRequest, mode: CheckMode, plugin, user
+    result: IdentifyResult,
+    identify_request: IdentifyRequest,
+    mode: CheckMode,
+    plugin,
+    user,
+    accepted_category_proposal_ids: set[int] | None = None,
 ) -> CheckPlan | None:
+    """accepted_category_proposal_ids: the category parameter proposals the part check's Apply ticked (None while
+    only showing the plan: every proposal counts as ticked)."""
     identification = checked_part_identification(result)
     if identification is None:
         return None
@@ -70,6 +78,22 @@ def check_plan_for(
             identify_request.parameter_template_choices,
             RememberedParameterMappings(plugin.SLUG, result.label.supplier),
             download_part_photos=plugin.download_part_photos_setting(),
+        )
+        product = result.lookup.verified_product
+        part_check = with_category_parameters_of_part(
+            part_check,
+            dict(identify_request.category_parameter_values),
+            leave_missing_empty=identify_request.leave_missing_parameters_empty,
+            digikey_fallback_for=digikey_fallback_asker(
+                plugin,
+                supplier=result.label.supplier,
+                manufacturer_part_number=product.manufacturer_product_number,
+                supplier_manufacturer_name=product.manufacturer.name,
+                inventree_manufacturer_company_id=result.match.manufacturer.company_id
+                if result.match is not None and result.match.manufacturer is not None
+                else None,
+            ),
+            accepted_proposal_template_ids=accepted_category_proposal_ids,
         )
     return CheckPlan(
         mode=mode,

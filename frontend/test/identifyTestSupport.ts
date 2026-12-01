@@ -1,5 +1,7 @@
 import type { IdentifyOutcome, IdentifyResponse, RejectedChoice } from '../src/identifyEndpoint.ts';
+import type { CategoryParameterPlan, CategoryParameterRow } from '../src/categoryParameterForm.ts';
 import type {
+  ParameterTemplate,
   PartCategory,
   ReceiveOutcome,
   ReceivePlan,
@@ -110,6 +112,66 @@ export function receiveResponse(
     outcome,
     message: `message for ${outcome}`,
     identify: identifyResponseWithPlan(),
+    ...overrides,
+  };
+}
+
+let nextTemplateId = 900;
+
+export function parameterTemplate(overrides: Partial<ParameterTemplate> = {}): ParameterTemplate {
+  return {
+    parameter_template_id: nextTemplateId++,
+    name: 'Template',
+    units: '',
+    description: '',
+    checkbox: false,
+    choices: [],
+    model_type: 'part.part',
+    ...overrides,
+  };
+}
+
+export function categoryParameterRow(overrides: Partial<CategoryParameterRow> = {}): CategoryParameterRow {
+  return {
+    template: parameterTemplate(),
+    source: 'missing',
+    value: null,
+    proposed_value: null,
+    proposed_source: null,
+    supplier_parameter_name: null,
+    typed_value: null,
+    error: null,
+    ...overrides,
+  };
+}
+
+/** Resistors' templates: Resistance from the supplier, Package / Case from DigiKey, Power (Watts) missing. */
+export function categoryParameterPlan(overrides: Partial<CategoryParameterPlan> = {}): CategoryParameterPlan {
+  return {
+    category: RESISTORS_CATEGORY,
+    rows: [
+      categoryParameterRow({
+        template: parameterTemplate({ parameter_template_id: 101, name: 'Resistance', units: 'ohm' }),
+        source: 'supplier',
+        value: '33',
+        supplier_parameter_name: 'Resistance',
+      }),
+      categoryParameterRow({
+        template: parameterTemplate({ parameter_template_id: 102, name: 'Package / Case' }),
+        source: 'digikey_fallback',
+        value: '0805',
+        proposed_value: '0805',
+        proposed_source: 'digikey_fallback',
+        supplier_parameter_name: 'Package / Case',
+      }),
+      categoryParameterRow({
+        template: parameterTemplate({ parameter_template_id: 103, name: 'Power', units: 'W' }),
+      }),
+    ],
+    digikey_fallback: { status: 'filled', message: 'DigiKey filled 1 of 2 parameters LCSC left empty.' },
+    missing_count: 1,
+    error_count: 0,
+    leave_missing_empty: false,
     ...overrides,
   };
 }

@@ -527,7 +527,7 @@ def _validation_text(error: ValidationError) -> str:
     return '; '.join(str(each) for each in error.messages) or 'InvenTree refused the value.'
 
 
-def _written_parameter(part: Part, part_content_type, template: ParameterTemplate, value: str, user) -> None:
+def save_part_parameter(part: Part, part_content_type, template: ParameterTemplate, value: str, user) -> None:
     parameter = Parameter.objects.filter(model_type=part_content_type, model_id=part.pk, template=template).first()
     if parameter is None:
         parameter = Parameter(model_type=part_content_type, model_id=part.pk, template=template)
@@ -549,7 +549,7 @@ def write_part_parameters(
             continue
         try:
             with transaction.atomic():
-                _written_parameter(part, part_content_type, entry.template, entry.value, user)
+                save_part_parameter(part, part_content_type, entry.template, entry.value, user)
         except ValidationError as error:
             reason = f'InvenTree refused "{entry.value}": {_validation_text(error)}'
             written.skipped.append(_skipped_row(entry, reason))

@@ -6,6 +6,7 @@ import {
   type StarterLeafPlan,
   type StarterLeafTemplate,
   type StarterPlanResponse,
+  confirmQuestion,
   everyLeafPath,
   familySelection,
   familyStatus,
@@ -145,6 +146,19 @@ describe('the summary before Create', () => {
     const summary = selectionSummary(tree, new Set(['Resistors/Thermistors', 'Resistors/SMD']));
     assert.deepEqual(summary.existingLeafAdditions, [{ path: 'Resistors/Thermistors', templateNames: ['Resistance', 'B25/50'] }]);
     assert.deepEqual(summary.categoryParameters, { create: 3, exists: 1, conflict: 0 });
+  });
+
+  it('asks to create leaves while any category is new, else to add parameters to the existing ones', () => {
+    assert.equal(confirmQuestion(selectionSummary(TREE, new Set(['Resistors/SMD'])), 'Top level'), 'Create 1 leaf under Top level?');
+    const existingLink = template('Package / Case', { template_status: 'exists', link_status: 'exists' });
+    const thermistors = leaf('Resistors/Thermistors', [RESISTANCE, existingLink], { status: 'exists' });
+    const smd = leaf('Resistors/SMD', [template('Tolerance'), existingLink], { status: 'exists' });
+    const existingFamily = plan([family('Resistors', [thermistors, smd], { status: 'exists' })]);
+    const bothExisting = selectionSummary(existingFamily, new Set(['Resistors/Thermistors', 'Resistors/SMD']));
+    assert.equal(confirmQuestion(bothExisting, 'Top level'), 'Add 2 parameters to 2 existing categories?');
+    const withNewLeaf = plan([family('Resistors', [thermistors, leaf('Resistors/THT', [RESISTANCE])], { status: 'exists' })]);
+    const summary = selectionSummary(withNewLeaf, new Set(['Resistors/Thermistors', 'Resistors/THT']));
+    assert.equal(confirmQuestion(summary, 'Electronics'), 'Create 2 leaves under Electronics?');
   });
 
   it('leaves out unselected families and lists each conflicting template once with its leaf count', () => {

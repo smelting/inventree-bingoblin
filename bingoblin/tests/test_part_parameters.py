@@ -453,7 +453,7 @@ class PartParameterReceiveTest(PartParameterTestCase):
     def test_empty_category_parameters_are_left_out_by_default(self):
         esr, ripple_current = self.attach_category_templates_digikey_has_no_value_for()
         self.digikey_answers(product_33r0_with_category_chain())
-        data = self.received(receive_id='card-empty')
+        data = self.received(receive_id='card-empty', leave_missing_parameters_empty=True)
         part_id = data['created']['part']['part_id']
         self.assertEqual(self.parameters_of(part_id), {'resistance': '33', 'Tolerance': '±1%', 'Package': 'SMD'})
         self.assertEqual(
@@ -463,14 +463,14 @@ class PartParameterReceiveTest(PartParameterTestCase):
                 {'parameter_template_id': ripple_current.pk, 'name': 'Ripple Current'},
             ],
         )
-        replayed = self.received(receive_id='card-empty')
+        replayed = self.received(receive_id='card-empty', leave_missing_parameters_empty=True)
         self.assertEqual(replayed['parameters_left_out_empty'], data['parameters_left_out_empty'])
 
     def test_the_setting_keeps_empty_category_parameters(self):
         self.attach_category_templates_digikey_has_no_value_for()
         self.plugin.set_setting('KEEP_EMPTY_CATEGORY_PARAMETERS', True)
         self.digikey_answers(product_33r0_with_category_chain())
-        data = self.received()
+        data = self.received(leave_missing_parameters_empty=True)
         self.assertEqual(
             self.parameters_of(data['created']['part']['part_id']),
             {'resistance': '33', 'Tolerance': '±1%', 'Package': 'SMD', 'ESR': '', 'Ripple Current': ''},

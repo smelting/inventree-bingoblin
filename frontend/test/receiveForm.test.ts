@@ -18,6 +18,7 @@ import {
   RESISTORS_CATEGORY,
   ROOM_LOCATION,
   SHELF_LOCATION,
+  categoryParameterPlan,
   receivePlan,
 } from './identifyTestSupport.ts';
 
@@ -167,6 +168,48 @@ describe('the new part category', () => {
     const decision = receiveDecision({ plan, form: UNTOUCHED_RECEIVE_FORM, pageLocationId: 11, listings: LISTINGS }, { barcode: 'X' }, {}, false);
     assert.ok(decision.body);
     assert.equal('part_category_id' in decision.body!, false);
+  });
+});
+
+describe('the category parameters of a new part', () => {
+  function planWithCategoryParameters(): ReceivePlan {
+    return { ...rememberedResistorsPlan(), category_parameters: categoryParameterPlan() };
+  }
+
+  it('block Receive while a template is blank, until it is filled or "leave the rest empty" is ticked', () => {
+    const plan = planWithCategoryParameters();
+    assert.deepEqual(blockerCodes(plan, UNTOUCHED_RECEIVE_FORM, 11), ['category_parameters_missing']);
+    assert.deepEqual(blockerCodes(plan, { ...UNTOUCHED_RECEIVE_FORM, categoryParameterTexts: { 103: '0.125' } }, 11), []);
+    assert.deepEqual(blockerCodes(plan, { ...UNTOUCHED_RECEIVE_FORM, leaveMissingParametersEmpty: true }, 11), []);
+  });
+
+  it('wait while the plan still holds another category\'s templates than the one picked', () => {
+    const plan = planWithCategoryParameters();
+    const otherCategory = { ...UNTOUCHED_RECEIVE_FORM, pickedCategoryId: 8, leaveMissingParametersEmpty: true };
+    const listings = {
+      ...LISTINGS,
+      categoriesById: listingById(
+        [RESISTORS_CATEGORY, { category_id: 8, pathstring: 'Passives/Capacitors', structural: false }],
+        (category) => category.category_id,
+      ),
+    };
+    assert.deepEqual(blockerCodes(plan, otherCategory, 11, listings), ['category_parameters_loading']);
+  });
+
+  it('send the typed values and the tick with Receive', () => {
+    const decision = receiveDecision(
+      {
+        plan: planWithCategoryParameters(),
+        form: { ...UNTOUCHED_RECEIVE_FORM, categoryParameterTexts: { 103: '0.125' }, leaveMissingParametersEmpty: true },
+        pageLocationId: 11,
+        listings: LISTINGS,
+      },
+      { barcode: 'X' },
+      {},
+      false,
+    );
+    assert.deepEqual((decision.body as any).category_parameter_values, [{ parameter_template_id: 103, value: '0.125' }]);
+    assert.equal((decision.body as any).leave_missing_parameters_empty, true);
   });
 });
 
