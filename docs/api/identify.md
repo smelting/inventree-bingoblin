@@ -7,9 +7,9 @@ All endpoints sit under `/plugin/bingoblin/`, need a signed-in InvenTree user (a
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/plugin/bingoblin/scan/` | Decode only, no DigiKey call. |
-| POST | `/plugin/bingoblin/identify/` | Decode, look the part up at DigiKey, and match it to InvenTree. |
-| GET | `/plugin/bingoblin/remembered-manufacturers/` | List remembered manufacturer choices. |
-| DELETE | `/plugin/bingoblin/remembered-manufacturers/<digikey_manufacturer_id>/` | Forget one remembered choice. |
+| POST | `/plugin/bingoblin/identify/` | Decode, look the part up at its supplier (DigiKey or LCSC), and match it to InvenTree. |
+| GET | `/plugin/bingoblin/remembered-manufacturers/` | List remembered manufacturer choices of every supplier. |
+| DELETE | `/plugin/bingoblin/remembered-manufacturers/<digikey_manufacturer_id>/[?supplier=LCSC]` | Forget one remembered choice. |
 | POST | `/plugin/bingoblin/stock-check/`, `/plugin/bingoblin/part-check/` | Check mode writes; see [check.md](check.md). |
 
 ## How the page uses `/identify/`
@@ -81,7 +81,7 @@ The outcome decides what the page shows. Those marked **blocks** must not lead t
 |---|---|---|
 | `refused_garbled_scan` | blocks | Ask for a rescan. Nothing was looked up. |
 | `nothing_to_look_up` | blocks | The label has neither a DigiKey part number nor an MPN. Ask for a rescan, or for manual entry. |
-| `supplier_not_supported` | blocks | Mouser and LCSC labels are decoded but not looked up yet. |
+| `supplier_not_supported` | blocks | Mouser labels are decoded but not looked up yet. |
 | `credentials_not_set` | blocks | Show `message` exactly: "DigiKey API credentials are not set — add them in Admin Center > Plugins > BinGoblin". |
 | `digikey_authentication_failed` | blocks | DigiKey refused the client ID or secret. |
 | `digikey_rate_limited` | blocks | Show `message`, which includes DigiKey's wait time when it sent one. |
@@ -89,6 +89,12 @@ The outcome decides what the page shows. Those marked **blocks** must not lead t
 | `digikey_server_error` | blocks | DigiKey 5xx. Offer to retry. |
 | `digikey_request_rejected` | blocks | DigiKey rejected the request as invalid (a 4xx other than 401, 403, 404 and 429). |
 | `digikey_malformed_response` | blocks | DigiKey answered with something unreadable, so nothing was verified. |
+| `lcsc_lookups_off` | blocks | An LCSC label while the `LCSC_LOOKUPS` setting is off. Nothing was asked. |
+| `lcsc_rate_limited` | blocks | BinGoblin's own LCSC limit (30 lookups a minute), or LCSC answered 429. Offer to retry. |
+| `lcsc_unreachable` | blocks | Network error or timeout (10 s). Offer to retry. |
+| `lcsc_server_error` | blocks | LCSC answered with an HTTP error. Offer to retry. |
+| `lcsc_malformed_response` | blocks | LCSC answered with something unreadable, or for another part number, so nothing was verified. |
+| `lcsc_not_found` | blocks | LCSC has no part with this C-number. LCSC cannot be searched by MPN, so nothing else is asked. |
 | `digikey_not_found` | asks | `digikey.manual_mpn_entry_offered` is true. Ask the user to type the MPN from the bag, then send it as `typed_manufacturer_part_number`. |
 | `choose_digikey_candidate` | asks | Show `digikey.candidates` (up to 5) and send the chosen `candidate_key`. If `digikey.candidate_list_may_be_incomplete` is true, the search was cut short and the right part may be missing, so offer a rescan or manual MPN as well. |
 | `too_many_matches` | asks | `digikey.exact_match_count` is above 5. Show `digikey.exact_match_manufacturer_names` and send the user's text as `narrow_by_manufacturer_name`. |
@@ -1133,7 +1139,7 @@ The next request adds `"narrow_by_manufacturer_name": "diotec"`. That gives `cho
 ```json
 {
   "outcome": "supplier_not_supported",
-  "message": "Mouser lookups are not supported yet; only DigiKey parts are identified.",
+  "message": "Mouser lookups are not supported yet; only DigiKey and LCSC parts are identified.",
   "label": "…",
   "digikey": null,
   "identity_conflicts": [],
@@ -1228,7 +1234,22 @@ The next request adds `"narrow_by_manufacturer_name": "diotec"`. That gives `cho
 
 `digikey_unreachable`, `digikey_server_error`, `digikey_request_rejected` and `digikey_malformed_response` have the same shape. Only `digikey_error` and `message` change.
 
+## LCSC labels
+
+An LCSC label (`label.supplier` `"LCSC"`, `barcode_format` `"lcsc_qr_code"`) is looked up by its LCSC part number only, on LCSC's public product data: `GET https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=C17168`. A hand-typed C-number (`supplier: "LCSC"`, `supplier_sku`) is checked against `C` followed by digits (otherwise 400) and looked up the same way. The answer fills the same sections as DigiKey's, so the page needs no second shape:
+
+- `digikey` is LCSC's lookup. `product.digikey_product_numbers` holds the one C-number, `product.manufacturer_name` and `digikey_manufacturer_id` are LCSC's brand name and id, `category_path` comes from LCSC's catalog, `photo_url` is on `assets.lcsc.com`, `product_url` is `https://www.lcsc.com/product-detail/C17168.html`. `rate_limit` is always null.
+- The answer must be for the same C-number, and the label's `pm` must be LCSC's MPN exactly; otherwise the outcome is `identity_conflict` and nothing can be received. A label without `pm` is verified by its C-number alone.
+- `typed_manufacturer_part_number`, `digikey_candidate_key` and `narrow_by_manufacturer_name` never apply: each one sent is listed in `rejected_choices`.
+- Matching to InvenTree is the same as for DigiKey, with the LCSC supplier company: the supplier part whose SKU is the C-number first, then MPN plus manufacturer. `inventree.digikey_supplier` and `digikey_supplier_parts` name the LCSC company and its supplier parts.
+- Remembered manufacturers, categories and parameter mappings are LCSC's own (LCSC's ids are not DigiKey's).
+- A failure is one of the `lcsc_*` outcomes, with `digikey_error` filled in as for DigiKey. Every failure blocks.
+
+BinGoblin sends `User-Agent: BinGoblin/<version> (InvenTree plugin)`, waits at most 10 s, asks LCSC at most 30 times in any 60 s per server process, and keeps each answer (including "no such part") for 15 minutes.
+
 ## Remembered manufacturer choices
+
+Each supplier has its own remembered choices, because the ids are the supplier's own. The list endpoint returns every supplier's, each row starting with `supplier` (`"DigiKey"` or `"LCSC"`). `DELETE` forgets DigiKey's without a query, as before LCSC, and another supplier's with `?supplier=LCSC`; an unknown supplier is a 400. The DigiKey store keeps its metadata key; LCSC's is `remembered_manufacturer_choices_lcsc`.
 
 When the user picks an existing manufacturer (`manufacturer_choice.company_id`) for a DigiKey manufacturer that has no exact-name match, the plugin remembers the choice under DigiKey's manufacturer ID. The DigiKey name is not used as the key. The choice is stored once the scan reaches `new_part`, `add_stock_to_existing_part` or `choose_existing_part`. It is not stored when the scan ends in a conflict.
 
@@ -1247,6 +1268,7 @@ The choices are stored in the plugin's own configuration row (`PluginConfig.meta
 {
   "remembered_manufacturer_choices": [
     {
+      "supplier": "DigiKey",
       "digikey_manufacturer_id": 738,
       "digikey_manufacturer_name": "Stackpole Electronics Inc",
       "company_id": 14,
@@ -1259,7 +1281,7 @@ The choices are stored in the plugin's own configuration row (`PluginConfig.meta
 }
 ```
 
-The list is sorted by `digikey_manufacturer_id`. `company` is null when the company was deleted. `company_is_usable_manufacturer` is false when the next scan would drop the choice.
+The list has DigiKey's choices first, then LCSC's, each sorted by `digikey_manufacturer_id`. `company` is null when the company was deleted. `company_is_usable_manufacturer` is false when the next scan would drop the choice.
 
 ### `DELETE /plugin/bingoblin/remembered-manufacturers/738/`
 
@@ -1273,6 +1295,8 @@ The settings are in Admin Center > Plugins > BinGoblin.
 |---|---|
 | `DIGIKEY_CLIENT_ID`, `DIGIKEY_CLIENT_SECRET` | The DigiKey API app credentials. They are protected, so the settings API shows `***`. The plugin uses one client per server process and reuses its token. Changing either setting takes effect at the next scan. |
 | `DIGIKEY_SUPPLIER_COMPANY` | The InvenTree supplier company that is DigiKey. When it is empty, the plugin uses the only supplier whose name, ignoring case and punctuation, contains "digikey". If there are several, the result is `digikey_supplier_company_unclear`. If there are none, the supplier part check is skipped and a notice says so. |
+| `LCSC_LOOKUPS` | Bool, default true. Off: an LCSC label stops at `lcsc_lookups_off` and LCSC is never asked. |
+| `LCSC_SUPPLIER_COMPANY` | The InvenTree supplier company that is LCSC, found like DigiKey's (a supplier whose name contains "lcsc"). A receive that finds none creates "LCSC" (`https://www.lcsc.com`) and sets this setting. |
 | `DOWNLOAD_PART_PHOTOS` | Bool, default true. When a receive creates a part, the supplier's product photo becomes its image (`receive_plan.photo_will_be_added`, see receive.md, *Part image*). A receive never changes an existing part's image; a part check offers adding or replacing it (check.md). Off: neither happens. |
 
-Lookups use DigiKey US, English and USD, with no account ID.
+DigiKey lookups use DigiKey US, English and USD, with no account ID. LCSC lookups use LCSC's English fields.

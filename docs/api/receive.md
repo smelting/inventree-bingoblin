@@ -228,6 +228,17 @@ Examples (`identify` left out):
 {"outcome": "permission_denied", "message": "You need the InvenTree permission stock.add to receive this bag.", "missing_permissions": ["stock.add"]}
 ```
 
+## LCSC bags
+
+An LCSC bag is received the same way, with these differences:
+
+- The supplier company is `LCSC_SUPPLIER_COMPANY`; when none is configured or found, the `LCSC` supplier company (website `https://www.lcsc.com`) is created and the setting set to it. `created.digikey_supplier` names it.
+- The SupplierPart's SKU is the C-number and its link `https://www.lcsc.com/product-detail/<C-number>.html`. Manufacturer, description, datasheet, category path, parameters and photo come from LCSC (photo host `assets.lcsc.com`). Parameters are mapped by LCSC's parameter id, with values stored as for DigiKey (the unit left to the template).
+- The label quantity is the stock quantity. An LCSC label has no lot, so `batch` is empty.
+- Receipt metadata under `bingoblin`: `supplier` (`"LCSC"`), `lcsc_product_number` in place of `digikey_product_number`, `sales_order` (the label's `on`), `pick_batch` (`pbn`), `label_quantity` and the raw scan as for DigiKey.
+- `receipt_key` is `lcsc:picked:<C-number>|<on>|<pbn>|<quantity>`, null unless the label has the C-number, a quantity and at least one of `on` and `pbn`. A previous receipt of the same bag has the same C-number and label quantity, differs in neither `on` nor `pbn` where both have it, and shares at least one of them.
+- Remembered manufacturers, categories and parameter mappings are LCSC's own (`remembered_*_lcsc` in the plugin's metadata); the listings carry `supplier` and `DELETE` takes `?supplier=LCSC`, as for remembered manufacturers in [identify.md](identify.md).
+
 ## 3. Pickers
 
 - `GET part-categories/` → `{"categories": [{category_id, pathstring, structural, parent_id}]}` sorted by `pathstring`, all categories.

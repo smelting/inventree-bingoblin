@@ -24,10 +24,11 @@ It is built around one rule: **the component's identity must be right.** The man
 |---|---|---|---|
 | DigiKey | Yes: picked and prepacked bags (2D DataMatrix), and the 1D part number barcode | Yes, via the DigiKey API | Yes |
 | Mouser | Planned | Planned | Planned |
-| LCSC | Planned | Planned | Planned |
+| LCSC | Yes: the QR code on LCSC bags | Yes, via LCSC's public product data (no key needed) | Yes |
 
 - **Scan & Receive page** in the InvenTree web UI. Scans queue in order and none are dropped, even if you scan faster than the server answers.
 - **DigiKey lookup.** Every good scan is checked against DigiKey's Product Information API. A label that disagrees with DigiKey is blocked, with both values shown.
+- **LCSC lookup.** An LCSC bag is looked up by its LCSC part number (C17168) on LCSC's public product data; no account or key is needed. The label's MPN must be LCSC's exactly, otherwise the bag is blocked. Manufacturer, category, parameters and photo come from LCSC, and LCSC is its own supplier company with its own remembered choices.
 - **Matching to your InvenTree data.** Existing manufacturers, parts and DigiKey supplier parts are found by exact values. Similar manufacturer names are suggested, never picked for you.
 - **One-click receive.** Creates whatever is missing (manufacturer, part, manufacturer part, supplier part) plus a new stock item for the bag, in one all-or-nothing transaction. Or adds a stock item to an existing part.
 - **Product photos.** A new part gets DigiKey's product photo as its part image, checked and re-encoded first. A photo problem never stops a receive; the card says why it was skipped. A receive never changes an existing part; Part check can (below).
@@ -45,7 +46,7 @@ It is built around one rule: **the component's identity must be right.** The man
 ## Requirements
 
 - InvenTree **1.7.0 or later**, with plugins enabled.
-- A DigiKey API app (free) for lookups. See [DigiKey API setup](#digikey-api-setup).
+- For DigiKey bags: a DigiKey API app (free). See [DigiKey API setup](#digikey-api-setup). LCSC bags need nothing.
 - A USB 2D barcode scanner in keyboard (HID keyboard-wedge) mode that can read DataMatrix codes.
 - A desktop browser for the Scan & Receive page.
 
@@ -97,6 +98,8 @@ Both are protected settings: InvenTree shows them as `***` and never sends them 
 Optional: turn off **Add product photos to parts** (`DOWNLOAD_PART_PHOTOS`, on by default) if new parts should not get DigiKey's product photo as their image, and Part check should not offer it. Photos are downloaded only over https from `mm.digikey.com`.
 
 Optional: set **DigiKey supplier company** to the supplier in InvenTree that is DigiKey. If it is empty, the plugin uses the only supplier named like "DigiKey", or creates one called "DigiKey" on the first receive.
+
+LCSC needs no setup. **Look up LCSC parts** (`LCSC_LOOKUPS`, on by default) can switch LCSC lookups off; an LCSC bag then stops with "LCSC lookups are switched off". **LCSC supplier company** (`LCSC_SUPPLIER_COMPANY`) works like the DigiKey one, with "LCSC". LCSC photos are downloaded only over https from `assets.lcsc.com`. BinGoblin asks LCSC at most 30 times a minute and remembers each answer for 15 minutes. More: [LCSC](https://github.com/smelting/inventree-bingoblin/wiki/LCSC).
 
 More: [DigiKey API Setup](https://github.com/smelting/inventree-bingoblin/wiki/DigiKey-API-Setup).
 
@@ -153,7 +156,7 @@ More: [Scanner Setup](https://github.com/smelting/inventree-bingoblin/wiki/Scann
 | 1 | Scan page, DigiKey label decoding, scanner setup | Done |
 | 2 | DigiKey API lookup, matching to InvenTree, remembered manufacturers | Done |
 | 3 | Receive: create records and stock atomically, remembered categories, duplicate detection | Done in 0.3.0 |
-| 4 | Mouser and LCSC labels | Planned |
+| 4 | LCSC labels (done in 0.6.0); Mouser labels | In progress |
 | 5 | Stock check and part check modes on the scan page | Done in 0.5.0 |
 | Later | Part check button on the part page, bulk part check, check out stock from a rescan | Planned |
 
