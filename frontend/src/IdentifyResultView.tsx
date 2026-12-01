@@ -1,5 +1,5 @@
 /**
- * One scan's identification by its supplier (DigiKey or LCSC, named on the card by SupplierNameContext): the outcome
+ * One scan's identification by its supplier (DigiKey, LCSC or Mouser, named on the card by SupplierNameContext): the outcome
  * (final, a question, or blocking), the verified supplier identity, the manufacturer as InvenTree knows it, and every notice the server sent. A question's answer is handed to
  * onAnswer, which re-sends the scan with all answers so far; nothing is ever preselected. A final outcome with a
  * receive plan shows the receive panel the page passes in.
@@ -188,7 +188,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
   );
 }
 
-/** The card's name for a conflict row; the part number row names the label's supplier (DigiKey or LCSC). */
+/** The card's name for a conflict row; the part number row names the label's supplier (DigiKey, LCSC or Mouser). */
 function conflictFieldName(conflict: IdentityConflict, supplierName: string): string {
   if (conflict.field === 'digikey_part_number') return `${supplierName} part number`;
   if (conflict.field === 'manufacturer_part_number') return 'Manufacturer part number (MPN)';
@@ -338,7 +338,7 @@ function initialPicksFromResolutions(conflicts: readonly IdentityConflict[]): Re
 }
 
 /**
- * One row per label-versus-supplier conflict (DigiKey or LCSC), nothing preselected (unless the user is changing
+ * One row per label-versus-supplier conflict (DigiKey, LCSC or Mouser), nothing preselected (unless the user is changing
  * choices already made);
  * "Use these choices" sends every row together and stays disabled until each row is complete.
  */
@@ -675,7 +675,15 @@ function manufacturerOptionsMatchingFilter(options: ManufacturerOption[], filter
   return options.filter((option) => option.company.name.toLowerCase().includes(filter));
 }
 
-function ManufacturerOptionButton({ option, actions }: { option: ManufacturerOption; actions: IdentifyResultActions }) {
+function ManufacturerOptionButton({
+  option,
+  actions,
+  nameBadgesShown = true,
+}: {
+  option: ManufacturerOption;
+  actions: IdentifyResultActions;
+  nameBadgesShown?: boolean;
+}) {
   return (
     <Group gap='xs' wrap='nowrap' data-manufacturer-option={option.company.name}>
       <Button
@@ -684,12 +692,12 @@ function ManufacturerOptionButton({ option, actions }: { option: ManufacturerOpt
       >
         {option.company.name}
       </Button>
-      {option.is_exact_name_match && (
+      {nameBadgesShown && option.is_exact_name_match && (
         <Badge color='green' variant='light' size='sm'>
           exact name
         </Badge>
       )}
-      {!option.is_exact_name_match && option.is_similar && (
+      {nameBadgesShown && !option.is_exact_name_match && option.is_similar && (
         <Badge color='yellow' variant='light' size='sm'>
           similar name
         </Badge>
@@ -713,6 +721,31 @@ function ManufacturerPicker({ response, actions }: { response: IdentifyResponse;
     ? manufacturerOptionsMatchingFilter(otherOptions, filterText).slice(0, MANUFACTURER_OPTIONS_SHOWN_WHEN_FILTERED)
     : otherOptions.slice(0, MANUFACTURER_OPTIONS_SHOWN_BEFORE_FILTERING);
   const otherOptionsHidden = otherOptions.length - otherOptionsShown.length;
+  const labelNameToConfirm = manufacturer.label_manufacturer_name_to_confirm;
+  if (labelNameToConfirm) {
+    return (
+      <Stack gap='xs' data-label-manufacturer-confirmation='true'>
+        <Text size='sm' fw={600}>
+          Confirm the manufacturer
+        </Text>
+        {manufacturer.options.map((option) => (
+          <ManufacturerOptionButton
+            key={option.company.company_id}
+            option={option}
+            actions={actions}
+            nameBadgesShown={false}
+          />
+        ))}
+        <Text size='xs' c='dimmed' data-remembered-choice-note='true'>
+          {`Confirming is remembered for the label's "${labelNameToConfirm}" and ${supplierName}'s "${digikeyManufacturerName}", so later scans use it without asking; you can forget it in `}
+          <Anchor href='#settings/remembered-manufacturers' size='xs'>
+            Settings, Remembered manufacturers
+          </Anchor>
+          .
+        </Text>
+      </Stack>
+    );
+  }
   return (
     <Stack gap='xs'>
       {similarOptions.length > 0 && (
@@ -820,6 +853,7 @@ function ExistingPartPicker({ response, actions }: { response: IdentifyResponse;
 function QuestionForm({ response, actions }: { response: IdentifyResponse; actions: IdentifyResultActions }) {
   switch (response.outcome) {
     case 'digikey_not_found':
+    case 'mouser_not_found':
       return <TypedManufacturerPartNumberForm response={response} actions={actions} />;
     case 'choose_digikey_candidate':
       return <DigiKeyCandidatePicker response={response} actions={actions} />;

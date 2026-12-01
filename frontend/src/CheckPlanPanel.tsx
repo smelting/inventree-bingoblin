@@ -1,6 +1,6 @@
 /**
  * The check part of a check mode card: which part the bag is (and by what it was identified), then for a stock check
- * the stock item to count and the count, for a part check every supplier (DigiKey or LCSC) parameter next to the
+ * the stock item to count and the count, for a part check every supplier (DigiKey, LCSC or Mouser) parameter next to the
  * part's current value
  * with a tick for each row Apply may write, and the photo. Nothing is written until Apply; the panel only reads the
  * card's state and hands every change to its actions.

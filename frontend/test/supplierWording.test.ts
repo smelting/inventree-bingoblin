@@ -26,11 +26,12 @@ const LCSC_LABEL = scannedLabel({
 describe('supplierNameOfLabel', () => {
   it('names the looked-up suppliers by their label', () => {
     assert.equal(supplierNameOfLabel(LCSC_LABEL), 'LCSC');
+    assert.equal(supplierNameOfLabel(scannedLabel({ supplier: 'Mouser' })), 'Mouser');
     assert.equal(supplierNameOfLabel(scannedLabel()), 'DigiKey');
   });
 
   it('falls back to DigiKey wording for a supplier never looked up, or no label', () => {
-    assert.equal(supplierNameOfLabel(scannedLabel({ supplier: 'Mouser' })), 'DigiKey');
+    assert.equal(supplierNameOfLabel(scannedLabel({ supplier: 'Unknown' })), 'DigiKey');
     assert.equal(supplierNameOfLabel(undefined), 'DigiKey');
   });
 });
@@ -68,6 +69,26 @@ describe('an LCSC card', () => {
     ]) {
       assert.equal(presentationOfOutcome(outcome).kind, 'blocking', outcome);
     }
+  });
+
+  it('blocks every Mouser lookup failure and asks for the MPN when Mouser has no such part', () => {
+    for (const outcome of [
+      'mouser_lookups_off',
+      'mouser_api_key_not_set',
+      'mouser_authentication_failed',
+      'mouser_rate_limited',
+      'mouser_unreachable',
+      'mouser_server_error',
+      'mouser_request_rejected',
+      'mouser_malformed_response',
+    ]) {
+      assert.equal(presentationOfOutcome(outcome).kind, 'blocking', outcome);
+    }
+    assert.equal(presentationOfOutcome('mouser_not_found').kind, 'question');
+  });
+
+  it('says the label and Mouser disagree on an identity conflict', () => {
+    assert.equal(presentationOfOutcomeInMode('identity_conflict', 'receive', 'Mouser').badge, 'Blocked: label vs Mouser');
   });
 
   it('shows the LCSC badge on the summary line of a conflicting LCSC scan', () => {

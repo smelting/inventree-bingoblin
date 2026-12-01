@@ -1,6 +1,6 @@
 /**
- * The manufacturer picks the plugin remembered under each supplier's manufacturer IDs (decision 12): DigiKey's and
- * LCSC's are kept apart, because their ids are their own. Reloaded each time the tab opens; forgetting one makes the
+ * The manufacturer picks the plugin remembered under each supplier's manufacturer IDs (decision 12): DigiKey's,
+ * LCSC's and Mouser's (keyed by Mouser's manufacturer name) are kept apart, because their ids are their own. Reloaded each time the tab opens; forgetting one makes the
  * next scan of that manufacturer ask again.
  */
 import { Alert, Anchor, Badge, Button, Stack, Table, Text } from '@mantine/core';
@@ -50,7 +50,7 @@ export function RememberedManufacturersTab({
   return (
     <Stack gap='sm' pt='md' data-remembered-manufacturers='true'>
       <Text size='sm' c='dimmed'>
-        When you pick an InvenTree manufacturer for a supplier's (DigiKey's or LCSC's) manufacturer whose name differs, the pick is remembered
+        When you pick an InvenTree manufacturer for a supplier's (DigiKey's, LCSC's or Mouser's) manufacturer whose name differs, the pick is remembered
         here and later scans use it without asking. Forget one to be asked again.
       </Text>
       {errorMessage && (
@@ -79,7 +79,7 @@ export function RememberedManufacturersTab({
                 <Table.Td>
                   <Text>{choice.digikey_manufacturer_name}</Text>
                   <Text size='xs' c='dimmed'>
-                    {choice.supplier} id {choice.digikey_manufacturer_id}
+                    {choice.supplier === 'Mouser' ? 'Mouser name' : `${choice.supplier} id ${choice.digikey_manufacturer_id}`}
                   </Text>
                 </Table.Td>
                 <Table.Td>

@@ -8,6 +8,7 @@ starter_supplier_key, its key in the starter tree's aliases and supplier_categor
 
 DigiKey keeps the keys it had before LCSC existed, so what a user remembered stays remembered. Every other supplier's
 stores are separate keys, because the ids in them are that supplier's own: LCSC's manufacturer 99 is not DigiKey's.
+Mouser sends no ids at all, so its ids are derived from its exact names (suppliers/mouser_api/products.py).
 """
 
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from ..scanner.scanned_label import Supplier
 
 DIGIKEY_SUPPLIER_COMPANY_SETTING = 'DIGIKEY_SUPPLIER_COMPANY'
 LCSC_SUPPLIER_COMPANY_SETTING = 'LCSC_SUPPLIER_COMPANY'
+MOUSER_SUPPLIER_COMPANY_SETTING = 'MOUSER_SUPPLIER_COMPANY'
 
 
 @dataclass(frozen=True)
@@ -63,17 +65,30 @@ LCSC_PROFILE = SupplierProfile(
     remembered_parameter_mappings_metadata_key='remembered_parameter_mappings_lcsc',
     starter_supplier_key='lcsc',
 )
-SUPPLIER_PROFILES = {each.supplier: each for each in (DIGIKEY_PROFILE, LCSC_PROFILE)}
+MOUSER_PROFILE = SupplierProfile(
+    supplier=Supplier.MOUSER,
+    company_name='Mouser',
+    company_website='https://www.mouser.com',
+    company_name_token='mouser',
+    supplier_company_setting_key=MOUSER_SUPPLIER_COMPANY_SETTING,
+    product_number_metadata_field='mouser_product_number',
+    receipt_key_prefix='mouser',
+    remembered_manufacturers_metadata_key='remembered_manufacturer_choices_mouser',
+    remembered_categories_metadata_key='remembered_categories_mouser',
+    remembered_parameter_mappings_metadata_key='remembered_parameter_mappings_mouser',
+    starter_supplier_key='mouser',
+)
+SUPPLIER_PROFILES = {each.supplier: each for each in (DIGIKEY_PROFILE, LCSC_PROFILE, MOUSER_PROFILE)}
 IDENTIFIED_SUPPLIERS = tuple(SUPPLIER_PROFILES)
 
 
 def profile_of(supplier: Supplier) -> SupplierProfile:
-    """KeyError for a supplier BinGoblin does not identify (Mouser, so far)."""
+    """KeyError for a supplier BinGoblin does not identify."""
     return SUPPLIER_PROFILES[supplier]
 
 
 def identified_supplier_named(name: str | None) -> Supplier | None:
-    """The identified supplier whose name is exactly name ('DigiKey', 'LCSC'), DigiKey for None; None otherwise."""
+    """The identified supplier whose name is exactly name ('DigiKey', 'LCSC', 'Mouser'), DigiKey for None; None otherwise."""
     if name is None:
         return Supplier.DIGIKEY
     return next((each for each in IDENTIFIED_SUPPLIERS if each.value == name), None)

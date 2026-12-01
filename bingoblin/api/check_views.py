@@ -155,6 +155,7 @@ class _CheckView(APIView):
             self.plugin.digikey_credentials(),
             self.plugin.digikey_client_provider(),
             self.plugin.lcsc_client(),
+            self.plugin.mouser_client(),
         )
         if isinstance(looked_up, IdentifyResult):
             identify_json = add_check_plan_to_identify_json(identify_response_json_with_receive_plan(looked_up, None), None)

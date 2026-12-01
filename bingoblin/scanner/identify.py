@@ -8,7 +8,7 @@ LCSC for that.
 
 import re
 
-from . import digikey, lcsc
+from . import digikey, lcsc, mouser
 from .iso15434 import looks_like_iso15434_envelope, parse_iso15434_envelope
 from .keyboard_wedge_normalization import normalize_keyboard_wedge_scan
 from .scanned_label import BarcodeFormat, ScannedLabel, Supplier, UnrecognizedBarcodeError
@@ -31,9 +31,10 @@ def decode_scanned_barcode(typed_text: str) -> ScannedLabel:
         envelope = parse_iso15434_envelope(normalized_scan)
         if digikey.envelope_is_digikey(envelope):
             return digikey.parse_digikey_envelope(normalized_scan, envelope)
+        if mouser.envelope_is_mouser(envelope):
+            return mouser.parse_mouser_envelope(normalized_scan, envelope)
         raise UnrecognizedBarcodeError(
-            'This ISO/IEC 15434 label is not a DigiKey label. Mouser labels are not supported yet; '
-            'enter the supplier part number by hand.'
+            'This ISO/IEC 15434 label is neither a DigiKey nor a Mouser label; enter the supplier part number by hand.'
         )
 
     if digikey.is_digikey_part_number(normalized_scan):

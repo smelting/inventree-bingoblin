@@ -169,13 +169,15 @@ def present_or_none(value: str | None) -> str | None:
     return stripped or None
 
 
-SUPPLIERS_LOOKED_UP_BY_THEIR_OWN_PART_NUMBER = frozenset({Supplier.DIGIKEY, Supplier.LCSC})
+SUPPLIERS_LOOKED_UP_BY_THEIR_OWN_PART_NUMBER = frozenset({Supplier.DIGIKEY, Supplier.LCSC, Supplier.MOUSER})
 LCSC_PRODUCT_CYCLE_OF_A_PART_SOLD_AS_USUAL = 'normal'
+MOUSER_LIFECYCLE_STATUSES_SOLD_AS_USUAL = frozenset({'New Product', 'New at Mouser'})
 
 
 def label_identity_claim_from_scanned_label(label: ScannedLabel) -> LabelIdentityClaim:
-    """The SKU is kept for the suppliers whose own lookup takes it (DigiKey, LCSC), each by its own lookup; for other
-    suppliers it is dropped and the MPN kept."""
+    """The SKU is kept for the suppliers whose own lookup takes it (DigiKey, LCSC, Mouser), each by its own lookup;
+    for any other supplier it is dropped and the MPN kept. A Mouser label's SKU is its P field in Mouser's form, usually
+    absent."""
     return LabelIdentityClaim(
         digikey_sku=label.supplier_sku if label.supplier in SUPPLIERS_LOOKED_UP_BY_THEIR_OWN_PART_NUMBER else None,
         manufacturer_part_number=label.manufacturer_part_number,
@@ -191,12 +193,25 @@ def _lcsc_lifecycle_notices(product: DigiKeyProduct, subject: str) -> tuple[str,
     return ()
 
 
+def _mouser_lifecycle_notices(product: DigiKeyProduct, subject: str) -> tuple[str, ...]:
+    notices = []
+    if product.product_status_text is not None and product.product_status_text not in MOUSER_LIFECYCLE_STATUSES_SOLD_AS_USUAL:
+        notices.append(f'Mouser lists {subject} as "{product.product_status_text}".')
+    if product.is_discontinued:
+        notices.append(f'Mouser has discontinued {subject}: it is no longer sold by Mouser.')
+    return tuple(notices)
+
+
 def lifecycle_notices_for_product(product: DigiKeyProduct) -> tuple[str, ...]:
     """Every non-Active status and each Discontinued / EndOfLife flag, worded with DigiKey's own status text; for an
-    LCSC product, a product cycle other than "normal", worded with LCSC's."""
+    LCSC product, a product cycle other than "normal", worded with LCSC's; for a Mouser product, a LifecycleStatus
+    other than none or "New Product", and IsDiscontinued, worded with Mouser's (Mouser leaves the status empty for a
+    part sold as usual)."""
     subject = f'{product.manufacturer.name} {product.manufacturer_product_number}'
     if product.supplier is Supplier.LCSC:
         return _lcsc_lifecycle_notices(product, subject)
+    if product.supplier is Supplier.MOUSER:
+        return _mouser_lifecycle_notices(product, subject)
     notices = []
     if product.product_status_text is None:
         notices.append(f'DigiKey gave no product status for {subject}.')

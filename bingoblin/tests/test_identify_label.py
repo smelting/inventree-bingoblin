@@ -82,10 +82,10 @@ class RefusedBeforeAnyLookupTest(unittest.TestCase):
         self.assertEqual(result.outcome, IdentifyOutcome.REFUSED_GARBLED_SCAN)
         self.assertEqual(transport.sent_requests, [])
 
-    def test_other_suppliers_are_not_supported(self):
+    def test_mouser_without_its_client_is_refused_as_lookups_off(self):
         provider, transport = provider_answering()
         result = identify(label_from_manually_entered_sku(Supplier.MOUSER, '595-TCAN332DR'), provider)
-        self.assertEqual(result.outcome, IdentifyOutcome.SUPPLIER_NOT_SUPPORTED)
+        self.assertEqual(result.outcome, IdentifyOutcome.MOUSER_LOOKUPS_OFF)
         self.assertEqual(transport.sent_requests, [])
 
     def test_missing_credentials_say_where_to_set_them(self):

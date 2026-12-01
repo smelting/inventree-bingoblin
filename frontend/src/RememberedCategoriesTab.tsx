@@ -1,6 +1,6 @@
 /**
- * The InvenTree categories the plugin remembered per supplier category (decision 2 of milestone 3; DigiKey's and
- * LCSC's apart): a new part's picked category is remembered when the bag is received and preselected for the next new
+ * The InvenTree categories the plugin remembered per supplier category (decision 2 of milestone 3; DigiKey's,
+ * LCSC's and Mouser's apart): a new part's picked category is remembered when the bag is received and preselected for the next new
  * part of that supplier category. Reloaded each time the tab opens; forgetting one makes the next new part of that
  * category ask again.
  */

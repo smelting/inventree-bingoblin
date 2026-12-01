@@ -1,0 +1,51 @@
+{
+  "_fixture_provenance": "Hand-written, not recorded: no Mouser Search API key was available. The shape follows Mouser's published Search API v1 schema (https://api.mouser.com/api/docs/v1, SearchResponseRoot / MouserPart); manufacturer part numbers and names are real, the Mouser part numbers, attribute values and URLs are illustrative.",
+  "status_code": 200,
+  "body": {
+    "Errors": [],
+    "SearchResults": {
+      "NumberOfResult": 1,
+      "Parts": [
+        {
+          "Availability": "1000 In Stock",
+          "DataSheetUrl": "https://www.mouser.com/datasheet/2/0/ntcg103jf103jtds.pdf",
+          "Description": "NTC Thermistors 10K OHM 5%",
+          "ImagePath": "https://www.mouser.com/images/example/images/ntcg103jf103jtds.jpg",
+          "Category": "NTC Thermistors",
+          "LeadTime": "42 Days",
+          "LifecycleStatus": null,
+          "Manufacturer": "TDK",
+          "ManufacturerPartNumber": "NTCG103JF103JTDS",
+          "Min": "1",
+          "Mult": "1",
+          "MouserPartNumber": "810-NTCG103JF103JTDS",
+          "ProductAttributes": [
+            {
+              "AttributeName": "Packaging",
+              "AttributeValue": "Reel"
+            },
+            {
+              "AttributeName": "Packaging",
+              "AttributeValue": "Cut Tape"
+            },
+            {
+              "AttributeName": "Resistance",
+              "AttributeValue": "10 kOhms"
+            },
+            {
+              "AttributeName": "Tolerance",
+              "AttributeValue": "5 %"
+            },
+            {
+              "AttributeName": "Case Code - in",
+              "AttributeValue": "0402"
+            }
+          ],
+          "ProductDetailUrl": "https://www.mouser.com/ProductDetail/TDK/NTCG103JF103JTDS",
+          "ROHSStatus": "RoHS Compliant",
+          "IsDiscontinued": "false"
+        }
+      ]
+    }
+  }
+}

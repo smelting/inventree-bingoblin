@@ -1,6 +1,6 @@
 # BinGoblin
 
-An InvenTree plugin that scans supplier labels (DigiKey, LCSC, and later Mouser) and receives the bags as stock. Python server in `bingoblin/`, React page in `frontend/`, browser tests in `e2e/`, design rules in the project wiki (Design Decisions).
+An InvenTree plugin that scans supplier labels (DigiKey, LCSC and Mouser) and receives the bags as stock. Python server in `bingoblin/`, React page in `frontend/`, browser tests in `e2e/`, design rules in the project wiki (Design Decisions).
 
 ## Rules that outrank everything else
 
