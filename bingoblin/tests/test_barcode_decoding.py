@@ -514,10 +514,6 @@ class NotYetSupportedScanTest(unittest.TestCase):
         with self.assertRaises(UnrecognizedBarcodeError):
             decode_scanned_barcode(payloads.SITE_MOUSER_PART_NUMBER_ONLY)
 
-    def test_lcsc_label(self):
-        with self.assertRaises(UnrecognizedBarcodeError):
-            decode_scanned_barcode(payloads.SITE_LCSC)
-
     def test_unsupported_iso15434_format(self):
         with self.assertRaisesRegex(UnrecognizedBarcodeError, 'format "05"'):
             decode_scanned_barcode('[)>\x1e05\x1dP123')

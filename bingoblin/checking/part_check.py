@@ -182,7 +182,7 @@ def part_photo_check_for(part: Part, supplier: Supplier, photo_url: str | None, 
         )
     source = product_photo_source_for(supplier, photo_url)
     if source.photo_url is None:
-        return PartPhotoCheck(PhotoCheckStatus.UNAVAILABLE, None, current_image_url, 'DigiKey has no photo of this part.')
+        return PartPhotoCheck(PhotoCheckStatus.UNAVAILABLE, None, current_image_url, f'{supplier.value} has no photo of this part.')
     if not photo_url_is_downloadable(source):
         return PartPhotoCheck(
             PhotoCheckStatus.UNAVAILABLE,
@@ -273,14 +273,16 @@ def apply_part_check(
     remembered_mappings: RememberedParameterMappings,
     user,
 ) -> PartCheckApplied:
-    """Inside the caller's transaction; writes only the ticked rows that are still as the user saw them."""
+    """Inside the caller's transaction; writes only the ticked rows that are still as the user saw them. The
+    supplier named in notices is remembered_mappings' (the label's)."""
+    supplier_name = remembered_mappings.supplier.value
     applied = PartCheckApplied(parameters_changed=[], parameters_not_changed=[])
     to_write: list[ParameterCheck] = []
     for selection in parameter_selections:
         check = plan.parameter_for_template(selection.parameter_template_id)
         if check is None:
             applied.notices.append(
-                f'Parameter template {selection.parameter_template_id} is not filled from DigiKey for this part, so '
+                f'Parameter template {selection.parameter_template_id} is not filled from {supplier_name} for this part, so '
                 'it was not changed.'
             )
             continue
@@ -292,7 +294,7 @@ def apply_part_check(
         if check not in to_write:
             to_write.append(check)
 
-    written = write_part_parameters(plan.part, tuple(each.planned for each in to_write), user)
+    written = write_part_parameters(plan.part, tuple(each.planned for each in to_write), user, supplier_name)
     by_template_id = {each.template_id: each for each in to_write}
     for row in written.filled:
         check = by_template_id[row['template']['parameter_template_id']]
@@ -315,7 +317,7 @@ def apply_part_check(
             applied.notices.append(
                 'The part\'s photo changed since it was shown, so it was not touched. Check again.'
                 if plan.photo.status is not PhotoCheckStatus.UNAVAILABLE
-                else f'No DigiKey photo was added: {plan.photo.reason}'
+                else f'No {supplier_name} photo was added: {plan.photo.reason}'
             )
         else:
             applied.photo_to_attach = plan.photo.source

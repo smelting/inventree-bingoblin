@@ -14,6 +14,8 @@ Several DigiKey supplier parts with the label's number do not name a part; rule 
 the manufacturer or part question first, as for Receive.
 Every other outcome (DigiKey errors, conflicts, open questions) returns None: there is no check plan yet and the card
 shows the identify outcome as it does for Receive.
+An LCSC bag is checked the same way with LCSC's supplier part; identified_by keeps the value "digikey_supplier_part",
+which means the label's supplier's part.
 """
 
 from dataclasses import dataclass
@@ -85,7 +87,7 @@ def checked_part_identification(result: IdentifyResult) -> CheckedPartIdentifica
         chosen = match.chosen_part
         if chosen is not None and chosen.part.part_id != supplier_part.part.part_id:
             return _not_checkable(
-                f'DigiKey supplier part "{supplier_part.sku}" belongs to InvenTree part '
+                f'{result.label.supplier.value} supplier part "{supplier_part.sku}" belongs to InvenTree part '
                 f'"{supplier_part.part.full_name}", not to the part picked ("{chosen.part.full_name}"), so it is '
                 'unclear which part this bag is. Correct the supplier part in InvenTree, then scan again.'
             )

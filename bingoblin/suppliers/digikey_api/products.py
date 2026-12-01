@@ -1,7 +1,13 @@
-"""DigiKey v4 Product JSON reduced to the identity fields; values are kept exactly as DigiKey sends them."""
+"""DigiKey v4 Product JSON reduced to the identity fields; values are kept exactly as DigiKey sends them.
+
+These dataclasses are also the plugin's model of any supplier's product: the LCSC lookup
+(suppliers/lcsc_api/products.py) fills them from LCSC's JSON, with its own ids and its part number as the one
+variation, and says so in DigiKeyProduct.supplier.
+"""
 
 from dataclasses import dataclass
 
+from ...scanner.scanned_label import Supplier
 from .errors import DigiKeyMalformedResponseError
 
 
@@ -37,7 +43,10 @@ class DigiKeyCategory:
 
 @dataclass(frozen=True)
 class DigiKeyProduct:
-    """ProductStatus.Status text and the Discontinued / EndOfLife flags are kept verbatim for lifecycle reporting."""
+    """ProductStatus.Status text and the Discontinued / EndOfLife flags are kept verbatim for lifecycle reporting.
+
+    supplier is whose answer this is; every id (manufacturer, category, parameter) is in that supplier's numbering.
+    """
 
     manufacturer: DigiKeyManufacturer
     manufacturer_product_number: str
@@ -55,6 +64,7 @@ class DigiKeyProduct:
     parameters: tuple[DigiKeyProductParameter, ...]
     category_path: tuple[DigiKeyCategory, ...] = ()
     photo_url: str | None = None
+    supplier: Supplier = Supplier.DIGIKEY
 
     @property
     def deepest_category(self) -> DigiKeyCategory | None:

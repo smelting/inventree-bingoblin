@@ -91,19 +91,35 @@ def present_or_none(value: str | None) -> str | None:
     return stripped or None
 
 
+SUPPLIERS_LOOKED_UP_BY_THEIR_OWN_PART_NUMBER = frozenset({Supplier.DIGIKEY, Supplier.LCSC})
+LCSC_PRODUCT_CYCLE_OF_A_PART_SOLD_AS_USUAL = 'normal'
+
+
 def label_identity_claim_from_scanned_label(label: ScannedLabel) -> LabelIdentityClaim:
-    """Only DigiKey labels carry a DigiKey SKU; for other suppliers the SKU is dropped, the MPN kept."""
+    """The SKU is kept for the suppliers whose own lookup takes it (DigiKey, LCSC), each by its own lookup; for other
+    suppliers it is dropped and the MPN kept."""
     return LabelIdentityClaim(
-        digikey_sku=label.supplier_sku if label.supplier is Supplier.DIGIKEY else None,
+        digikey_sku=label.supplier_sku if label.supplier in SUPPLIERS_LOOKED_UP_BY_THEIR_OWN_PART_NUMBER else None,
         manufacturer_part_number=label.manufacturer_part_number,
         scan_is_garbled=label.scan_is_garbled,
     )
 
 
+def _lcsc_lifecycle_notices(product: DigiKeyProduct, subject: str) -> tuple[str, ...]:
+    if product.product_status_text is None:
+        return (f'LCSC gave no product status for {subject}.',)
+    if product.product_status_text != LCSC_PRODUCT_CYCLE_OF_A_PART_SOLD_AS_USUAL:
+        return (f'LCSC lists {subject} as "{product.product_status_text}".',)
+    return ()
+
+
 def lifecycle_notices_for_product(product: DigiKeyProduct) -> tuple[str, ...]:
-    """Every non-Active status and each Discontinued / EndOfLife flag, worded with DigiKey's own status text."""
-    notices = []
+    """Every non-Active status and each Discontinued / EndOfLife flag, worded with DigiKey's own status text; for an
+    LCSC product, a product cycle other than "normal", worded with LCSC's."""
     subject = f'{product.manufacturer.name} {product.manufacturer_product_number}'
+    if product.supplier is Supplier.LCSC:
+        return _lcsc_lifecycle_notices(product, subject)
+    notices = []
     if product.product_status_text is None:
         notices.append(f'DigiKey gave no product status for {subject}.')
     elif product.product_status_text != 'Active':
@@ -148,7 +164,7 @@ def manufacturer_part_number_conflict(label_mpn: str, product: DigiKeyProduct) -
         label_value=label_mpn,
         digikey_values=(product.manufacturer_product_number,),
         message=(
-            f'The label says manufacturer part number "{label_mpn}" but DigiKey has '
+            f'The label says manufacturer part number "{label_mpn}" but {product.supplier.value} has '
             f'"{product.manufacturer_product_number}" ({product.manufacturer.name}).'
         ),
     )
@@ -173,12 +189,16 @@ def refusal_or_nothing_to_look_up(claim: LabelIdentityClaim) -> IdentityCheckRes
     return None
 
 
-def cross_check_sku_lookup(claim: LabelIdentityClaim, product: DigiKeyProduct | None) -> IdentityCheckResult:
-    """product is DigiKey's answer to a lookup by the label's SKU, None when DigiKey found nothing.
+def cross_check_sku_lookup(
+    claim: LabelIdentityClaim, product: DigiKeyProduct | None, supplier: Supplier = Supplier.DIGIKEY
+) -> IdentityCheckResult:
+    """product is the supplier's answer to a lookup by the label's SKU, None when the supplier found nothing.
 
     Verified only when the SKU is exactly one of the product's variation numbers and, when the label has an MPN,
-    the MPN is exactly DigiKey's ManufacturerProductNumber.
+    the MPN is exactly the supplier's manufacturer part number (DigiKey's ManufacturerProductNumber, LCSC's
+    productModel).
     """
+    supplier_name = supplier.value
     if (early_result := refusal_or_nothing_to_look_up(claim)) is not None:
         return early_result
     label_sku = present_or_none(claim.digikey_sku)
@@ -190,7 +210,7 @@ def cross_check_sku_lookup(claim: LabelIdentityClaim, product: DigiKeyProduct | 
             outcome=IdentityCheckOutcome.NOT_FOUND,
             looked_up_by=LookupKind.DIGIKEY_PART_NUMBER,
             looked_up_value=label_sku,
-            explanation=f'DigiKey has no product with part number "{label_sku}".',
+            explanation=f'{supplier_name} has no product with part number "{label_sku}".',
         )
 
     matched_variation = next(
@@ -204,8 +224,8 @@ def cross_check_sku_lookup(claim: LabelIdentityClaim, product: DigiKeyProduct | 
                 label_value=label_sku,
                 digikey_values=product.digikey_product_numbers,
                 message=(
-                    f'DigiKey answered the lookup of "{label_sku}" with {product.manufacturer.name} '
-                    f'{product.manufacturer_product_number}, whose DigiKey part numbers are '
+                    f'{supplier_name} answered the lookup of "{label_sku}" with {product.manufacturer.name} '
+                    f'{product.manufacturer_product_number}, whose {supplier_name} part numbers are '
                     f'{", ".join(product.digikey_product_numbers) or "(none)"}; none is exactly "{label_sku}".'
                 ),
             )
@@ -222,7 +242,7 @@ def cross_check_sku_lookup(claim: LabelIdentityClaim, product: DigiKeyProduct | 
             digikey_product=product,
             conflicts=tuple(conflicts),
             lifecycle_notices=lifecycle_notices,
-            explanation='The label and DigiKey disagree; resolve the conflicts by hand.',
+            explanation=f'The label and {supplier_name} disagree; resolve the conflicts by hand.',
         )
     return IdentityCheckResult(
         outcome=IdentityCheckOutcome.VERIFIED,
@@ -232,7 +252,7 @@ def cross_check_sku_lookup(claim: LabelIdentityClaim, product: DigiKeyProduct | 
         digikey_product=product,
         lifecycle_notices=lifecycle_notices,
         explanation=(
-            f'DigiKey part number "{label_sku}" is {product.manufacturer.name} {product.manufacturer_product_number}'
+            f'{supplier_name} part number "{label_sku}" is {product.manufacturer.name} {product.manufacturer_product_number}'
             + (', and the label MPN matches exactly.' if label_mpn else '; the label has no MPN to compare.')
         ),
     )

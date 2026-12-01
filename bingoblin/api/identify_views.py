@@ -27,6 +27,7 @@ from ..scanner.garbled_scan_detection import MANUFACTURER_PART_NUMBER_RULE, Scan
 from ..scanner.identify import decode_scanned_barcode, label_from_manually_entered_sku
 from ..scanner.scanned_label import ScannedLabel, Supplier, UnrecognizedBarcodeError
 from .scan_views import ScanRequestSerializer
+from .supplier_query import listing_of_every_supplier, supplier_of_request_or_error_response
 
 
 MAXIMUM_PARAMETER_TEMPLATE_CHOICES = 200
@@ -117,17 +118,20 @@ def receive_plan_for_request(result: IdentifyResult, identify_request: IdentifyR
     """The receive plan with the plugin's settings, its remembered choices and the user's part parameter rights."""
     return receive_plan_for(
         result,
-        RememberedCategoryChoices(plugin.SLUG),
+        RememberedCategoryChoices(plugin.SLUG, result.label.supplier),
         identify_request.digikey_variant_product_number,
         download_part_photos=plugin.download_part_photos_setting(),
-        remembered_parameter_mappings=RememberedParameterMappings(plugin.SLUG),
+        remembered_parameter_mappings=RememberedParameterMappings(plugin.SLUG, result.label.supplier),
         parameter_template_choices=identify_request.parameter_template_choices,
         may_write_part_parameters=check_user_role(user, 'part', 'change'),
     )
 
 
-def inventree_catalog_for(plugin) -> DjangoInventreeCatalog:
-    return DjangoInventreeCatalog(RememberedManufacturerChoices(plugin.SLUG), plugin.digikey_supplier_company_setting())
+def inventree_catalog_for(plugin, supplier: Supplier) -> DjangoInventreeCatalog:
+    """The catalog of the label's supplier: its supplier company and its remembered manufacturer choices."""
+    return DjangoInventreeCatalog(
+        RememberedManufacturerChoices(plugin.SLUG, supplier), plugin.supplier_company_setting(supplier)
+    )
 
 
 class IdentifyLabelView(APIView):
@@ -148,8 +152,9 @@ class IdentifyLabelView(APIView):
             identify_request,
             credentials=self.plugin.digikey_credentials(),
             client_provider=self.plugin.digikey_client_provider(),
-            catalog=inventree_catalog_for(self.plugin),
+            catalog=inventree_catalog_for(self.plugin, label.supplier),
             now_iso8601=timezone.now().isoformat(),
+            lcsc_client=self.plugin.lcsc_client(),
         )
         plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
         identify_json = identify_response_json_with_receive_plan(result, plan)
@@ -172,34 +177,39 @@ def remembered_choice_listing_json(choice, catalog: DjangoInventreeCatalog) -> d
 
 
 class RememberedManufacturerChoiceListView(APIView):
-    """GET: every remembered choice with its company (null when deleted) and whether it would still be applied."""
+    """GET: every remembered choice of every supplier, with its supplier, its company (null when deleted) and whether
+    it would still be applied."""
 
     permission_classes = [permissions.IsAuthenticated]
     plugin = None
 
     def get(self, request, *args, **kwargs):
-        remembered_choices = RememberedManufacturerChoices(self.plugin.SLUG)
-        catalog = DjangoInventreeCatalog(remembered_choices, None)
-        return Response(
-            {
-                'remembered_manufacturer_choices': [
-                    remembered_choice_listing_json(each, catalog) for each in remembered_choices.all_choices()
-                ]
-            }
-        )
+        def listing_of(supplier: Supplier) -> list[dict]:
+            remembered_choices = RememberedManufacturerChoices(self.plugin.SLUG, supplier)
+            catalog = DjangoInventreeCatalog(remembered_choices, None)
+            return [remembered_choice_listing_json(each, catalog) for each in remembered_choices.all_choices()]
+
+        return Response({'remembered_manufacturer_choices': listing_of_every_supplier(listing_of)})
 
 
 class RememberedManufacturerChoiceDetailView(APIView):
-    """DELETE: forget the choice for one DigiKey manufacturer id; 204, or 404 when none was remembered."""
+    """DELETE: forget the choice for one manufacturer id of the ?supplier= (DigiKey without it); 204, or 404 when
+    none was remembered."""
 
     permission_classes = [permissions.IsAuthenticated]
     plugin = None
 
     def delete(self, request, digikey_manufacturer_id: int, *args, **kwargs):
-        if RememberedManufacturerChoices(self.plugin.SLUG).forget(digikey_manufacturer_id):
+        supplier = supplier_of_request_or_error_response(request)
+        if isinstance(supplier, Response):
+            return supplier
+        if RememberedManufacturerChoices(self.plugin.SLUG, supplier).forget(digikey_manufacturer_id):
             return Response(status=204)
         return Response(
-            {'error': f'No manufacturer choice is remembered for DigiKey manufacturer id {digikey_manufacturer_id}.'},
+            {
+                'error': f'No manufacturer choice is remembered for {supplier.value} manufacturer id '
+                f'{digikey_manufacturer_id}.'
+            },
             status=404,
         )
 

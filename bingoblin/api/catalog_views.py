@@ -9,6 +9,7 @@ from part.models import PartCategory
 from stock.models import StockLocation
 
 from ..receiving.remembered_categories import RememberedCategoryChoices
+from .supplier_query import listing_of_every_supplier, supplier_of_request_or_error_response
 from ..receiving.remembered_parameter_mappings import (
     RememberedParameterMappings,
     parameter_template_json,
@@ -46,26 +47,34 @@ class StockLocationListView(APIView):
 
 
 class RememberedCategoryListView(APIView):
-    """GET: every remembered category choice with its category (null when deleted) and whether it would still be used."""
+    """GET: every remembered category choice of every supplier, with its supplier, its category (null when deleted)
+    and whether it would still be used."""
 
     permission_classes = [permissions.IsAuthenticated]
     plugin = None
 
     def get(self, request, *args, **kwargs):
-        return Response({'remembered_categories': RememberedCategoryChoices(self.plugin.SLUG).listing()})
+        listing = listing_of_every_supplier(
+            lambda supplier: RememberedCategoryChoices(self.plugin.SLUG, supplier).listing()
+        )
+        return Response({'remembered_categories': listing})
 
 
 class RememberedCategoryDetailView(APIView):
-    """DELETE: forget the choice for one DigiKey category id; 204, or 404 when none was remembered."""
+    """DELETE: forget the choice for one category id of the ?supplier= (DigiKey without it); 204, or 404 when none
+    was remembered."""
 
     permission_classes = [permissions.IsAuthenticated]
     plugin = None
 
     def delete(self, request, digikey_category_id: int, *args, **kwargs):
-        if RememberedCategoryChoices(self.plugin.SLUG).forget(digikey_category_id):
+        supplier = supplier_of_request_or_error_response(request)
+        if isinstance(supplier, Response):
+            return supplier
+        if RememberedCategoryChoices(self.plugin.SLUG, supplier).forget(digikey_category_id):
             return Response(status=204)
         return Response(
-            {'error': f'No category choice is remembered for DigiKey category id {digikey_category_id}.'},
+            {'error': f'No category choice is remembered for {supplier.value} category id {digikey_category_id}.'},
             status=404,
         )
 
@@ -84,26 +93,33 @@ class ParameterTemplateListView(APIView):
 
 
 class RememberedParameterMappingListView(APIView):
-    """GET: every remembered parameter mapping, with its template (null for a skip, or when gone) and whether it is
-    still used."""
+    """GET: every remembered parameter mapping of every supplier, with its supplier, its template (null for a skip, or
+    when gone) and whether it is still used."""
 
     permission_classes = [permissions.IsAuthenticated]
     plugin = None
 
     def get(self, request, *args, **kwargs):
-        return Response({'remembered_parameter_mappings': RememberedParameterMappings(self.plugin.SLUG).listing()})
+        listing = listing_of_every_supplier(
+            lambda supplier: RememberedParameterMappings(self.plugin.SLUG, supplier).listing()
+        )
+        return Response({'remembered_parameter_mappings': listing})
 
 
 class RememberedParameterMappingDetailView(APIView):
-    """DELETE: forget the mapping of one DigiKey ParameterId; 204, or 404 when none was remembered."""
+    """DELETE: forget the mapping of one parameter id of the ?supplier= (DigiKey without it); 204, or 404 when none
+    was remembered."""
 
     permission_classes = [permissions.IsAuthenticated]
     plugin = None
 
     def delete(self, request, digikey_parameter_id: int, *args, **kwargs):
-        if RememberedParameterMappings(self.plugin.SLUG).forget(digikey_parameter_id):
+        supplier = supplier_of_request_or_error_response(request)
+        if isinstance(supplier, Response):
+            return supplier
+        if RememberedParameterMappings(self.plugin.SLUG, supplier).forget(digikey_parameter_id):
             return Response(status=204)
         return Response(
-            {'error': f'No parameter mapping is remembered for DigiKey parameter id {digikey_parameter_id}.'},
+            {'error': f'No parameter mapping is remembered for {supplier.value} parameter id {digikey_parameter_id}.'},
             status=404,
         )

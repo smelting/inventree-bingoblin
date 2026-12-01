@@ -258,7 +258,7 @@ def stored_text_that_round_trips(quantity: CertainQuantity, template_units: str)
     return None
 
 
-def _quantity_value_or_skip(value_text: str, template_units: str) -> StoredValueDecision:
+def _quantity_value_or_skip(value_text: str, template_units: str, supplier_name: str) -> StoredValueDecision:
     if '@' in value_text:
         return _skip(f'"{value_text}" has a test condition (@), so it is not one value in {template_units}.')
     if '±' in value_text:
@@ -298,19 +298,27 @@ def _quantity_value_or_skip(value_text: str, template_units: str) -> StoredValue
         stored_text = None
     if stored_text is None:
         return _skip(
-            f'"{forms[0]}" cannot be written for a {template_units} template without changing DigiKey\'s number '
+            f'"{forms[0]}" cannot be written for a {template_units} template without changing {supplier_name}\'s number '
             f'(InvenTree would not read it back as the same value).'
         )
     return StoredValueDecision(value=stored_text)
 
 
 def stored_value_for_template(
-    value_text: str, *, template_units: str, template_is_checkbox: bool, template_choices: list[str]
+    value_text: str,
+    *,
+    template_units: str,
+    template_is_checkbox: bool,
+    template_choices: list[str],
+    supplier_name: str = 'DigiKey',
 ) -> StoredValueDecision:
-    """What a parameter of such a template would store for DigiKey's ValueText, or why nothing is stored."""
+    """What a parameter of such a template would store for the supplier's value text, or why nothing is stored;
+    supplier_name (the label's supplier) only words the reasons."""
     value_text = (value_text or '').strip()
     if value_text.lower() in NOT_APPLICABLE_VALUE_TEXTS:
-        return _skip(f'DigiKey has no value ("{value_text}").' if value_text else 'DigiKey has no value.')
+        return _skip(
+            f'{supplier_name} has no value ("{value_text}").' if value_text else f'{supplier_name} has no value.'
+        )
     if template_is_checkbox:
         if value_text not in CHECKBOX_VALUE_TEXTS:
             return _skip(f'"{value_text}" is not Yes or No, which the checkbox template needs.')
@@ -320,18 +328,19 @@ def stored_value_for_template(
             return _skip(f'"{value_text}" is not one of the template\'s allowed values.')
         return StoredValueDecision(value=value_text)
     if template_units:
-        return _quantity_value_or_skip(value_text, template_units)
+        return _quantity_value_or_skip(value_text, template_units, supplier_name)
     if len(value_text) > PARAMETER_DATA_MAXIMUM_LENGTH:
         return _skip(f'The value is longer than the {PARAMETER_DATA_MAXIMUM_LENGTH} characters a parameter holds.')
     return StoredValueDecision(value=value_text)
 
 
-def stored_value_for(value_text: str, template: ParameterTemplate) -> StoredValueDecision:
+def stored_value_for(value_text: str, template: ParameterTemplate, supplier_name: str = 'DigiKey') -> StoredValueDecision:
     return stored_value_for_template(
         value_text,
         template_units=(template.units or '').strip(),
         template_is_checkbox=bool(template.checkbox),
         template_choices=list(template.get_choices()),
+        supplier_name=supplier_name,
     )
 
 
@@ -344,6 +353,7 @@ def _checked_choices(
     product_parameters: tuple[DigiKeyProductParameter, ...],
     name_matched_ids: set[int],
     offered_templates: dict[int, ParameterTemplate],
+    supplier_name: str,
 ) -> tuple[dict[int, ParameterTemplate | None], tuple[MatchRejectedChoice, ...]]:
     sent_ids = {each.parameter_id for each in product_parameters if each.parameter_id is not None}
     accepted: dict[int, ParameterTemplate | None] = {}
@@ -351,9 +361,9 @@ def _checked_choices(
     for choice in choices:
         parameter_id, template_id = choice.digikey_parameter_id, choice.parameter_template_id
         if parameter_id not in sent_ids:
-            message = f'DigiKey sends no parameter with id {parameter_id} for this product, so the pick was ignored.'
+            message = f'{supplier_name} sends no parameter with id {parameter_id} for this product, so the pick was ignored.'
         elif parameter_id in name_matched_ids:
-            message = 'This DigiKey parameter already fills the template with its exact name, so the pick was ignored.'
+            message = f'This {supplier_name} parameter already fills the template with its exact name, so the pick was ignored.'
         elif template_id is not None and template_id not in offered_templates:
             message = (
                 f'Parameter template {template_id} does not exist, is disabled or is not for parts; pick again.'
@@ -384,13 +394,13 @@ def _resolved_template(
     return ParameterResolution.UNMATCHED, None, None
 
 
-def _unfilled_reason(resolution: ParameterResolution, parameter: DigiKeyProductParameter) -> str:
+def _unfilled_reason(resolution: ParameterResolution, parameter: DigiKeyProductParameter, supplier_name: str) -> str:
     if resolution is ParameterResolution.CHOSEN_SKIP:
         return 'Skipped, as you picked.'
     if resolution is ParameterResolution.REMEMBERED_SKIP:
-        return 'Skipped, as remembered for this DigiKey parameter.'
+        return f'Skipped, as remembered for this {supplier_name} parameter.'
     if parameter.parameter_id is None:
-        return f'No parameter template is named "{parameter.parameter_text}", and DigiKey sent no id to map it by.'
+        return f'No parameter template is named "{parameter.parameter_text}", and {supplier_name} sent no id to map it by.'
     return f'No parameter template is named "{parameter.parameter_text}"; map it to one, or skip it.'
 
 
@@ -401,8 +411,9 @@ def part_parameter_plan_for(
     *,
     may_write_part_parameters: bool,
 ) -> PartParameterPlan:
-    """One entry per DigiKey parameter, in DigiKey's order. Reading never writes, except that remembered mappings
-    of templates that are gone, disabled or no longer for parts are dropped."""
+    """One entry per supplier parameter, in the supplier's order (the supplier is remembered_mappings'). Reading never
+    writes, except that remembered mappings of templates that are gone, disabled or no longer for parts are dropped."""
+    supplier_name = remembered_mappings.supplier.value
     offered_templates = part_parameter_templates().in_bulk()
     templates_by_name = {_comparable_name(each.name): each for each in offered_templates.values()}
     name_matched_ids = {
@@ -410,7 +421,9 @@ def part_parameter_plan_for(
         for each in product_parameters
         if each.parameter_id is not None and _comparable_name(each.parameter_text) in templates_by_name
     }
-    accepted_choices, rejected = _checked_choices(choices, product_parameters, name_matched_ids, offered_templates)
+    accepted_choices, rejected = _checked_choices(
+        choices, product_parameters, name_matched_ids, offered_templates, supplier_name
+    )
     unresolved_ids = {
         each.parameter_id
         for each in product_parameters
@@ -433,14 +446,14 @@ def part_parameter_plan_for(
         parameter, resolution, template, remembered_entry = resolved[index]
         value, skip_reason = None, None
         if template is None:
-            skip_reason = _unfilled_reason(resolution, parameter)
+            skip_reason = _unfilled_reason(resolution, parameter, supplier_name)
         elif not may_write_part_parameters:
             skip_reason = f'You need the InvenTree permission {PARAMETERS_NEED_PERMISSION_NAME} to fill parameters.'
         elif template.pk in claimed_by_template_id:
             winner = claimed_by_template_id[template.pk]
-            skip_reason = f'"{template.name}" is already filled from DigiKey\'s "{winner.parameter_text}".'
+            skip_reason = f'"{template.name}" is already filled from {supplier_name}\'s "{winner.parameter_text}".'
         else:
-            decision = stored_value_for(parameter.value_text, template)
+            decision = stored_value_for(parameter.value_text, template, supplier_name)
             value, skip_reason = decision.value, decision.skip_reason
             if value is not None:
                 claimed_by_template_id[template.pk] = parameter
@@ -496,8 +509,10 @@ def _written_parameter(part: Part, part_content_type, template: ParameterTemplat
     parameter.save(updated_by=user)
 
 
-def write_part_parameters(part: Part, entries: tuple[PlannedPartParameter, ...], user) -> PartParametersWritten:
-    """Must run inside the receive's transaction; a ValidationError skips only its parameter (savepoint rolled back),
+def write_part_parameters(
+    part: Part, entries: tuple[PlannedPartParameter, ...], user, supplier_name: str = 'DigiKey'
+) -> PartParametersWritten:
+    """supplier_name words the notices. Must run inside the receive's transaction; a ValidationError skips only its parameter (savepoint rolled back),
     any other exception propagates."""
     part_content_type = ContentType.objects.get_for_model(Part)
     written = PartParametersWritten(filled=[], skipped=[], notices=[])
@@ -512,7 +527,7 @@ def write_part_parameters(part: Part, entries: tuple[PlannedPartParameter, ...],
             reason = f'InvenTree refused "{entry.value}": {_validation_text(error)}'
             written.skipped.append(_skipped_row(entry, reason))
             written.notices.append(
-                f'Parameter "{entry.template.name}" was not filled from DigiKey\'s '
+                f'Parameter "{entry.template.name}" was not filled from {supplier_name}\'s '
                 f'"{entry.digikey_parameter.parameter_text}": {reason}'
             )
             continue

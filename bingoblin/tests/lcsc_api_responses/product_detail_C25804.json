@@ -1,0 +1,81 @@
+{
+  "_fixture_provenance": "Live https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=C25804 answer recorded 2026-11-30, trimmed to the product data BinGoblin reads: prices, stock, FAQs, alternates, compliance lists and every other field dropped; parameters keep paramCode, paramNameEn and paramValueEn only.",
+  "status_code": 200,
+  "body": {
+    "code": 200,
+    "msg": null,
+    "result": {
+      "productCode": "C25804",
+      "productModel": "0603WAF1002T5E",
+      "brandId": 99,
+      "brandNameEn": "UNI-ROYAL",
+      "productNameEn": "RES 10kΩ ±1% 100mW 0603",
+      "productDescEn": "10kΩ ±1% 100mW 0603 Thick Film Resistor",
+      "productIntroEn": "10kΩ ±1% 100mW 0603 Thick Film Resistor",
+      "pdfUrl": "https://datasheet.lcsc.com/datasheet/pdf/0a975aaa49b7c97f38a963127be4a823.pdf?productCode=C25804",
+      "productImages": [
+        "https://assets.lcsc.com/images/lcsc/900x900/20260522_UNI-ROYAL-0603WAF1002T5E_C25804_front.jpg",
+        "https://assets.lcsc.com/images/lcsc/900x900/20260522_UNI-ROYAL-0603WAF1002T5E_C25804_back.jpg",
+        "https://assets.lcsc.com/images/lcsc/900x900/20260522_UNI-ROYAL-0603WAF1002T5E_C25804_blank.jpg"
+      ],
+      "catalogId": 1199,
+      "catalogName": "Chip Resistor - Surface Mount",
+      "parentCatalogId": 308,
+      "parentCatalogName": "Resistors",
+      "parentCatalogList": [
+        {
+          "catalogId": 30,
+          "catalogNameEn": "Passives"
+        },
+        {
+          "catalogId": 501,
+          "catalogNameEn": "Resistors"
+        }
+      ],
+      "wmCatalogId": 1199,
+      "productArrange": "Tape & Reel (TR)",
+      "minPacketUnit": "Reel",
+      "minPacketNumber": 5000,
+      "productCycle": "normal",
+      "encapStandard": "0603",
+      "paramVOList": [
+        {
+          "paramCode": "param_10837_n",
+          "paramNameEn": "Power(Watts)",
+          "paramValueEn": "100mW"
+        },
+        {
+          "paramCode": "param_11205_n",
+          "paramNameEn": "Resistance",
+          "paramValueEn": "10kΩ"
+        },
+        {
+          "paramCode": "param_11204_n",
+          "paramNameEn": "Voltage Rating",
+          "paramValueEn": "75V"
+        },
+        {
+          "paramCode": "param_11202",
+          "paramNameEn": "Type",
+          "paramValueEn": "Thick Film Resistor"
+        },
+        {
+          "paramCode": "param_11185_s",
+          "paramNameEn": "Temperature Coefficient",
+          "paramValueEn": "±100ppm/℃"
+        },
+        {
+          "paramCode": "param_11206_s",
+          "paramNameEn": "Tolerance",
+          "paramValueEn": "±1%"
+        },
+        {
+          "paramCode": "param_11156_s",
+          "paramNameEn": "Operating Temperature",
+          "paramValueEn": "-55℃~+155℃"
+        }
+      ]
+    },
+    "ok": true
+  }
+}

@@ -14,6 +14,7 @@ class BarcodeFormat(StrEnum):
     ISO15434_WITH_SEPARATORS = 'iso15434'
     ISO15434_SEPARATORS_LOST = 'iso15434_separators_lost'
     SUPPLIER_SKU_ONLY = 'supplier_sku_only'
+    LCSC_QR_CODE = 'lcsc_qr_code'
     MANUAL_ENTRY = 'manual_entry'
 
 

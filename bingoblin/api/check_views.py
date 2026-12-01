@@ -150,7 +150,10 @@ class _CheckView(APIView):
             return refused_response(None, early_refusal.outcome, early_refusal.message, **early_refusal.extra)
 
         looked_up = look_up_label_for_identify(
-            identify_request, self.plugin.digikey_credentials(), self.plugin.digikey_client_provider()
+            identify_request,
+            self.plugin.digikey_credentials(),
+            self.plugin.digikey_client_provider(),
+            self.plugin.lcsc_client(),
         )
         if isinstance(looked_up, IdentifyResult):
             identify_json = add_check_plan_to_identify_json(identify_response_json_with_receive_plan(looked_up, None), None)
@@ -165,7 +168,7 @@ class _CheckView(APIView):
                     return replayed
                 now_iso8601 = timezone.now().isoformat()
                 result = match_verified_lookup_to_inventree(
-                    identify_request, looked_up, inventree_catalog_for(self.plugin), now_iso8601
+                    identify_request, looked_up, inventree_catalog_for(self.plugin, label.supplier), now_iso8601
                 )
                 receive_plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
                 check_plan = check_plan_for(result, identify_request, self.mode, self.plugin, request.user)
@@ -332,7 +335,7 @@ class PartCheckView(_CheckView):
             check_plan.part_check,
             selections,
             attributes.get('photo_action'),
-            RememberedParameterMappings(self.plugin.SLUG),
+            RememberedParameterMappings(self.plugin.SLUG, label.supplier),
             user,
         )
         record = {

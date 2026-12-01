@@ -86,6 +86,7 @@ class CatalogViewsTest(BinGoblinPluginTestCase):
         self.assertEqual(
             set(listed),
             {
+                'supplier',
                 'digikey_category_id',
                 'digikey_category_name',
                 'category',
@@ -94,6 +95,7 @@ class CatalogViewsTest(BinGoblinPluginTestCase):
                 'chosen_at',
             },
         )
+        self.assertEqual(listed['supplier'], 'DigiKey')
         self.assertEqual(listed['category'], {'category_id': category.pk, 'pathstring': 'Resistors', 'structural': False})
         self.assertEqual(self.call(RememberedCategoryDetailView, 'delete', digikey_category_id=42).status_code, 204)
         self.assertEqual(self.call(RememberedCategoryListView).data['remembered_categories'], [])

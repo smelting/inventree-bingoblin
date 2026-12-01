@@ -1,6 +1,6 @@
 """Entry point: turn one scanner line (or a hand-typed supplier SKU) into a ScannedLabel."""
 
-from . import digikey
+from . import digikey, lcsc
 from .iso15434 import looks_like_iso15434_envelope, parse_iso15434_envelope
 from .keyboard_wedge_normalization import normalize_keyboard_wedge_scan
 from .scanned_label import BarcodeFormat, ScannedLabel, Supplier, UnrecognizedBarcodeError
@@ -17,12 +17,15 @@ def decode_scanned_barcode(typed_text: str) -> ScannedLabel:
         if digikey.envelope_is_digikey(envelope):
             return digikey.parse_digikey_envelope(normalized_scan, envelope)
         raise UnrecognizedBarcodeError(
-            'This ISO/IEC 15434 label is not a DigiKey label. Mouser and LCSC labels are not supported yet; '
+            'This ISO/IEC 15434 label is not a DigiKey label. Mouser labels are not supported yet; '
             'enter the supplier part number by hand.'
         )
 
     if digikey.is_digikey_part_number(normalized_scan):
         return digikey.parse_digikey_part_number_barcode(normalized_scan)
+
+    if lcsc.looks_like_lcsc_qr_code(normalized_scan):
+        return lcsc.parse_lcsc_qr_code(normalized_scan)
 
     raise UnrecognizedBarcodeError(
         f'"{normalized_scan[:60]}" is not a recognized supplier label. Scan the 2D code on the bag, '
@@ -31,9 +34,17 @@ def decode_scanned_barcode(typed_text: str) -> ScannedLabel:
 
 
 def label_from_manually_entered_sku(supplier: Supplier, supplier_sku: str) -> ScannedLabel:
+    """An LCSC part number must be C followed by digits (a typed lower-case c is read as C); anything else is refused,
+    since only a valid one is looked up."""
     cleaned_sku = supplier_sku.strip()
     if not cleaned_sku:
         raise UnrecognizedBarcodeError('Enter a supplier part number.')
+    if supplier is Supplier.LCSC:
+        cleaned_sku = cleaned_sku[0].upper() + cleaned_sku[1:]
+        if not lcsc.LCSC_PART_NUMBER_PATTERN.fullmatch(cleaned_sku):
+            raise UnrecognizedBarcodeError(
+                f'"{supplier_sku.strip()}" is not an LCSC part number: those are C followed by digits, like C17168.'
+            )
     warnings = ()
     if supplier is Supplier.DIGIKEY and not digikey.is_digikey_part_number(cleaned_sku):
         warnings = (f'"{cleaned_sku}" does not end in -ND, the form every DigiKey part number has.',)

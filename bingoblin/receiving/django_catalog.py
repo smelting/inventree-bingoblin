@@ -10,6 +10,10 @@ restarts and plugin reloads, and are removed through DELETE /plugin/bingoblin/re
 The DigiKey supplier company is the DIGIKEY_SUPPLIER_COMPANY plugin setting when set. Unset, it is the only supplier
 company whose name, case-folded with everything but letters and digits removed, contains "digikey" ("DigiKey",
 "Digi-Key Electronics"...); several such companies are reported as unclear rather than chosen between.
+
+Both the store and the catalog are bound to one supplier (suppliers/supplier_profiles.py): an LCSC catalog finds the
+LCSC supplier company the same way (LCSC_SUPPLIER_COMPANY, else the only supplier named like "lcsc") and keeps its
+remembered choices, keyed by LCSC's brand id, under its own metadata key.
 """
 
 import re
@@ -19,6 +23,9 @@ from django.db import transaction
 from company.models import Company, ManufacturerPart, SupplierPart
 from part.models import Part
 from plugin.models import PluginConfig
+
+from ..scanner.scanned_label import Supplier
+from ..suppliers.supplier_profiles import profile_of
 
 from .inventree_catalog import (
     CompanyRecord,
@@ -111,19 +118,21 @@ def remembered_choice_from_metadata(digikey_manufacturer_id: str, stored: object
 class RememberedManufacturerChoices:
     """Read and write the remembered choices on one PluginConfig row; each write holds a row lock."""
 
-    def __init__(self, plugin_slug: str):
+    def __init__(self, plugin_slug: str, supplier: Supplier = Supplier.DIGIKEY):
         self.plugin_slug = plugin_slug
+        self.supplier = supplier
+        self.metadata_key = profile_of(supplier).remembered_manufacturers_metadata_key
 
     def _stored_choices(self, plugin_config: PluginConfig | None) -> dict:
         if plugin_config is None:
             return {}
-        stored = plugin_config.get_metadata(REMEMBERED_CHOICES_METADATA_KEY, {})
+        stored = plugin_config.get_metadata(self.metadata_key, {})
         return stored if isinstance(stored, dict) else {}
 
     def _write_stored_choices(self, plugin_config: PluginConfig, stored: dict) -> None:
         """Writes only the metadata column, so a concurrent change to the plugin's other fields is not overwritten."""
         metadata = dict(plugin_config.metadata or {})
-        metadata[REMEMBERED_CHOICES_METADATA_KEY] = stored
+        metadata[self.metadata_key] = stored
         PluginConfig.objects.filter(pk=plugin_config.pk).update(metadata=metadata)
 
     def all_choices(self) -> tuple[RememberedManufacturerChoice, ...]:
@@ -160,11 +169,13 @@ class RememberedManufacturerChoices:
 
 
 class DjangoInventreeCatalog:
-    """digikey_supplier_company_setting is the raw DIGIKEY_SUPPLIER_COMPANY setting value (a pk, or empty)."""
+    """digikey_supplier_company_setting is the raw supplier company setting value (a pk, or empty) of the remembered
+    choices' supplier: DIGIKEY_SUPPLIER_COMPANY, or LCSC_SUPPLIER_COMPANY for an LCSC catalog."""
 
     def __init__(self, remembered_choices: RememberedManufacturerChoices, digikey_supplier_company_setting: object):
         self.remembered_choices = remembered_choices
         self.digikey_supplier_company_setting = digikey_supplier_company_setting
+        self.supplier_profile = profile_of(remembered_choices.supplier)
 
     def manufacturers(self) -> tuple[CompanyRecord, ...]:
         return tuple(company_record(each) for each in Company.objects.filter(is_manufacturer=True).order_by('pk'))
@@ -195,6 +206,8 @@ class DjangoInventreeCatalog:
         return tuple(supplier_part_record(found[pk]) for pk in sorted(found))
 
     def digikey_supplier(self) -> DigiKeySupplierResolution:
+        """The supplier company of this catalog's supplier (DigiKey's, despite the name, for DigiKey only)."""
+        supplier_name = self.supplier_profile.name
         raw_setting = self.digikey_supplier_company_setting
         setting = str(getattr(raw_setting, 'pk', raw_setting) or '').strip()
         if setting:
@@ -204,7 +217,7 @@ class DjangoInventreeCatalog:
                     None,
                     None,
                     problem=(
-                        f'The DigiKey supplier company set in Admin Center > Plugins > BinGoblin (id {setting}) '
+                        f'The {supplier_name} supplier company set in Admin Center > Plugins > BinGoblin (id {setting}) '
                         'no longer exists or is not a supplier. Set it again.'
                     ),
                 )
@@ -212,15 +225,15 @@ class DjangoInventreeCatalog:
         named_like_digikey = tuple(
             company_record(each)
             for each in Company.objects.filter(is_supplier=True).order_by('pk')
-            if 'digikey' in _letters_and_digits_case_folded(each.name)
+            if self.supplier_profile.company_name_token in _letters_and_digits_case_folded(each.name)
         )
         if len(named_like_digikey) > 1:
             return DigiKeySupplierResolution(
                 None,
                 None,
                 problem=(
-                    f'{len(named_like_digikey)} supplier companies are named like DigiKey '
-                    f'({", ".join(each.name for each in named_like_digikey)}). Choose the DigiKey supplier company '
+                    f'{len(named_like_digikey)} supplier companies are named like {supplier_name} '
+                    f'({", ".join(each.name for each in named_like_digikey)}). Choose the {supplier_name} supplier company '
                     'in Admin Center > Plugins > BinGoblin.'
                 ),
                 unclear_between=named_like_digikey,

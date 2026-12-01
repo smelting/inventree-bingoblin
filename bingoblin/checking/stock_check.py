@@ -2,7 +2,8 @@
 
 Which stock item (StockCheckPlan.candidates, suggested_stock_item_id):
 - The bag's own stock item: previous_receipts_for(label) finds the stock items BinGoblin received from this very bag
-  (prepack J license plate, or picked DigiKey number + lot + label quantity + sales order). When exactly one of them is
+  (prepack J license plate, picked DigiKey number + lot + label quantity + sales order, or LCSC number + label
+  quantity + sales order and pick batch). When exactly one of them is
   on the identified part and countable, it is suggested ("this bag").
 - Otherwise every countable stock item of the part is listed (location, quantity, batch, whether BinGoblin received it
   from this bag) and the user picks one; none is suggested. A bag receipt on another part blocks the check: the
@@ -136,7 +137,7 @@ def count_would_delete_stock_item(stock_item: StockItem, count: int) -> bool:
 
 def stock_count_tracking_note(label: ScannedLabel, username: str, quantity_before) -> str:
     details = [
-        f'DigiKey {label.supplier_sku}' if label.supplier_sku else None,
+        f'{label.supplier.value} {label.supplier_sku}' if label.supplier_sku else None,
         f'lot {label.lot_code}' if label.lot_code else None,
         f'label quantity {label.quantity}' if label.quantity else None,
         f'quantity before {quantity_number(quantity_before)}',

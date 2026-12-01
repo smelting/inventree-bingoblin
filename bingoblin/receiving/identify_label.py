@@ -1,8 +1,12 @@
 """POST /identify/ without Django: from the server's own decode of a label to one IdentifyOutcome.
 
-Checks run in this order, the first that stops the scan deciding the outcome: garbled scan, non-DigiKey label,
-missing credentials, DigiKey lookup (errors become distinct outcomes, never exceptions), label-versus-DigiKey
-identity, then matching to InvenTree. Every follow-up answer the user sends is re-validated against a fresh lookup.
+Checks run in this order, the first that stops the scan deciding the outcome: garbled scan, a supplier BinGoblin does
+not identify (Mouser), the supplier's lookup being impossible (no DigiKey credentials, LCSC lookups switched off), the
+supplier's lookup (errors become distinct outcomes, never exceptions), label-versus-supplier identity, then matching
+to InvenTree. Every follow-up answer the user sends is re-validated against a fresh lookup.
+
+DigiKey and LCSC labels take the same path after their lookup: both lookups give a LabelLookupResult whose product says
+which supplier answered (suppliers/lcsc_api/label_lookup.py).
 """
 
 import logging
@@ -29,6 +33,15 @@ from ..suppliers.digikey_api.label_lookup import (
     look_up_label_with_digikey,
 )
 from ..suppliers.digikey_api.rate_limit import RateLimitStatus
+from ..suppliers.lcsc_api.client import LcscApiClient
+from ..suppliers.lcsc_api.errors import (
+    LcscApiError,
+    LcscMalformedResponseError,
+    LcscRateLimitedError,
+    LcscServerError,
+    LcscTransportError,
+)
+from ..suppliers.lcsc_api.label_lookup import look_up_label_with_lcsc
 from .inventree_catalog import InventreeCatalog
 from .inventree_matching import (
     InventreeMatch,
@@ -42,6 +55,9 @@ logger = logging.getLogger('bingoblin')
 
 CREDENTIALS_NOT_SET_MESSAGE = (
     'DigiKey API credentials are not set — add them in Admin Center > Plugins > BinGoblin'
+)
+LCSC_LOOKUPS_OFF_MESSAGE = (
+    'LCSC lookups are switched off in Admin Center > Plugins > BinGoblin, so this LCSC bag cannot be identified.'
 )
 
 
@@ -57,6 +73,12 @@ class IdentifyOutcome(StrEnum):
     DIGIKEY_REQUEST_REJECTED = 'digikey_request_rejected'
     DIGIKEY_MALFORMED_RESPONSE = 'digikey_malformed_response'
     DIGIKEY_NOT_FOUND = 'digikey_not_found'
+    LCSC_LOOKUPS_OFF = 'lcsc_lookups_off'
+    LCSC_RATE_LIMITED = 'lcsc_rate_limited'
+    LCSC_UNREACHABLE = 'lcsc_unreachable'
+    LCSC_SERVER_ERROR = 'lcsc_server_error'
+    LCSC_MALFORMED_RESPONSE = 'lcsc_malformed_response'
+    LCSC_NOT_FOUND = 'lcsc_not_found'
     CHOOSE_DIGIKEY_CANDIDATE = 'choose_digikey_candidate'
     TOO_MANY_MATCHES = 'too_many_matches'
     IDENTITY_CONFLICT = 'identity_conflict'
@@ -106,6 +128,21 @@ DIGIKEY_ERROR_OUTCOMES: tuple[tuple[type[DigiKeyApiError], IdentifyOutcome, str]
         'DigiKey rejected the lookup as invalid.',
     ),
     (DigiKeyApiError, IdentifyOutcome.DIGIKEY_SERVER_ERROR, 'The DigiKey lookup failed.'),
+)
+LCSC_ERROR_OUTCOMES: tuple[tuple[type[LcscApiError], IdentifyOutcome, str], ...] = (
+    (LcscRateLimitedError, IdentifyOutcome.LCSC_RATE_LIMITED, 'Too many LCSC lookups in a short time. Wait and scan again.'),
+    (
+        LcscTransportError,
+        IdentifyOutcome.LCSC_UNREACHABLE,
+        'LCSC did not answer (network error or timeout). Check the server\'s internet connection and scan again.',
+    ),
+    (LcscServerError, IdentifyOutcome.LCSC_SERVER_ERROR, 'LCSC\'s lookup failed on LCSC\'s side. Scan again later.'),
+    (
+        LcscMalformedResponseError,
+        IdentifyOutcome.LCSC_MALFORMED_RESPONSE,
+        'LCSC answered with data the plugin cannot read (LCSC may have changed it), so nothing was verified.',
+    ),
+    (LcscApiError, IdentifyOutcome.LCSC_SERVER_ERROR, 'The LCSC lookup failed.'),
 )
 
 
@@ -163,6 +200,7 @@ def verified_component_from_lookup(lookup: LabelLookupResult, label: ScannedLabe
         digikey_manufacturer_name=product.manufacturer.name,
         manufacturer_part_number=product.manufacturer_product_number,
         digikey_skus=skus,
+        supplier=product.supplier,
     )
 
 
@@ -190,13 +228,61 @@ def _digikey_error_result(error: DigiKeyApiError, label: ScannedLabel) -> Identi
     )
 
 
+def _lcsc_error_result(error: LcscApiError, label: ScannedLabel) -> IdentifyResult:
+    outcome, operator_text = next(
+        (outcome, text) for error_class, outcome, text in LCSC_ERROR_OUTCOMES if isinstance(error, error_class)
+    )
+    retry_after = error.retry_after_seconds if isinstance(error, LcscRateLimitedError) else None
+    if retry_after is not None:
+        operator_text = f'{operator_text} Wait {retry_after} s.'
+    logger.warning('bingoblin: LCSC lookup failed (%s): %s', type(error).__name__, error)
+    return IdentifyResult(
+        outcome=outcome,
+        message=operator_text,
+        label=label,
+        digikey_error=DigiKeyErrorReport(
+            error_type=type(error).__name__,
+            error_text=str(error),
+            http_status=error.status_code,
+            request_id=None,
+            retry_after_seconds=retry_after,
+        ),
+    )
+
+
+def _look_up_lcsc_label(request: IdentifyRequest, lcsc_client: LcscApiClient | None) -> IdentifyResult | LabelLookupResult:
+    label = request.label
+    if lcsc_client is None:
+        return IdentifyResult(IdentifyOutcome.LCSC_LOOKUPS_OFF, LCSC_LOOKUPS_OFF_MESSAGE, label)
+    lookup_request = LabelLookupRequest(
+        claim=label_identity_claim_from_scanned_label(label),
+        typed_manufacturer_part_number=request.typed_manufacturer_part_number,
+        chosen_candidate_key=request.digikey_candidate_key,
+        manufacturer_name_filter=request.narrow_by_manufacturer_name,
+    )
+    try:
+        lookup = look_up_label_with_lcsc(lookup_request, lcsc_client)
+    except LcscApiError as error:
+        return _lcsc_error_result(error, label)
+    if lookup.outcome is LabelLookupOutcome.NOT_FOUND:
+        return IdentifyResult(IdentifyOutcome.LCSC_NOT_FOUND, lookup.identity_check.explanation, label, lookup=lookup)
+    if lookup.outcome is not LabelLookupOutcome.VERIFIED:
+        return IdentifyResult(
+            LOOKUP_OUTCOME_TO_IDENTIFY_OUTCOME[lookup.outcome], lookup.identity_check.explanation, label, lookup=lookup
+        )
+    return lookup
+
+
 def look_up_label_for_identify(
     request: IdentifyRequest,
     credentials: DigiKeyCredentials | None,
     client_provider: DigiKeyClientProvider,
+    lcsc_client: LcscApiClient | None = None,
 ) -> IdentifyResult | LabelLookupResult:
     """Every check before matching to InvenTree: the finished IdentifyResult when one stops the scan, otherwise the
-    VERIFIED DigiKey lookup. POST /receive/ runs matching separately, inside its database lock."""
+    VERIFIED supplier lookup. POST /receive/ runs matching separately, inside its database lock.
+
+    lcsc_client is None while LCSC lookups are switched off (the LCSC_LOOKUPS plugin setting)."""
     label = request.label
     if label.scan_is_garbled:
         return IdentifyResult(
@@ -204,10 +290,12 @@ def look_up_label_for_identify(
             'The scan is garbled, so nothing from it is looked up. Rescan the label.',
             label,
         )
+    if label.supplier is Supplier.LCSC:
+        return _look_up_lcsc_label(request, lcsc_client)
     if label.supplier is not Supplier.DIGIKEY:
         return IdentifyResult(
             IdentifyOutcome.SUPPLIER_NOT_SUPPORTED,
-            f'{label.supplier.value} lookups are not supported yet; only DigiKey parts are identified.',
+            f'{label.supplier.value} lookups are not supported yet; only DigiKey and LCSC parts are identified.',
             label,
         )
     if credentials is None:
@@ -272,8 +360,10 @@ def identify_label(
     client_provider: DigiKeyClientProvider,
     catalog: InventreeCatalog,
     now_iso8601: str,
+    lcsc_client: LcscApiClient | None = None,
 ) -> IdentifyResult:
-    looked_up = look_up_label_for_identify(request, credentials, client_provider)
+    """catalog must be the one of the label's supplier (its supplier company and remembered manufacturers)."""
+    looked_up = look_up_label_for_identify(request, credentials, client_provider, lcsc_client)
     if isinstance(looked_up, IdentifyResult):
         return looked_up
     return match_verified_lookup_to_inventree(request, looked_up, catalog, now_iso8601)
