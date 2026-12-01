@@ -8,6 +8,10 @@ so two applies run one after the other and the second finds what the first creat
 outcome and writes nothing; so does any unexpected error (outcome apply_failed, all rolled back). 400 only for a
 malformed body or plan query.
 
+The apply changes an existing category only when the body's make_structural_category_ids names it (the page's "Make
+structural" tick): the chosen parent or an existing non-structural family of the selection, made structural if
+InvenTree allows it. Any other id is refused as selection_invalid with ineligible_category_ids, and nothing is written.
+
 Idempotency: the page sends an apply_id per click of "Create selected" and keeps it across retries. An apply_id this
 user already applied is answered with that first result (replayed true) and creates nothing; it is looked for before
 the permission check and again under the lock. An apply_id another user applied is refused.
@@ -25,6 +29,7 @@ from plugin.models import PluginConfig
 
 from ..starter_categories.starter_apply import (
     APPLY_ID_MAXIMUM_LENGTH,
+    IneligibleStructuralChange,
     StarterApplyRecords,
     apply_starter_selection,
     missing_starter_permissions,
@@ -56,6 +61,9 @@ class StarterApplyRequestSerializer(serializers.Serializer):
     parent_category_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
     selected_leaf_paths = serializers.ListField(
         child=serializers.CharField(max_length=300), allow_empty=True, max_length=MAXIMUM_SELECTED_LEAF_PATHS
+    )
+    make_structural_category_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), required=False, default=list, max_length=MAXIMUM_SELECTED_LEAF_PATHS
     )
 
 
@@ -153,10 +161,21 @@ class StarterCategoryApplyView(APIView):
                 if replayed is not None:
                     return replayed
                 parent_category = self.parent_category_or_refusal(attributes.get('parent_category_id'))
-                result = apply_starter_selection(tree, parent_category, attributes['selected_leaf_paths'])
+                result = apply_starter_selection(
+                    tree,
+                    parent_category,
+                    attributes['selected_leaf_paths'],
+                    attributes['make_structural_category_ids'],
+                )
                 records.record(apply_id, username, result)
         except _StarterApplyRefused as refusal:
             return refused_response(refusal.outcome, refusal.message, **refusal.extra)
+        except IneligibleStructuralChange as ineligible:
+            return refused_response(
+                'selection_invalid',
+                'Only the chosen parent and existing families of the selected leaves can be made structural. Reload the tab.',
+                ineligible_category_ids=ineligible.category_ids,
+            )
         except Exception as error:
             logger.exception('bingoblin: creating the starter categories failed; nothing was created')
             return refused_response(
@@ -164,11 +183,13 @@ class StarterCategoryApplyView(APIView):
             )
 
         logger.info(
-            'bingoblin: %s created starter categories (%s categories, %s templates, %s category parameters)',
+            'bingoblin: %s created starter categories (%s categories, %s templates, %s category parameters; %s made '
+            'structural)',
             username,
             len(result.created_categories),
             len(result.created_templates),
             len(result.created_links),
+            len(result.made_structural),
         )
         return applied_response(result, apply_id, replayed=False)
 

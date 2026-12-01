@@ -1,6 +1,8 @@
 """Runs only inside InvenTree's test runner: the shipped starter tree file, and the plan and apply endpoints against real
 InvenTree rows."""
 
+import json
+
 from django.contrib.auth.models import Group, User
 from django.contrib.contenttypes.models import ContentType
 from django.urls import reverse
@@ -16,6 +18,7 @@ from users.models import RuleSet
 from bingoblin.starter_categories.starter_apply import STARTER_APPLIES_METADATA_KEY
 from bingoblin.starter_categories.starter_plan import units_agree
 from bingoblin.starter_categories.starter_tree import (
+    ELECTRONICS_STARTER_TREE_FILE,
     StarterTreeFileError,
     electronics_starter_tree,
     starter_tree_from_json,
@@ -49,6 +52,13 @@ class StarterTreeFileTest(InvenTreeTestCase):
             self.assertTrue(family.leaves, family.category.path)
             for leaf in family.leaves:
                 self.assertFalse(leaf.structural, leaf.path)
+
+    def test_in_the_file_every_category_with_children_is_structural_and_every_leaf_is_not(self):
+        entries = json.loads(ELECTRONICS_STARTER_TREE_FILE.read_text(encoding='utf-8'))['categories']
+        paths_with_children = {entry['path'].rsplit('/', 1)[0] for entry in entries if '/' in entry['path']}
+        for entry in entries:
+            with self.subTest(path=entry['path']):
+                self.assertIs(entry.get('structural', False), entry['path'] in paths_with_children)
 
     def test_names_are_unique_case_insensitively_and_contain_no_path_separator(self):
         template_names = [each.name.lower() for each in self.tree.templates]
@@ -96,13 +106,21 @@ class StarterTreeFileTest(InvenTreeTestCase):
                 {'path': 'Resistors', 'structural': True, 'templates': ['Resistance']},
             ]},
             'undefined template': {'name': 'T', 'templates': [], 'categories': [
-                {'path': 'Resistors'}, {'path': 'Resistors/SMD', 'templates': ['Resistance']},
+                {'path': 'Resistors', 'structural': True}, {'path': 'Resistors/SMD', 'templates': ['Resistance']},
+            ]},
+            'family not structural': {'name': 'T', 'templates': [], 'categories': [
+                {'path': 'Resistors'}, {'path': 'Resistors/SMD'},
+            ]},
+            'structural leaf': {'name': 'T', 'templates': [], 'categories': [
+                {'path': 'Resistors', 'structural': True}, {'path': 'Resistors/SMD', 'structural': True},
             ]},
             'leaf before family': {'name': 'T', 'templates': [], 'categories': [{'path': 'Resistors/SMD'}]},
             'three levels': {'name': 'T', 'templates': [], 'categories': [{'path': 'A/B/C'}]},
             'duplicate template': {'name': 'T', 'templates': [template, {**template, 'name': 'RESISTANCE'}]},
             'comma in a choice': {'name': 'T', 'templates': [{**template, 'choices': ['Surface Mount, MLCC']}]},
-            'duplicate path': {'name': 'T', 'templates': [], 'categories': [{'path': 'A'}, {'path': 'a'}]},
+            'duplicate path': {'name': 'T', 'templates': [], 'categories': [
+                {'path': 'A', 'structural': True}, {'path': 'a', 'structural': True},
+            ]},
         }
         for case, document in broken_documents.items():
             with self.subTest(case=case), self.assertRaises(StarterTreeFileError):
@@ -237,6 +255,11 @@ class StarterCategoriesApplyTest(StarterCategoriesTestCase):
         self.assertEqual((capacitance.units, capacitance.model_type, capacitance.enabled), ('F', self.part_content_type, True))
         self.assertEqual(ParameterTemplate.objects.get(name='Shielding').get_choices(), ['Shielded', 'Semi-Shielded', 'Unshielded'])
         self.assertFalse(ParameterTemplate.objects.exclude(model_type=self.part_content_type).exists())
+        self.assertEqual(
+            set(PartCategory.objects.filter(structural=True).values_list('name', flat=True)),
+            {family.category.name for family in self.tree.families},
+        )
+        self.assertFalse(PartCategory.objects.filter(structural=True, parent__isnull=False).exists())
 
     def test_a_new_part_in_a_leaf_gets_the_leaf_templates_and_none_from_the_family(self):
         self.apply()
@@ -277,7 +300,11 @@ class StarterCategoriesApplyTest(StarterCategoriesTestCase):
         (capacitors_plan,) = [each for each in plan['families'] if each['name'] == 'Capacitors']
         self.assertEqual(capacitors_plan['status'], 'exists')
         self.assertEqual(capacitors_plan['category_id'], capacitors.pk)
-        self.assertEqual(capacitors_plan['notes'], ['not structural in InvenTree; left as it is'])
+        self.assertEqual(capacitors_plan['notes'], ['exists but is not structural'])
+        self.assertEqual(
+            capacitors_plan['structural_change'],
+            {'warning': 'exists but is not structural', 'direct_part_count': 0, 'can_make_structural': True, 'refusal': None},
+        )
         (mlcc_plan,) = [each for each in capacitors_plan['leaves'] if each['name'] == 'MLCC']
         self.assertEqual((mlcc_plan['status'], mlcc_plan['category_id']), ('exists', mlcc.pk))
         statuses = {each['name']: (each['template_status'], each['link_status']) for each in mlcc_plan['templates']}
@@ -370,7 +397,10 @@ class StarterCategoriesApplyTest(StarterCategoriesTestCase):
         electronics = PartCategory.objects.create(name='Electronics', structural=True)
         PartCategory.objects.create(name='Resistors', description='top-level one, not under Electronics')
         plan = self.plan(parent_category_id=electronics.pk)
-        self.assertEqual(plan['parent_category'], {'category_id': electronics.pk, 'pathstring': 'Electronics'})
+        self.assertEqual(
+            plan['parent_category'],
+            {'category_id': electronics.pk, 'pathstring': 'Electronics', 'structural': True, 'structural_change': None},
+        )
         self.assertEqual(plan['counts']['categories']['exists'], 0)
 
         selected = self.leaves_of('Resistors')
@@ -403,14 +433,107 @@ class StarterCategoriesApplyTest(StarterCategoriesTestCase):
         self.assertEqual(PartCategory.objects.filter(parent=None).count(), 1)
         self.assertEqual(PartCategory.objects.filter(parent=resistors).count(), len(self.leaves_of('Resistors')))
 
-    def test_an_existing_structural_leaf_is_reused_with_a_note(self):
+    def test_an_existing_structural_leaf_is_a_conflict_and_gets_no_links(self):
         diodes = PartCategory.objects.create(name='Diodes', structural=True)
-        PartCategory.objects.create(name='Zener', parent=diodes, structural=True)
+        zener = PartCategory.objects.create(name='Zener', parent=diodes, structural=True)
         (diodes_plan,) = [each for each in self.plan()['families'] if each['name'] == 'Diodes']
         (zener_plan,) = [each for each in diodes_plan['leaves'] if each['name'] == 'Zener']
-        self.assertEqual(zener_plan['status'], 'exists')
-        self.assertEqual(zener_plan['notes'], ['structural in InvenTree, so parts cannot be filed here; left as it is'])
-        self.assertEqual(diodes_plan['notes'], [])
+        self.assertEqual(zener_plan['status'], 'conflict')
+        self.assertEqual(zener_plan['conflict_reason'], 'exists but is structural, so parts cannot be filed in it')
+        self.assertEqual({each['link_status'] for each in zener_plan['templates']}, {'conflict'})
+        self.assertEqual((diodes_plan['notes'], diodes_plan['structural_change']), ([], None))
+
+        answer = self.apply([leaf.path for leaf in self.leaves_of('Diodes')])
+        zener_skips = [each for each in answer['skipped'] if each['name'].startswith('Diodes/Zener')]
+        self.assertEqual(zener_skips[0], {'kind': 'category', 'name': 'Diodes/Zener', 'reason': zener_plan['conflict_reason']})
+        self.assertEqual(len(zener_skips), 1 + len(self.tree.leaves_by_path()['Diodes/Zener'].template_names))
+        self.assertFalse(PartCategoryParameterTemplate.objects.filter(category=zener).exists())
+        zener.refresh_from_db()
+        self.assertTrue(zener.structural)
+        self.assertTrue(PartCategoryParameterTemplate.objects.filter(category__name='Schottky').exists())
+
+
+class StarterCategoriesStructuralTest(StarterCategoriesTestCase):
+    """Parents hold only categories: a non-structural existing family or parent is warned about and changed only by
+    the opt-in, and only while no part sits directly in it."""
+
+    def test_a_non_structural_family_is_left_unchanged_without_the_opt_in(self):
+        resistors = PartCategory.objects.create(name='Resistors', structural=False)
+        answer = self.apply([leaf.path for leaf in self.leaves_of('Resistors')])
+        self.assertEqual(answer['made_structural'], [])
+        resistors.refresh_from_db()
+        self.assertFalse(resistors.structural)
+        self.assertEqual(PartCategory.objects.filter(parent=resistors).count(), len(self.leaves_of('Resistors')))
+
+    def test_the_opt_in_makes_a_family_without_direct_parts_structural(self):
+        resistors = PartCategory.objects.create(name='Resistors', structural=False)
+        answer = self.apply(
+            [leaf.path for leaf in self.leaves_of('Resistors')], make_structural_category_ids=[resistors.pk]
+        )
+        self.assertEqual(answer['made_structural'], [{'category_id': resistors.pk, 'pathstring': 'Resistors'}])
+        self.assertIn('Made 1 structural.', answer['message'])
+        resistors.refresh_from_db()
+        self.assertTrue(resistors.structural)
+        (resistors_plan,) = [each for each in self.plan()['families'] if each['name'] == 'Resistors']
+        self.assertEqual((resistors_plan['notes'], resistors_plan['structural_change']), ([], None))
+
+    def test_the_opt_in_is_refused_while_a_part_sits_directly_in_the_family(self):
+        resistors = PartCategory.objects.create(name='Resistors', structural=False)
+        Part.objects.create(name='R 10k', description='resistor', category=resistors)
+        (resistors_plan,) = [each for each in self.plan()['families'] if each['name'] == 'Resistors']
+        self.assertEqual(resistors_plan['structural_change']['direct_part_count'], 1)
+        self.assertFalse(resistors_plan['structural_change']['can_make_structural'])
+        self.assertIn('1 part sits directly in "Resistors"', resistors_plan['structural_change']['refusal'])
+
+        answer = self.apply(['Resistors/SMD'], make_structural_category_ids=[resistors.pk])
+        self.assertEqual(answer['outcome'], 'applied')
+        self.assertEqual(answer['made_structural'], [])
+        self.assertEqual(answer['skipped'][0]['kind'], 'structural_change')
+        resistors.refresh_from_db()
+        self.assertFalse(resistors.structural)
+        self.assertTrue(PartCategory.objects.filter(name='SMD', parent=resistors).exists())
+
+    def test_a_part_filed_after_the_preview_still_blocks_the_change(self):
+        resistors = PartCategory.objects.create(name='Resistors', structural=False)
+        part = Part.objects.create(name='R 1k', description='r', category=None)
+        self.assertTrue(self.plan()['families'][0]['structural_change']['can_make_structural'])
+        Part.objects.filter(pk=part.pk).update(category=resistors)
+        answer = self.apply(['Resistors/SMD'], make_structural_category_ids=[resistors.pk])
+        self.assertEqual([each['kind'] for each in answer['skipped']], ['structural_change'])
+        resistors.refresh_from_db()
+        self.assertFalse(resistors.structural)
+
+    def test_a_category_outside_the_selection_cannot_be_made_structural(self):
+        resistors = PartCategory.objects.create(name='Resistors', structural=False)
+        unrelated = PartCategory.objects.create(name='Mechanical', structural=False)
+        for ids in ([unrelated.pk], [resistors.pk]):
+            with self.subTest(ids=ids):
+                answer = self.apply(['Capacitors/MLCC'], make_structural_category_ids=ids)
+                self.assertEqual(answer['outcome'], 'selection_invalid')
+                self.assertEqual(answer['ineligible_category_ids'], ids)
+        self.assertEqual(PartCategory.objects.count(), 2)
+        self.assertFalse(PartCategory.objects.filter(structural=True).exists())
+
+    def test_a_non_structural_parent_is_warned_about_and_made_structural_only_by_the_opt_in(self):
+        electronics = PartCategory.objects.create(name='Electronics', structural=False)
+        plan = self.plan(parent_category_id=electronics.pk)
+        self.assertFalse(plan['parent_category']['structural'])
+        self.assertEqual(plan['parent_category']['structural_change']['warning'], 'exists but is not structural')
+        self.apply(['Resistors/SMD'], parent_category_id=electronics.pk)
+        electronics.refresh_from_db()
+        self.assertFalse(electronics.structural)
+
+        answer = self.apply(
+            ['Resistors/SMD'], parent_category_id=electronics.pk, make_structural_category_ids=[electronics.pk]
+        )
+        self.assertEqual(answer['made_structural'], [{'category_id': electronics.pk, 'pathstring': 'Electronics'}])
+        electronics.refresh_from_db()
+        self.assertTrue(electronics.structural)
+        self.assertIsNone(self.plan(parent_category_id=electronics.pk)['parent_category']['structural_change'])
+
+    def test_a_structural_parent_needs_nothing(self):
+        electronics = PartCategory.objects.create(name='Electronics', structural=True)
+        self.assertIsNone(self.plan(parent_category_id=electronics.pk)['parent_category']['structural_change'])
 
 
 class StarterCategoriesReplayTest(StarterCategoriesTestCase):

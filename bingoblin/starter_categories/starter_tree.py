@@ -5,10 +5,11 @@ contains "/"), description, structural flag, an optional flag (the page leaves a
 of the parameter templates linked to it. A template entry has its name, units (an InvenTree unit with no prefix, or ""
 for a text template), description and choices (the allowed values; absent or [] = any value).
 
-The tree has exactly two levels: families, then their leaves. Templates sit on leaves only, because InvenTree 1.7
-copies a parent category's templates to every child category; load_starter_tree refuses a file that puts templates on
-a family, names a template it does not define, lists a leaf before its family, or repeats a path or a template name
-(names compare case-insensitively, as InvenTree's do).
+The tree has exactly two levels: families, then their leaves. Every family (every category with children) is
+structural and every leaf is not, so parts can only be filed in leaves. Templates sit on leaves only, because InvenTree
+1.7 copies a parent category's templates to every child category. starter_tree_from_json refuses a file that breaks
+the structural rule, puts templates on a family, names a template it does not define, lists a leaf before its family,
+or repeats a path or a template name (names compare case-insensitively, as InvenTree's do).
 """
 
 import json
@@ -147,6 +148,10 @@ def starter_tree_from_json(document: object) -> StarterTree:
             raise StarterTreeFileError(f'category "{category.path}" names undefined templates {unknown_template_names}')
         if len({each.lower() for each in category.template_names}) != len(category.template_names):
             raise StarterTreeFileError(f'category "{category.path}" names a template twice')
+        if category.is_family and not category.structural:
+            raise StarterTreeFileError(f'family "{category.path}" must be structural')
+        if not category.is_family and category.structural:
+            raise StarterTreeFileError(f'leaf "{category.path}" must not be structural; parts are filed in leaves')
         if category.is_family:
             if category.template_names:
                 raise StarterTreeFileError(

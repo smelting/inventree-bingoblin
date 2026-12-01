@@ -8,9 +8,15 @@ record and skips it with the reason, along with whatever depends on it (the leav
 of a leaf or template that failed). Any other error propagates and rolls back the whole apply.
 
 A template is created for parts (model type Part), enabled, with the tree's units, description and choices. A family
-or leaf is created with the tree's description and structural flag; a family goes under the chosen parent. Existing
-records are reused as they are; conflicting templates and their links are skipped with the plan's reason. Running the
+is always created structural and a leaf never; a family goes under the chosen parent. Existing records are reused as
+they are; conflicting templates, structural leaves and their links are skipped with the plan's reason. Running the
 same selection again therefore creates nothing.
+
+The one change to an existing record is opt-in: make_structural_category_ids names existing non-structural categories
+the page's "Make structural" tick chose, each of which must be the chosen parent or the existing family of a selected
+leaf (otherwise IneligibleStructuralChange, and nothing is written). Each is set structural first, in its own
+savepoint, through InvenTree's full_clean, which refuses while a part sits directly in it; a refusal is a skip with
+InvenTree's reason and leaves the category as it was.
 
 Permissions (missing_starter_permissions): a superuser, or a staff user who also holds the InvenTree role
 part_category.add. InvenTree's own API lets only staff users create parameter templates, and part_category.add covers
@@ -59,9 +65,18 @@ def missing_starter_permissions(user) -> list[str]:
     return missing
 
 
+class IneligibleStructuralChange(ValueError):
+    """A make-structural id that is not the parent or an existing non-structural family of the selection."""
+
+    def __init__(self, category_ids: list[int]):
+        super().__init__(f'these categories cannot be made structural here: {category_ids}')
+        self.category_ids = category_ids
+
+
 @dataclass(frozen=True)
 class SkippedStarterItem:
-    """kind: category, parameter_template or category_parameter; name is a path, a template name or "path: name"."""
+    """kind: structural_change, category, parameter_template or category_parameter; name is a category path, a
+    template name or "path: name"."""
 
     kind: str
     name: str
@@ -73,6 +88,7 @@ class StarterApplyResult:
     created_categories: list[PartCategory] = field(default_factory=list)
     created_templates: list[ParameterTemplate] = field(default_factory=list)
     created_links: list[PartCategoryParameterTemplate] = field(default_factory=list)
+    made_structural: list[PartCategory] = field(default_factory=list)
     existing_category_count: int = 0
     existing_template_count: int = 0
     existing_link_count: int = 0
@@ -106,13 +122,46 @@ def unknown_leaf_paths(tree: StarterTree, selected_leaf_paths) -> list[str]:
     return sorted({each for each in selected_leaf_paths if each not in known})
 
 
+def eligible_structural_changes(plan: StarterPlan, selected_leaves) -> dict:
+    """Category id -> StructuralChange for the parent and the existing non-structural families of selected leaves."""
+    selected_family_paths = {leaf.family_name for leaf in selected_leaves}
+    changes = {}
+    if plan.parent_structural_change is not None:
+        changes[plan.parent_structural_change.category.pk] = plan.parent_structural_change
+    for path, category_plan in plan.categories.items():
+        if path in selected_family_paths and category_plan.structural_change is not None:
+            changes[category_plan.structural_change.category.pk] = category_plan.structural_change
+    return changes
+
+
+def _apply_structural_changes(changes, result: StarterApplyResult) -> None:
+    for change in changes:
+        category = change.category
+        if not change.allowed:
+            result.skipped.append(SkippedStarterItem('structural_change', category.pathstring, change.refusal))
+            continue
+        category.structural = True
+        changed = _created_in_savepoint(category)
+        if isinstance(changed, str):
+            category.refresh_from_db()
+            result.skipped.append(SkippedStarterItem('structural_change', category.pathstring, changed))
+        else:
+            result.made_structural.append(category)
+
+
 def apply_starter_selection(
-    tree: StarterTree, parent_category: PartCategory | None, selected_leaf_paths
+    tree: StarterTree, parent_category: PartCategory | None, selected_leaf_paths, make_structural_category_ids=()
 ) -> StarterApplyResult:
     """Creates what the selected leaves need and is missing; see the module docstring for order and failures."""
     plan = starter_plan_for(tree, parent_category)
     selected_leaves = selected_leaves_of(tree, selected_leaf_paths)
+    eligible = eligible_structural_changes(plan, selected_leaves)
+    requested_ids = list(dict.fromkeys(make_structural_category_ids))
+    ineligible_ids = [each for each in requested_ids if each not in eligible]
+    if ineligible_ids:
+        raise IneligibleStructuralChange(ineligible_ids)
     result = StarterApplyResult()
+    _apply_structural_changes([eligible[each] for each in requested_ids], result)
     available_templates = _available_templates(plan, selected_leaves, result)
     available_categories = _available_categories(plan, tree, parent_category, selected_leaves, result)
 
@@ -211,8 +260,11 @@ def _existing_or_created_category(
     if category_plan.status == PlanStatus.EXISTS:
         result.existing_category_count += 1
         return category_plan.existing
+    if category_plan.status == PlanStatus.CONFLICT:
+        result.skipped.append(SkippedStarterItem('category', starter.path, category_plan.conflict_reason))
+        return None
     created = _created_in_savepoint(
-        PartCategory(name=starter.name, description=starter.description, parent=parent, structural=starter.structural)
+        PartCategory(name=starter.name, description=starter.description, parent=parent, structural=starter.is_family)
     )
     if isinstance(created, str):
         result.skipped.append(SkippedStarterItem('category', starter.path, created))
@@ -243,6 +295,9 @@ def starter_apply_result_json(result: StarterApplyResult) -> dict:
                 for each in result.created_links
             ],
         },
+        'made_structural': [
+            {'category_id': each.pk, 'pathstring': each.pathstring} for each in result.made_structural
+        ],
         'existing': {
             'categories': result.existing_category_count,
             'parameter_templates': result.existing_template_count,
@@ -257,8 +312,9 @@ def starter_applied_message(result: StarterApplyResult) -> str:
         f'Created {len(result.created_categories)} categories, {len(result.created_templates)} parameter templates '
         f'and {len(result.created_links)} category parameters.'
     )
+    made_structural = f' Made {len(result.made_structural)} structural.' if result.made_structural else ''
     skipped = f' Skipped {len(result.skipped)}.' if result.skipped else ''
-    return created + skipped
+    return created + made_structural + skipped
 
 
 class StarterApplyRecords:
@@ -296,6 +352,7 @@ class StarterApplyRecords:
             'created_category_ids': [each.pk for each in result.created_categories],
             'created_parameter_template_ids': [each.pk for each in result.created_templates],
             'created_category_parameter_ids': [each.pk for each in result.created_links],
+            'made_structural_category_ids': [each.pk for each in result.made_structural],
             'existing': {
                 'categories': result.existing_category_count,
                 'parameter_templates': result.existing_template_count,
@@ -337,6 +394,7 @@ def recorded_starter_apply_result(entry: dict) -> StarterApplyResult:
             'category',
             'template',
         ),
+        made_structural=still_existing(PartCategory, _stored_ids(entry, 'made_structural_category_ids')),
         existing_category_count=_stored_count(existing, 'categories'),
         existing_template_count=_stored_count(existing, 'parameter_templates'),
         existing_link_count=_stored_count(existing, 'category_parameters'),

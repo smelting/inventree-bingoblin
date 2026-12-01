@@ -12,8 +12,13 @@ Matching (never by primary key, since the tree comes from a file):
 A template that exists is reused as it is, whatever its description or choices. It is a conflict, never changed and
 never linked, when it could not work as the starter tree's template: it is disabled, it is a checkbox, its model type
 is set to something other than parts, or its units differ (units that convert 1:1, such as "Ω" and "ohm", agree).
-Every link to a conflicting template is a conflict too, unless that link already exists. Categories are never a
-conflict: an existing one is reused as it is, and a note says when its structural flag differs from the tree's.
+Every link to a conflicting template is a conflict too, unless that link already exists.
+
+Structure: categories with children are structural, leaves are not. An existing leaf that is structural is a conflict
+(parts cannot be filed in it), and so is every link it still lacks, since templates on it would never reach a part. An
+existing family, or the chosen parent, that is not structural is reused with the warning NOT_STRUCTURAL_WARNING; the
+page may offer to make it structural (StructuralChange), which InvenTree allows only while no part sits directly in it
+(PartCategory.clean); the plan says whether it would, and why not.
 """
 
 import math
@@ -43,12 +48,46 @@ class TemplatePlan:
     conflict_reason: str | None = None
 
 
+NOT_STRUCTURAL_WARNING = 'exists but is not structural'
+STRUCTURAL_LEAF_CONFLICT = 'exists but is structural, so parts cannot be filed in it'
+
+
+@dataclass
+class StructuralChange:
+    """Whether an existing non-structural category that should hold only categories could be made structural."""
+
+    category: PartCategory
+    direct_part_count: int
+
+    @property
+    def allowed(self) -> bool:
+        return self.direct_part_count == 0
+
+    @property
+    def refusal(self) -> str | None:
+        if self.allowed:
+            return None
+        parts = 'part sits' if self.direct_part_count == 1 else 'parts sit'
+        return f'{self.direct_part_count} {parts} directly in "{self.category.pathstring}", so InvenTree keeps it non-structural'
+
+
+def structural_change_for(category: PartCategory | None) -> StructuralChange | None:
+    """None when there is nothing to change: no category, or one already structural."""
+    if category is None or category.structural:
+        return None
+    return StructuralChange(category, category.partcount(cascade=False, active=False))
+
+
 @dataclass
 class CategoryPlan:
+    """structural_change is set for an existing family that is not structural."""
+
     starter: StarterCategory
     status: PlanStatus
     existing: PartCategory | None = None
     notes: list[str] = field(default_factory=list)
+    structural_change: StructuralChange | None = None
+    conflict_reason: str | None = None
 
 
 @dataclass
@@ -65,6 +104,7 @@ class StarterPlan:
 
     tree: StarterTree
     parent_category: PartCategory | None
+    parent_structural_change: StructuralChange | None
     categories: dict[str, CategoryPlan]
     templates: dict[str, TemplatePlan]
     links: dict[tuple[str, str], LinkPlan]
@@ -74,6 +114,11 @@ class StarterPlan:
 
     def link_plan(self, leaf_path: str, template_name: str) -> LinkPlan:
         return self.links[(leaf_path, template_name.lower())]
+
+    def structural_changes(self) -> dict[int, StructuralChange]:
+        """Category id -> the change the page may opt into: the parent's and every existing non-structural family's."""
+        changes = [self.parent_structural_change] + [each.structural_change for each in self.categories.values()]
+        return {change.category.pk: change for change in changes if change is not None}
 
 
 def units_agree(existing_units: str, starter_units: str) -> bool:
@@ -133,12 +178,17 @@ def matching_template(candidates: list[ParameterTemplate], name: str) -> Paramet
     return candidates[0] if candidates else None
 
 
-def _category_notes(existing: PartCategory, starter: StarterCategory) -> list[str]:
-    if existing.structural == starter.structural:
-        return []
+def _existing_family_plan(family: StarterCategory, existing: PartCategory) -> CategoryPlan:
+    change = structural_change_for(existing)
+    return CategoryPlan(
+        family, PlanStatus.EXISTS, existing, [NOT_STRUCTURAL_WARNING] if change else [], structural_change=change
+    )
+
+
+def _existing_leaf_plan(leaf: StarterCategory, existing: PartCategory) -> CategoryPlan:
     if existing.structural:
-        return ['structural in InvenTree, so parts cannot be filed here; left as it is']
-    return ['not structural in InvenTree; left as it is']
+        return CategoryPlan(leaf, PlanStatus.CONFLICT, existing, conflict_reason=STRUCTURAL_LEAF_CONFLICT)
+    return CategoryPlan(leaf, PlanStatus.EXISTS, existing)
 
 
 def starter_plan_for(tree: StarterTree, parent_category: PartCategory | None) -> StarterPlan:
@@ -165,9 +215,7 @@ def starter_plan_for(tree: StarterTree, parent_category: PartCategory | None) ->
             categories[family.category.path] = CategoryPlan(family.category, PlanStatus.CREATE)
         else:
             existing_families[family.category.name] = existing_family
-            categories[family.category.path] = CategoryPlan(
-                family.category, PlanStatus.EXISTS, existing_family, _category_notes(existing_family, family.category)
-            )
+            categories[family.category.path] = _existing_family_plan(family.category, existing_family)
 
     leaf_candidates_by_family_id: dict[int, list[PartCategory]] = {}
     for candidate in PartCategory.objects.filter(parent__in=list(existing_families.values())):
@@ -180,7 +228,7 @@ def starter_plan_for(tree: StarterTree, parent_category: PartCategory | None) ->
             categories[leaf.path] = (
                 CategoryPlan(leaf, PlanStatus.CREATE)
                 if existing_leaf is None
-                else CategoryPlan(leaf, PlanStatus.EXISTS, existing_leaf, _category_notes(existing_leaf, leaf))
+                else _existing_leaf_plan(leaf, existing_leaf)
             )
 
     existing_leaf_ids = [plan.existing.pk for plan in categories.values() if plan.existing and not plan.starter.is_family]
@@ -201,13 +249,15 @@ def starter_plan_for(tree: StarterTree, parent_category: PartCategory | None) ->
             )
             if link_exists:
                 status, reason = PlanStatus.EXISTS, None
+            elif leaf_plan.status == PlanStatus.CONFLICT:
+                status, reason = PlanStatus.CONFLICT, f'"{leaf.path}" {leaf_plan.conflict_reason}'
             elif template_plan.status == PlanStatus.CONFLICT:
                 status, reason = PlanStatus.CONFLICT, template_plan.conflict_reason
             else:
                 status, reason = PlanStatus.CREATE, None
             links[(leaf.path, template_name.lower())] = LinkPlan(leaf.path, template_plan.starter.name, status, reason)
 
-    return StarterPlan(tree, parent_category, categories, templates, links)
+    return StarterPlan(tree, parent_category, structural_change_for(parent_category), categories, templates, links)
 
 
 def _status_counts(statuses) -> dict[str, int]:
@@ -231,10 +281,24 @@ def _template_json(template_plan: TemplatePlan) -> dict:
     }
 
 
+def structural_change_json(change: StructuralChange | None) -> dict | None:
+    if change is None:
+        return None
+    return {
+        'warning': NOT_STRUCTURAL_WARNING,
+        'direct_part_count': change.direct_part_count,
+        'can_make_structural': change.allowed,
+        'refusal': change.refusal,
+    }
+
+
 def _category_json(category_plan: CategoryPlan) -> dict:
     existing = category_plan.existing
     starter = category_plan.starter
     return {
+        'existing_structural': existing.structural if existing else None,
+        'structural_change': structural_change_json(category_plan.structural_change),
+        'conflict_reason': category_plan.conflict_reason,
         'path': starter.path,
         'name': starter.name,
         'description': starter.description,
@@ -271,7 +335,12 @@ def starter_plan_json(plan: StarterPlan) -> dict:
     return {
         'tree': {'name': plan.tree.name, 'description': plan.tree.description},
         'parent_category': (
-            {'category_id': plan.parent_category.pk, 'pathstring': plan.parent_category.pathstring}
+            {
+                'category_id': plan.parent_category.pk,
+                'pathstring': plan.parent_category.pathstring,
+                'structural': plan.parent_category.structural,
+                'structural_change': structural_change_json(plan.parent_structural_change),
+            }
             if plan.parent_category
             else None
         ),
