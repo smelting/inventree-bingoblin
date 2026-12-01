@@ -217,8 +217,8 @@ def with_category_parameters_of_part(
     digikey_fallback_for,
     accepted_proposal_template_ids: set[int] | None,
 ) -> PartCheckPlan:
-    """The plan with a row for every template of the part's category the part has no value for: filled by a fill row
-    of the supplier, else proposed (category default, DigiKey for a non-DigiKey label), typed or missing. A proposal is
+    """The plan with a row for every template of the part's category the part has no value for: filled by a ticked
+    fill row of the supplier, else proposed (category default, DigiKey for a non-DigiKey label), typed or missing. A proposal is
     written only while ticked: accepted_proposal_template_ids, None while only showing the plan (all ticked)."""
     if plan.part.category is None:
         return plan
@@ -228,6 +228,7 @@ def with_category_parameters_of_part(
         each.template_id: SupplierFilledValue(each.planned.value, each.planned.digikey_parameter.parameter_text)
         for each in plan.parameters
         if each.status is ParameterCheckStatus.FILL
+        and (accepted_proposal_template_ids is None or each.template_id in accepted_proposal_template_ids)
     }
     category_parameters = category_parameter_plan_for(
         plan.part.category,

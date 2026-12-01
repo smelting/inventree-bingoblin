@@ -21,7 +21,8 @@ Typed values (stored_value_typed_for) are stored as an InvenTree user would type
 - choices or selection list: one allowed value, compared case-insensitively, stored as the template spells it;
 - units: one quantity InvenTree's convert_physical_value reads in the template's units (no "@", "±" or range), stored as
   a number with at most an SI prefix and no unit ("100nF" -> "100n", "0.1 µF" -> "0.1u", "1e-7" in an F template ->
-  "100n"); InvenTree must read the stored text back as the same value;
+  "100n"; a bare number's "K" (in a template not in kelvin) or "µ" is read as the prefix k or u, "4.7K" -> "4.7k"); InvenTree must read the stored
+  text back as the same value;
 - anything else: the trimmed text, at most PARAMETER_DATA_MAXIMUM_LENGTH characters.
 """
 
@@ -56,6 +57,7 @@ FALSE_CHECKBOX_TEXTS = frozenset({'false', 'no', '0', 'off', 'n'})
 ENGINEERING_PREFIX_BY_EXPONENT = {-15: 'f', -12: 'p', -9: 'n', -6: 'u', -3: 'm', 0: '', 3: 'k', 6: 'M', 9: 'G', 12: 'T'}
 TYPED_NUMBER_WITH_PREFIX_PATTERN = re.compile(r'^(?P<number>[+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(?P<prefix>[fpnuµμmkKMGT]?)$')
 MAXIMUM_CATEGORY_PARAMETER_VALUES = 200
+KELVIN_UNIT_SPELLINGS = frozenset({'K', 'kelvin'})
 
 
 class CategoryParameterSource(StrEnum):
@@ -158,14 +160,15 @@ def _same_magnitude(first: float | None, second: float | None) -> bool:
 def _typed_quantity(text: str, units: str) -> StoredValueDecision:
     if '@' in text or '±' in text or RANGE_PATTERN.search(text):
         return _refused(f'Type one value in {units}, without a condition (@), tolerance (±) or range.')
-    magnitude = magnitude_inventree_reads(text, units)
-    if magnitude is None:
-        return _refused(f'"{text}" is not a value InvenTree reads in {units}.')
     number_with_prefix = TYPED_NUMBER_WITH_PREFIX_PATTERN.match(text)
     candidates = []
     if number_with_prefix is not None:
-        prefix = {'µ': 'u', 'μ': 'u', 'K': 'k'}.get(number_with_prefix['prefix'], number_with_prefix['prefix'])
+        prefix_spellings = {'µ': 'u', 'μ': 'u'} if units in KELVIN_UNIT_SPELLINGS else {'µ': 'u', 'μ': 'u', 'K': 'k'}
+        prefix = prefix_spellings.get(number_with_prefix['prefix'], number_with_prefix['prefix'])
         candidates.append(f'{number_with_prefix["number"]}{prefix}')
+    magnitude = magnitude_inventree_reads(candidates[0] if candidates else text, units)
+    if magnitude is None:
+        return _refused(f'"{text}" is not a value InvenTree reads in {units}.')
     quantity = certain_quantity_of(text)
     if quantity is not None:
         try:
