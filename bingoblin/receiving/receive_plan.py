@@ -50,6 +50,9 @@ Part parameters: when the plan creates a part, part_parameters says, per DigiKey
 it fills and with what value, or why it is skipped (receiving/part_parameters.py). An add_stock plan has none: an
 existing part's parameters are never touched.
 
+Existing stock: an add_stock plan carries existing_stock, the part's in-stock stock grouped by location
+(receiving/existing_stock.py), when the user may view stock; a new part, or a user without stock.view, gets null.
+
 Starter category suggestion: a new part whose supplier category has no remembered InvenTree category gets
 starter_category_suggestion when exactly one existing starter-categories leaf lists that supplier category
 (receiving/starter_supplier_names.py). The category resolution stays unresolved: the receive never files the part there
@@ -69,6 +72,7 @@ from ..suppliers.digikey_api.conflict_resolution import AppliedConflictResolutio
 from ..suppliers.digikey_api.products import DigiKeyCategory, DigiKeyProduct, DigiKeyProductVariation
 from ..suppliers.product_photos import ProductPhotoSource, photo_url_is_downloadable, product_photo_source_for
 from ..suppliers.supplier_profiles import profile_of
+from .existing_stock import ExistingStock, existing_stock_json, existing_stock_of_part
 from .identify_label import (
     IdentifyOutcome,
     IdentifyResult,
@@ -143,6 +147,7 @@ class ReceivePlan:
     part_parameters: PartParameterPlan = field(default_factory=PartParameterPlan)
     identity_conflict_resolutions: tuple[AppliedConflictResolution, ...] = ()
     starter_category_suggestion: StarterCategorySuggestion | None = None
+    existing_stock: ExistingStock | None = None
 
     @property
     def proposed_part_name(self) -> str:
@@ -441,9 +446,11 @@ def receive_plan_for(
     remembered_parameter_mappings: RememberedParameterMappings,
     parameter_template_choices: tuple[ParameterTemplateChoice, ...] = (),
     may_write_part_parameters: bool,
+    may_view_stock: bool = False,
 ) -> ReceivePlan | None:
     """None unless the identify outcome is new_part or add_stock_to_existing_part; download_part_photos is the
-    plugin's DOWNLOAD_PART_PHOTOS setting; may_write_part_parameters is whether the user has part.change."""
+    plugin's DOWNLOAD_PART_PHOTOS setting; may_write_part_parameters is whether the user has part.change;
+    may_view_stock is whether the user has stock.view, which an add_stock plan needs to carry existing_stock."""
     if result.outcome not in RECEIVABLE_IDENTIFY_OUTCOMES or result.match is None or result.lookup is None:
         return None
     product = result.lookup.verified_product
@@ -494,6 +501,9 @@ def receive_plan_for(
         part_parameters=part_parameters,
         identity_conflict_resolutions=result.lookup.applied_conflict_resolutions,
         starter_category_suggestion=starter_category_suggestion,
+        existing_stock=existing_stock_of_part(match.chosen_part.part.part_id)
+        if kind is ReceivePlanKind.ADD_STOCK and may_view_stock and match.chosen_part is not None
+        else None,
         part_photo_source=product_photo_source_for(result.label.supplier, product.photo_url)
         if kind is ReceivePlanKind.NEW_PART and download_part_photos
         else None,
@@ -598,6 +608,7 @@ def receive_plan_json(plan: ReceivePlan | None) -> dict | None:
         'blocked_reason': plan.blocked_reason,
         'photo_will_be_added': plan.photo_will_be_added,
         'parameters': [planned_part_parameter_json(each) for each in plan.part_parameters.entries],
+        'existing_stock': existing_stock_json(plan.existing_stock),
     }
 
 

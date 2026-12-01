@@ -112,6 +112,8 @@ DIGIKEY_SUPPLIER_SETTING_KEY = 'DIGIKEY_SUPPLIER_COMPANY'
 TOP_CATEGORY_NAME = 'Capacitors'
 CATEGORY_NAME = 'Ceramic'
 LOCATION_NAME = 'Shelf A'
+EXISTING_STOCK_DRAWER_NAME = 'Drawer 3'
+RECEIVING_BENCH_NAME = 'Receiving bench'
 WIKI_TEMPLATE_UNITS_BY_NAME = {
     'Capacitance': 'F',
     'Voltage Rating': 'V',
@@ -258,7 +260,7 @@ def delete_everything_the_scenes_may_have_written(rest_api) -> None:
         MOUSER_SUPPLIER_NAME,
     )
     rest_api.delete_part_categories_named(TOP_CATEGORY_NAME, CATEGORY_NAME, RESISTOR_CATEGORY_NAME, MOUSER_CATEGORY_NAME)
-    rest_api.delete_stock_locations_named(LOCATION_NAME)
+    rest_api.delete_stock_locations_named(LOCATION_NAME, EXISTING_STOCK_DRAWER_NAME, RECEIVING_BENCH_NAME)
     rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, '')
     rest_api.set_plugin_setting(LCSC_SUPPLIER_SETTING_KEY, '')
     rest_api.set_plugin_setting(MOUSER_SUPPLIER_SETTING_KEY, '')
@@ -611,6 +613,32 @@ def label_digikey_conflict_scenes(receive_page, screenshot_writer) -> None:
     receive_page.wait_for_outcome(1, 'new_part')
     receive_page.scan_input.click()
     save_card_down_to(receive_page, screenshot_writer, 1, 'button[data-receive-submit]', 'label-digikey-conflict-resolved')
+
+
+def existing_stock_hint_scene(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
+    """The capacitor already in stock on Shelf A and in Drawer 3, scanned again while the page's location is the
+    receiving bench: the card's "Already in stock" box with its notice and Receive into buttons. Nothing is received."""
+    rest_api = catalog.rest_api
+    manufacturer = rest_api.companies_named(CAPACITOR_MANUFACTURER_NAME)[0]
+    supplier = rest_api.companies_named(DIGIKEY_SUPPLIER_NAME)[0]
+    part = rest_api.create_part('KEMET 1.5nF 0805 capacitor', ipn='CAP-1N5-0805')
+    manufacturer_part = rest_api.create_manufacturer_part(part['pk'], manufacturer['pk'], CAPACITOR_MANUFACTURER_PART_NUMBER)
+    rest_api.create_supplier_part(part['pk'], supplier['pk'], CAPACITOR_DIGIKEY_PART_NUMBER, manufacturer_part['pk'])
+    drawer = rest_api.create_stock_location(EXISTING_STOCK_DRAWER_NAME)
+    bench = rest_api.create_stock_location(RECEIVING_BENCH_NAME)
+    rest_api.request('POST', '/api/stock/', json={'part': part['pk'], 'quantity': 3650, 'location': catalog.location['pk']})
+    rest_api.request('POST', '/api/stock/', json={'part': part['pk'], 'quantity': 400, 'location': drawer['pk']})
+    receive_page.page.reload()
+    choose_page_location(receive_page, bench)
+    scan(receive_page, CAPACITOR_SCAN)
+    receive_page.wait_for_outcome(1, 'add_stock_to_existing_part')
+    receive_page.scan_card(1).locator('[data-existing-stock]').wait_for(state='visible')
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 1, '[data-existing-stock]', 'receive-existing-stock-hint')
+
+
+def test_take_existing_stock_hint_screenshot(wiki_catalog, wiki_page, screenshot_writer):
+    existing_stock_hint_scene(wiki_page, wiki_catalog, screenshot_writer)
 
 
 def test_take_label_digikey_conflict_screenshots(wiki_catalog, wiki_page, screenshot_writer):

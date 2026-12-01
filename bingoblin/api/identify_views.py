@@ -158,6 +158,7 @@ def receive_plan_for_request(result: IdentifyResult, identify_request: IdentifyR
         remembered_parameter_mappings=RememberedParameterMappings(plugin.SLUG, result.label.supplier),
         parameter_template_choices=identify_request.parameter_template_choices,
         may_write_part_parameters=check_user_role(user, 'part', 'change'),
+        may_view_stock=check_user_role(user, 'stock', 'view'),
     )
 
 

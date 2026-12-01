@@ -184,7 +184,7 @@ More: [Scanner Setup](https://github.com/smelting/inventree-bingoblin/wiki/Scann
 | 1 | Scan page, DigiKey label decoding, scanner setup | Done |
 | 2 | DigiKey API lookup, matching to InvenTree, remembered manufacturers | Done |
 | 3 | Receive: create records and stock atomically, remembered categories, duplicate detection | Done in 0.3.0 |
-| 4 | LCSC labels (done in 0.6.0); Mouser labels | Done in 0.10.0 |
+| 4 | LCSC labels (done in 0.6.0); Mouser labels | Done in 0.12.0 |
 | 5 | Stock check and part check modes on the scan page | Done in 0.5.0 |
 | 6 | Starter categories: a recommended category tree with parameter templates | Done in 0.7.0 |
 | 7 | BinGoblin page with Scan and Settings tabs | Done in 0.8.0 |

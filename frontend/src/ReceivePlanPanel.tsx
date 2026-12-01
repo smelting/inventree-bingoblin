@@ -14,6 +14,7 @@
 import { Alert, Anchor, Badge, Button, Group, Image, Select, Stack, Table, Text, TextInput } from '@mantine/core';
 import React, { useState } from 'react';
 
+import { ExistingStockHint } from './ExistingStockHint.tsx';
 import type { IdentifyResponse } from './identifyEndpoint.ts';
 import { inSupplierWording, useSupplierName } from './supplierWording.ts';
 import type {
@@ -623,6 +624,7 @@ export function ReceivePlanPanel({
   const alreadyReceived = previousReceipts.length > 0;
   const labelQuantity = plan.quantity_from_label;
   const locationId = chosenLocationId(receive.form, pageLocationId);
+  const chosenLocationName = locations?.find((location) => location.location_id === locationId)?.pathstring ?? null;
   return (
     <Stack
       gap='sm'
@@ -666,6 +668,13 @@ export function ReceivePlanPanel({
           afterPick={afterPick}
         />
       )}
+      <ExistingStockHint
+        existingStock={plan.existing_stock}
+        chosenLocationId={locationId}
+        chosenLocationName={chosenLocationName}
+        disabled={formDisabled}
+        receiveInto={(intoLocationId) => actions.changeForm({ locationOverrideId: intoLocationId })}
+      />
       <Group align='start' gap='sm'>
         <TextInput
           label='Quantity'
