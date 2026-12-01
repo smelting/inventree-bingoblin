@@ -115,7 +115,7 @@ function LeafTemplateTable({ leaf }: { leaf: StarterLeafPlan }) {
             <Table.Td c='dimmed' w={60}>
               {unitsLabel(template.units)}
             </Table.Td>
-            <Table.Td w={90}>
+            <Table.Td w={110} ta='right'>
               <StatusBadge status={leafTemplateStatus(template)} reason={template.conflict_reason} />
             </Table.Td>
           </Table.Tr>
@@ -510,7 +510,7 @@ export function StarterCategoriesTab({ context, isActive }: { context: InvenTree
               }}
               data-starter-create='true'
             >
-              Create selected ({summary.categories.create + summary.parameterTemplates.create + summary.categoryParameters.create})
+              Create selected ({summary.selectedLeafCount})
             </Button>
           </Group>
           {parentStructuralChange && plan.parent_category && (

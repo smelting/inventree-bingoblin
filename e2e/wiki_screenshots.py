@@ -10,7 +10,9 @@ dummies; the user is the throwaway test admin. Everything arranged or written is
 
 One scene follows the next, as on a shop floor: receive the capacitor bag (plan, then received card), a garbled scan,
 a stock check of the same bag, a part check after its parameters were aged by hand, a part check of a bag whose part
-does not exist, then the page's other tabs and the plugin's settings in InvenTree's admin center.
+does not exist, then the page's other tabs and the plugin's settings in InvenTree's admin center. The Starter
+categories tab has its own scene on a database without the capacitor catalog: a hand-made non-structural Capacitors
+and a Resistance template in kohm, then the tree created at the top level; what it created is deleted again.
 """
 
 import dataclasses
@@ -420,6 +422,66 @@ def plugin_settings_scene(receive_page, screenshot_writer) -> None:
     tidy_inventree_page(page)
     settings_section = drawer.locator('[class*="Accordion-item"]').filter(has_text='Keep empty category parameters')
     screenshot_writer.save(settings_section, 'plugin-settings')
+
+
+STARTER_EXISTING_FAMILY_NAME = 'Capacitors'
+STARTER_CONFLICTING_TEMPLATE = ('Resistance', 'kohm')
+STARTER_CREATE_TIMEOUT_MS = 60_000
+
+
+@pytest.fixture
+def starter_categories_page(screenshot_writer, inventree_test_data, browser, inventree_server_url, logged_in_storage_state):
+    """A hand-made top-level Capacitors that is not structural and a Resistance template in kohm; afterwards every
+    template and top-level category that was not there before is deleted, categories with their children."""
+    rest_api = inventree_test_data
+    delete_everything_the_scenes_may_have_written(rest_api)
+    template_ids_before = {each['pk'] for each in rest_api.request('GET', '/api/parameter/template/')}
+    top_level_category_ids_before = {
+        each['pk'] for each in rest_api.request('GET', '/api/part/category/', params={'top_level': True})
+    }
+    rest_api.create('/api/part/category/', {'name': STARTER_EXISTING_FAMILY_NAME, 'description': 'Capacitors'})
+    rest_api.create_part_parameter_template(*STARTER_CONFLICTING_TEMPLATE)
+    context = browser.new_context(
+        storage_state=logged_in_storage_state, viewport=VIEWPORT, device_scale_factor=DEVICE_SCALE_FACTOR
+    )
+    driver = ReceivePageDriver.open(context.new_page(), inventree_server_url)
+    yield driver
+    context.close()
+    for category in rest_api.request('GET', '/api/part/category/', params={'top_level': True}):
+        if category['pk'] not in top_level_category_ids_before:
+            rest_api.delete_object(f'/api/part/category/{category["pk"]}/')
+    for template in rest_api.request('GET', '/api/parameter/template/'):
+        if template['pk'] not in template_ids_before:
+            rest_api.delete_object(f'/api/parameter/template/{template["pk"]}/')
+
+
+def starter_categories_scenes(receive_page, screenshot_writer) -> None:
+    page = receive_page.page
+    receive_page.open_tab('Starter categories', tab_focuses_an_input=False)
+    page.locator('[data-starter-family="Resistors"]').wait_for()
+    page.locator('[data-starter-leaf-expand="Resistors/SMD"]').click()
+    page.locator('[data-starter-leaf-templates="Resistors/SMD"]').wait_for()
+    save_viewport_from_the_top(page, screenshot_writer, 'starter-categories-tab')
+
+    page.locator('[data-starter-make-structural]').first.check()
+    page.locator('[data-starter-create]').click()
+    confirm = page.locator('[data-starter-confirm]')
+    confirm.wait_for()
+    tidy_inventree_page(page)
+    screenshot_writer.save(confirm, 'starter-categories-confirm')
+
+    confirm.locator('[data-starter-confirm-create]').click()
+    result = page.locator('[data-starter-result="applied"]')
+    result.wait_for(timeout=STARTER_CREATE_TIMEOUT_MS)
+    page.wait_for_function(
+        '() => document.querySelector(\'[data-starter-leaf="Resistors/Through-Hole"] [data-starter-status]\')'
+        '.dataset.starterStatus === "conflict"'
+    )
+    save_viewport_down_to(page, page.locator('[data-starter-family]').nth(1), screenshot_writer, 'starter-categories-result')
+
+
+def test_take_starter_categories_screenshots(starter_categories_page, screenshot_writer):
+    starter_categories_scenes(starter_categories_page, screenshot_writer)
 
 
 def test_take_wiki_screenshots(wiki_catalog, wiki_page, screenshot_writer, stock_history_tab_shown):
