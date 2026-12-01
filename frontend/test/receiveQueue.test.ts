@@ -12,6 +12,8 @@ import {
   currentReceiveResponse,
   oldestAttemptAwaitingReceive,
   previousReceiptsToConfirm,
+  UNTOUCHED_RECEIVE_FORM,
+  attemptsWithCategoryPicked,
   receiveOfAttempt,
 } from '../src/receiveQueue.ts';
 import {
@@ -97,7 +99,23 @@ describe('queueing a receive', () => {
   it('keeps form edits while editing, across the card folding (the state is not the component)', () => {
     let attempts = attemptsWithReceiveFormChanged(lookedUpScans([1]), 1, { quantityText: '40' });
     attempts = attemptsWithReceiveFormChanged(attempts, 1, { locationOverrideId: 12 });
-    assert.deepEqual(receiveOf(attempts, 1).form, { quantityText: '40', locationOverrideId: 12, pickedCategoryId: null });
+    assert.deepEqual(receiveOf(attempts, 1).form, {
+      ...UNTOUCHED_RECEIVE_FORM,
+      quantityText: '40',
+      locationOverrideId: 12,
+    });
+  });
+
+  it('a category pick identifies the bag again with it, so the card asks for that category\'s templates', () => {
+    let attempts = attemptsWithCategoryPicked(lookedUpScans([1]), 1, 7);
+    assert.equal(receiveOf(attempts, 1).form.pickedCategoryId, 7);
+    assert.equal(attemptOf(attempts, 1).lookup?.status, 'queued');
+    assert.equal(attemptOf(attempts, 1).lookup?.answersToSend.part_category_id, 7);
+    attempts = attemptsWithLookupStarted(attempts, 1, 2);
+    attempts = attemptsWithLookupAnswered(attempts, 1, 2, identifyResponseWithPlan());
+    assert.equal(attemptOf(attempts, 1).lookup?.settledAnswers.part_category_id, 7);
+    const samePickAgain = attemptsWithCategoryPicked(attempts, 1, 7);
+    assert.equal(attemptOf(samePickAgain, 1).lookup?.status, 'settled');
   });
 
   it('runs oldest queued first', () => {

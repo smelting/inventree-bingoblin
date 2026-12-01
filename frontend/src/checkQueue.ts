@@ -13,10 +13,23 @@
  * the label quantity with one click). A parameter row is ticked as the server says (fill and reformat ticked,
  * different not) until the user changes it; the photo likewise (add ticked, replace not).
  *
+ * Category parameters (categoryParameterForm.ts): every template of the part's category the part has no value for is
+ * filled by a ticked fill row, a kept proposal, a typed value, or left empty once the user ticks "leave the rest empty";
+ * Apply waits while one is blank. The server's plan counts every fill row as ticked, so the card re-derives which
+ * templates a fill row covers from the current ticks (categoryParametersAsTicked).
+ *
  * Idempotency as for Receive: a request that failed without an answer may have been written anyway, so the next click
  * reuses its check id and the server answers with what was written; once any answer arrived the next click is a new
  * submission with a new id.
  */
+import {
+  type CategoryParameterInputs,
+  type CategoryParameterPlan,
+  type CategoryParameterRow,
+  categoryParameterRequestFields,
+  categoryParametersBlockerText,
+  keptProposalTemplateIds,
+} from './categoryParameterForm.ts';
 import { answersWithoutRejectedChoices, identifyRequestBody } from './identifyAnswers.ts';
 import type {
   CheckPlan,
@@ -24,6 +37,7 @@ import type {
   CheckResponse,
   ParameterCheck,
   ParameterSelection,
+  PartCheckPlan,
   PartPhotoCheck,
   StockCheckCandidate,
   StockCheckPlan,
@@ -32,12 +46,17 @@ import { type ScanAttempt, attemptsWithLookupRequeued } from './scanQueue.ts';
 
 export type ScanCheckStatus = 'editing' | 'queued' | 'checking' | 'done';
 
-/** stockItemId null: the plan's suggestion. parameterTicks and photoTicked hold only what the user changed. */
+/**
+ * stockItemId null: the plan's suggestion. parameterTicks, photoTicked and categoryParameterTexts hold only what the
+ * user changed.
+ */
 export type CheckForm = {
   stockItemId: number | null;
   countText: string;
   parameterTicks: Record<number, boolean>;
   photoTicked: boolean | null;
+  categoryParameterTexts: Record<number, string>;
+  leaveMissingParametersEmpty: boolean;
 };
 
 export type ScanCheck = {
@@ -51,7 +70,14 @@ export type ScanCheck = {
   requestErrorMessage: string | null;
 };
 
-export const UNTOUCHED_CHECK_FORM: CheckForm = { stockItemId: null, countText: '', parameterTicks: {}, photoTicked: null };
+export const UNTOUCHED_CHECK_FORM: CheckForm = {
+  stockItemId: null,
+  countText: '',
+  parameterTicks: {},
+  photoTicked: null,
+  categoryParameterTexts: {},
+  leaveMissingParametersEmpty: false,
+};
 
 export const NOTHING_CHECKED_YET: ScanCheck = {
   status: 'editing',
@@ -128,6 +154,39 @@ export function tickedParameterSelections(rows: readonly ParameterCheck[], form:
     }));
 }
 
+export function checkCategoryParameterInputsOf(form: CheckForm): CategoryParameterInputs {
+  return { texts: form.categoryParameterTexts, leaveMissingEmpty: form.leaveMissingParametersEmpty };
+}
+
+function rowFilledByFillRow(row: CategoryParameterRow, fillRow: ParameterCheck): CategoryParameterRow {
+  return { ...row, source: 'supplier', value: fillRow.value, proposed_value: null, proposed_source: null, error: null };
+}
+
+function rowNoLongerFilledByFillRow(row: CategoryParameterRow): CategoryParameterRow {
+  return { ...row, source: 'missing', value: null };
+}
+
+/**
+ * The part check's category parameters as the current ticks leave them: a template whose fill row is ticked is the
+ * supplier's, one whose fill row the user unticked must be filled another way. Null when the part has no category.
+ */
+export function categoryParametersAsTicked(partPlan: PartCheckPlan, form: CheckForm): CategoryParameterPlan | null {
+  const categoryParameters = partPlan.category_parameters ?? null;
+  if (!categoryParameters) return null;
+  const fillRowByTemplateId = new Map(
+    partPlan.parameters
+      .filter((row) => row.status === 'fill' && parameterRowIsWritable(row))
+      .map((row) => [row.template!.parameter_template_id, row] as const),
+  );
+  const rows = categoryParameters.rows.map((row) => {
+    const fillRow = fillRowByTemplateId.get(row.template.parameter_template_id);
+    if (!fillRow) return row;
+    if (parameterRowIsTicked(fillRow, form)) return row.source === 'supplier' ? row : rowFilledByFillRow(row, fillRow);
+    return row.source === 'supplier' ? rowNoLongerFilledByFillRow(row) : row;
+  });
+  return { ...categoryParameters, rows };
+}
+
 /** body is what Apply sends (without check_id); when null, reason says what is missing (null while nothing to say). */
 export type CheckDecision = { body: CheckRequestBody | null; reason: string | null };
 
@@ -163,10 +222,27 @@ export function checkDecision(attempt: ScanAttempt): CheckDecision {
   }
   const partPlan = plan.part_check;
   if (!partPlan) return refused(null);
-  const parameterSelections = tickedParameterSelections(partPlan.parameters, form);
+  const categoryParameters = categoryParametersAsTicked(partPlan, form);
+  const categoryInputs = checkCategoryParameterInputsOf(form);
+  const parameterSelections = [
+    ...tickedParameterSelections(partPlan.parameters, form),
+    ...keptProposalTemplateIds(categoryParameters, categoryInputs).map((parameterTemplateId) => ({
+      parameter_template_id: parameterTemplateId,
+      expected_current_value: null,
+    })),
+  ];
+  const categoryFields = categoryParameterRequestFields(categoryParameters, categoryInputs);
+  const typedCategoryValues = categoryFields.category_parameter_values.filter((each) => each.value.trim() !== '');
   const photoAction = photoIsTicked(partPlan.photo, form) ? (partPlan.photo.status as 'add' | 'replace') : null;
-  if (parameterSelections.length === 0 && photoAction === null) return refused('Nothing is ticked, so nothing would change.');
-  return { body: { ...common, parameter_selections: parameterSelections, photo_action: photoAction }, reason: null };
+  const categoryBlocker = categoryParametersBlockerText(categoryParameters, categoryInputs);
+  if (categoryBlocker) return refused(categoryBlocker);
+  if (parameterSelections.length === 0 && photoAction === null && typedCategoryValues.length === 0) {
+    return refused('Nothing is ticked, so nothing would change.');
+  }
+  return {
+    body: { ...common, parameter_selections: parameterSelections, photo_action: photoAction, ...categoryFields },
+    reason: null,
+  };
 }
 
 function withCheckUpdated(

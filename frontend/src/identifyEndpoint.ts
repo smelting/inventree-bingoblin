@@ -285,6 +285,11 @@ export type IdentifyAnswers = {
   digikey_variant_product_number?: string;
   /** One pick per unmatched DigiKey parameter of a new part: a template to fill, or null to skip it always. */
   parameter_template_choices?: ParameterTemplateChoice[];
+  /**
+   * Not an answer to a question but the category the card's new part goes to, sent so the plan lists that category's
+   * parameter templates; kept whatever is answered later.
+   */
+  part_category_id?: number;
 };
 
 export type ParameterTemplateChoice = { digikey_parameter_id: number; parameter_template_id: number | null };

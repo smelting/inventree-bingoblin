@@ -14,6 +14,7 @@
 import { Alert, Anchor, Badge, Button, Group, Image, Select, Stack, Table, Text, TextInput } from '@mantine/core';
 import React, { useState } from 'react';
 
+import { CategoryParametersSection } from './CategoryParametersSection.tsx';
 import type { IdentifyResponse } from './identifyEndpoint.ts';
 import { inSupplierWording, useSupplierName } from './supplierWording.ts';
 import type {
@@ -26,6 +27,8 @@ import type {
 } from './receiveEndpoint.ts';
 import {
   type PickerListings,
+  categoryParameterInputsOf,
+  categoryParametersOfChosenCategory,
   chosenCategoryId,
   chosenCategoryIsTheEarlierChoice,
   chosenLocationId,
@@ -623,6 +626,7 @@ export function ReceivePlanPanel({
   const alreadyReceived = previousReceipts.length > 0;
   const labelQuantity = plan.quantity_from_label;
   const locationId = chosenLocationId(receive.form, pageLocationId);
+  const categoryParameters = categoryParametersOfChosenCategory(receive.form, plan);
   return (
     <Stack
       gap='sm'
@@ -664,6 +668,21 @@ export function ReceivePlanPanel({
           disabled={formDisabled}
           actions={actions}
           afterPick={afterPick}
+        />
+      )}
+      {categoryParameters && (
+        <CategoryParametersSection
+          plan={categoryParameters}
+          inputs={categoryParameterInputsOf(receive.form)}
+          disabled={formDisabled}
+          supplierName={supplierName}
+          actions={{
+            typeValue: (parameterTemplateId, text) =>
+              actions.changeForm({
+                categoryParameterTexts: { ...receive.form.categoryParameterTexts, [parameterTemplateId]: text },
+              }),
+            leaveMissingEmpty: (leave) => actions.changeForm({ leaveMissingParametersEmpty: leave }),
+          }}
         />
       )}
       <Group align='start' gap='sm'>

@@ -19,6 +19,7 @@ import type {
   InvenTreeSupplierPart,
   RecordedConflictResolution,
 } from './identifyEndpoint.ts';
+import type { CategoryParameterError, CategoryParameterPlan, CategoryParameterValue } from './categoryParameterForm.ts';
 import { supplierQueryOf } from './supplierWording.ts';
 
 export const RECEIVE_ENDPOINT = '/plugin/bingoblin/receive/';
@@ -185,15 +186,21 @@ export type ReceivePlan = {
   photo_will_be_added: boolean;
   /** new_part only (else []): every DigiKey parameter, in DigiKey's order, and what it will fill. */
   parameters: ReceivePlanParameter[];
+  /**
+   * new_part with a category picked (part_category_id) or remembered, while the user may change parts: every template
+   * of that category and its source (categoryParameterForm.ts); null otherwise.
+   */
+  category_parameters?: CategoryParameterPlan | null;
 };
 
 export type ReceiveRequestBody = IdentifyRequestBody & {
   stock_location_id: number;
-  part_category_id?: number;
   quantity: number;
   receive_duplicate_anyway: boolean;
   expected_receive_plan_kind: ReceivePlanKind;
   receive_id?: string;
+  category_parameter_values?: CategoryParameterValue[];
+  leave_missing_parameters_empty?: boolean;
 };
 
 export type ReceiveOutcome =
@@ -201,6 +208,8 @@ export type ReceiveOutcome =
   | 'not_receivable'
   | 'variant_choice_needed'
   | 'category_needed'
+  | 'category_parameters_missing'
+  | 'category_parameter_values_invalid'
   | 'location_invalid'
   | 'quantity_invalid'
   | 'duplicate_receipt'
@@ -231,6 +240,8 @@ export type ReceiveResponse = {
   missing_permissions?: string[];
   /** received: the label-versus-DigiKey overrides recorded with the stock item. */
   identity_conflict_resolutions?: RecordedConflictResolution[];
+  /** category_parameters_missing / category_parameter_values_invalid: one row per template that stops the receive. */
+  category_parameter_errors?: CategoryParameterError[];
 };
 
 export type PartCategoriesResponse = { categories: PartCategoryListing[] };

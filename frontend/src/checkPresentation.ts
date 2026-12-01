@@ -89,6 +89,8 @@ export const CHECK_PRESENTATION_BY_OUTCOME: Record<CheckOutcome, CheckOutcomePre
   stock_item_invalid: { color: 'yellow', title: 'Pick the stock item again' },
   quantity_invalid: { color: 'yellow', title: 'Check the count' },
   permission_denied: { color: 'red', title: 'Permission needed' },
+  category_parameters_missing: { color: 'yellow', title: 'Fill in the missing parameters, or tick "leave the rest empty"' },
+  category_parameter_values_invalid: { color: 'yellow', title: 'A parameter value was refused' },
   check_failed: { color: 'red', title: 'Check failed, nothing written' },
 };
 

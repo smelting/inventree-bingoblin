@@ -8,7 +8,15 @@
  * blocks until the user picks it (which re-identifies the scan). A plan the server blocked (blocked_reason) cannot be
  * received at all. The body is the identify request the card's response came from, plus the plan kind the card showed,
  * so the server re-runs exactly that identification and refuses when it no longer leads to the same kind of receive.
+ * A new part's category parameter templates must each be filled or the user must tick "leave the rest empty"
+ * (categoryParameterForm.ts); while the plan's templates are those of another category than the chosen one (the card
+ * is being looked up again for the new pick), Receive waits.
  */
+import {
+  type CategoryParameterInputs,
+  categoryParameterRequestFields,
+  categoryParametersBlockerText,
+} from './categoryParameterForm.ts';
 import { DEFAULT_SUPPLIER_NAME } from './supplierWording.ts';
 import { identifyRequestBody } from './identifyAnswers.ts';
 import type { IdentifyAnswers } from './identifyEndpoint.ts';
@@ -67,7 +75,9 @@ export type ReceiveBlockerCode =
   | 'category_missing'
   | 'category_suggestion_unconfirmed'
   | 'category_structural'
-  | 'quantity_invalid';
+  | 'quantity_invalid'
+  | 'category_parameters_loading'
+  | 'category_parameters_missing';
 
 export type ReceiveBlocker = { code: ReceiveBlockerCode; text: string };
 
@@ -76,6 +86,17 @@ export type PickerListings = {
   locationsById: ReadonlyMap<number, StockLocation> | null;
   categoriesById: ReadonlyMap<number, PartCategory> | null;
 };
+
+export function categoryParameterInputsOf(form: ReceiveForm): CategoryParameterInputs {
+  return { texts: form.categoryParameterTexts, leaveMissingEmpty: form.leaveMissingParametersEmpty };
+}
+
+/** The plan's category parameters while they are those of the category the card will send; null otherwise. */
+export function categoryParametersOfChosenCategory(form: ReceiveForm, plan: ReceivePlan) {
+  const categoryParameters = plan.category_parameters ?? null;
+  if (!categoryParameters || !planNeedsCategory(plan)) return null;
+  return categoryParameters.category.category_id === chosenCategoryId(form, plan) ? categoryParameters : null;
+}
 
 export type ReceiveFormInputs = {
   plan: ReceivePlan;
@@ -116,6 +137,17 @@ export function receiveBlockers({
       blockers.push({ code: 'category_missing', text: 'Pick an InvenTree category for the new part.' });
     } else if (listings.categoriesById?.get(categoryId)?.structural) {
       blockers.push({ code: 'category_structural', text: 'The chosen category is structural; pick another.' });
+    } else if (plan.category_parameters && !categoryParametersOfChosenCategory(form, plan)) {
+      blockers.push({
+        code: 'category_parameters_loading',
+        text: 'Loading the parameter templates of the chosen category.',
+      });
+    } else {
+      const missingText = categoryParametersBlockerText(
+        categoryParametersOfChosenCategory(form, plan),
+        categoryParameterInputsOf(form),
+      );
+      if (missingText) blockers.push({ code: 'category_parameters_missing', text: missingText });
     }
   }
   if (parseReceiveQuantity(quantityTextShown(form, plan)) === null) {
@@ -148,7 +180,13 @@ export function receiveDecision(
     receive_duplicate_anyway: receiveDuplicateAnyway,
     expected_receive_plan_kind: plan.kind,
   };
-  if (planNeedsCategory(plan)) body.part_category_id = chosenCategoryId(form, plan)!;
+  if (planNeedsCategory(plan)) {
+    body.part_category_id = chosenCategoryId(form, plan)!;
+    const categoryParameters = categoryParametersOfChosenCategory(form, plan);
+    if (categoryParameters) {
+      Object.assign(body, categoryParameterRequestFields(categoryParameters, categoryParameterInputsOf(form)));
+    }
+  }
   return { blockers: [], body };
 }
 
