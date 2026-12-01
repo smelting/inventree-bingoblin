@@ -19,7 +19,9 @@ from bingoblin.starter_categories.starter_apply import STARTER_APPLIES_METADATA_
 from bingoblin.starter_categories.starter_plan import units_agree
 from bingoblin.starter_categories.starter_tree import (
     ELECTRONICS_STARTER_TREE_FILE,
+    SUPPLIER_KEYS,
     StarterTreeFileError,
+    comparable_supplier_name,
     electronics_starter_tree,
     starter_tree_from_json,
 )
@@ -125,6 +127,73 @@ class StarterTreeFileTest(InvenTreeTestCase):
         for case, document in broken_documents.items():
             with self.subTest(case=case), self.assertRaises(StarterTreeFileError):
                 starter_tree_from_json(document)
+
+    def test_a_file_with_ambiguous_or_misplaced_supplier_names_is_refused(self):
+        resistance = {'name': 'Resistance', 'units': 'ohm', 'description': ''}
+        tolerance = {'name': 'Tolerance', 'units': '', 'description': ''}
+        leaf_family = [{'path': 'Resistors', 'structural': True}, {'path': 'Resistors/SMD', 'templates': ['Resistance']}]
+        broken_documents = {
+            'alias equal to another template name': {'name': 'T', 'categories': leaf_family, 'templates': [
+                {**resistance, 'aliases': {'lcsc': ['tolerance']}}, tolerance,
+            ]},
+            'alias shared by two templates': {'name': 'T', 'categories': leaf_family, 'templates': [
+                {**resistance, 'aliases': {'mouser': ['R']}}, {**tolerance, 'aliases': {'mouser': [' r ']}},
+            ]},
+            'unknown supplier alias': {'name': 'T', 'categories': leaf_family, 'templates': [
+                {**resistance, 'aliases': {'farnell': ['R']}},
+            ]},
+            'aliases not a list': {'name': 'T', 'categories': leaf_family, 'templates': [
+                {**resistance, 'aliases': {'lcsc': 'R'}},
+            ]},
+            'supplier categories on a family': {'name': 'T', 'templates': [resistance], 'categories': [
+                {'path': 'Resistors', 'structural': True, 'supplier_categories': {'lcsc': ['Resistors']}},
+                {'path': 'Resistors/SMD', 'templates': ['Resistance']},
+            ]},
+            'unknown supplier category key': {'name': 'T', 'templates': [resistance], 'categories': [
+                {'path': 'Resistors', 'structural': True},
+                {'path': 'Resistors/SMD', 'templates': ['Resistance'], 'supplier_categories': {'tme': ['SMD']}},
+            ]},
+        }
+        for case, document in broken_documents.items():
+            with self.subTest(case=case), self.assertRaises(StarterTreeFileError):
+                starter_tree_from_json(document)
+
+    def test_the_same_alias_for_two_suppliers_is_allowed(self):
+        tree = starter_tree_from_json({'name': 'T', 'categories': [
+            {'path': 'Resistors', 'structural': True}, {'path': 'Resistors/SMD', 'templates': ['Resistance']},
+        ], 'templates': [{'name': 'Resistance', 'units': 'ohm', 'description': '', 'aliases': {
+            'lcsc': ['R'], 'mouser': ['R'],
+        }}]})
+        self.assertEqual(tree.template_for_supplier_alias('mouser', ' r ').name, 'Resistance')
+        self.assertIsNone(tree.template_for_supplier_alias('digikey', 'R'))
+
+    def test_no_shipped_alias_collides_with_a_name_or_another_alias_of_the_same_supplier(self):
+        names = {comparable_supplier_name(template.name) for template in self.tree.templates}
+        for supplier in SUPPLIER_KEYS:
+            seen = {}
+            for template in self.tree.templates:
+                for alias in template.aliases_for(supplier):
+                    comparable = comparable_supplier_name(alias)
+                    with self.subTest(supplier=supplier, alias=alias):
+                        self.assertNotIn(comparable, names)
+                        self.assertNotIn(comparable, seen)
+                    seen[comparable] = template.name
+
+    def test_the_shipped_supplier_names_cover_the_common_suppliers(self):
+        self.assertEqual(set(self.tree.supplier_name_sources), set(SUPPLIER_KEYS))
+        self.assertEqual(self.tree.template_for_supplier_alias('lcsc', 'Pd - Power Dissipation').name, 'Power - Max')
+        self.assertEqual(
+            [leaf.path for leaf in self.tree.leaves_listing_supplier_category('digikey', 'chip resistor - surface mount')],
+            ['Resistors/SMD'],
+        )
+        self.assertEqual(
+            [leaf.path for leaf in self.tree.leaves_listing_supplier_category('lcsc', 'Single Diodes')],
+            ['Diodes/Rectifier', 'Diodes/Schottky'],
+        )
+        for supplier in SUPPLIER_KEYS:
+            leaves_listing = [leaf for leaf in self.tree.leaves_by_path().values() if leaf.supplier_categories_for(supplier)]
+            with self.subTest(supplier=supplier):
+                self.assertGreaterEqual(len(leaves_listing), 40)
 
 
 class UnitsAgreementTest(InvenTreeTestCase):

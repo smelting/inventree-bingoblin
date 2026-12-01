@@ -9,7 +9,7 @@ All endpoints are under `/plugin/bingoblin/`, need a signed-in user, and return 
 | GET | `starter-categories/plan/` | Say, for every category, parameter template and category parameter of the tree, whether a Create would make it, reuse it or skip it. Writes nothing. |
 | POST | `starter-categories/apply/` | Create what the selected leaves need and is missing. |
 
-The tree ships with the plugin in `bingoblin/starter_categories/electronics.json`: 17 families, 74 leaves and 173 parameter templates. The JSON examples below were produced by the backend code in the test environment. The database held a non-structural category `Electronics` (id 1), a non-structural `Electronics/Capacitors` (id 2), and a template `Resistance` with units `kohm`. Lists are shortened.
+The tree ships with the plugin in `bingoblin/starter_categories/electronics.json`: 17 families, 74 leaves and 174 parameter templates. The JSON examples below were produced by the backend code in the test environment. The database held a non-structural category `Electronics` (id 1), a non-structural `Electronics/Capacitors` (id 2), and a template `Resistance` with units `kohm`. Lists are shortened.
 
 ## The rules
 
@@ -46,6 +46,16 @@ An existing family, or the chosen parent, that is not structural is reused with 
 - **When it is allowed:** InvenTree 1.7 lets a category become structural only while no part sits directly in it. This is `PartCategory.clean`, which the apply runs through `full_clean`.
 - **How to opt in:** the page offers a **Make structural** tick, unticked by default. Only the ids in `make_structural_category_ids` are changed.
 - **When it is refused:** a category with parts directly in it is reported (`refusal`) and left as it is.
+
+### Supplier names in the tree file
+
+The tree file also holds each supplier's own names, keyed `digikey`, `lcsc` and `mouser`. The plan and apply endpoints do not return them; the receive uses them (docs/api/receive.md).
+
+- A **template's `aliases`** are the names a supplier gives the same parameter where it differs from the template name, for example LCSC's `Pd - Power Dissipation` for `Power - Max`. A DigiKey parameter whose name is a DigiKey alias fills the template, but only when the user already has an enabled template with that name. A receive never creates a template. A name match and the user's pick win over an alias, and an alias wins over a remembered mapping.
+- No alias may equal a template name, or another template's alias, for the same supplier, compared trimmed and case-insensitively. A file that breaks this is refused.
+- A **leaf's `supplier_categories`** are the supplier categories its parts are filed under. When a new part's DigiKey category has no remembered InvenTree category, and exactly one existing, non-structural InvenTree category is a leaf listing it, the card preselects that category as a suggestion. The part is filed there only once the user confirms it. Families carry no supplier categories.
+- `supplier_name_sources` says where each supplier's names come from.
+- LCSC names are data only until the LCSC receive uses them. Mouser names are data only.
 
 ## 1. `GET starter-categories/plan/`
 

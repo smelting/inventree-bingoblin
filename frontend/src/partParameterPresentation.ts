@@ -1,9 +1,9 @@
 /**
  * The parameter lines of a new-part card. Before Receive: the DigiKey parameters that will fill an InvenTree parameter
  * (shown first), then the ones that will not, each with its reason and, when it has a DigiKey ParameterId and was not
- * matched by name, a template picker. The picker shows the plan's current resolution: the template it was chosen or
- * remembered for, "skip always", or "not mapped". Picking "not mapped" drops this card's pick, so the parameter falls
- * back to its remembered mapping when it has one. A filled value is shown as InvenTree will display it: the stored
+ * matched by name, a template picker. The picker shows the plan's current resolution: the template it was chosen,
+ * matched by starter alias or remembered for, "skip always", or "not mapped". Picking "not mapped" drops this card's
+ * pick, so the parameter falls back to its starter alias or remembered mapping when it has one. A filled value is shown as InvenTree will display it: the stored
  * text followed by the template's units ("1500p F"). After Receive: how many parameters were filled and skipped, and
  * which empty category parameters were left out. Pure, so the grouping, picker options and wording are unit tested.
  */
@@ -40,7 +40,9 @@ export function parameterPickerValue(parameter: ReceivePlanParameter): string {
   if (parameter.resolution === 'chosen_skip' || parameter.resolution === 'remembered_skip') {
     return SKIP_ALWAYS_PICKER_VALUE;
   }
-  if ((parameter.resolution === 'chosen' || parameter.resolution === 'remembered') && parameter.template) {
+  const resolvedToTemplate =
+    parameter.resolution === 'chosen' || parameter.resolution === 'starter_alias' || parameter.resolution === 'remembered';
+  if (resolvedToTemplate && parameter.template) {
     return String(parameter.template.parameter_template_id);
   }
   return NOT_MAPPED_PICKER_VALUE;
@@ -88,6 +90,8 @@ export function plannedParameterResolutionNote(parameter: ReceivePlanParameter):
     case 'chosen':
     case 'chosen_skip':
       return 'your pick, remembered when received';
+    case 'starter_alias':
+      return 'matched by starter alias';
     case 'remembered':
     case 'remembered_skip':
       return `mapped earlier${remembered?.chosen_by_username ? ` by ${remembered.chosen_by_username}` : ''}`;

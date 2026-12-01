@@ -10,6 +10,7 @@ import {
   quantityTextShown,
   receiveBlockers,
   receiveDecision,
+  starterCategorySuggestionAwaitingConfirmation,
 } from '../src/receiveForm.ts';
 import { type ReceiveForm, UNTOUCHED_RECEIVE_FORM } from '../src/receiveQueue.ts';
 import {
@@ -119,6 +120,42 @@ describe('the new part category', () => {
       category: { ...receivePlan().category, resolution: 'remembered', category: PASSIVES_CATEGORY },
     });
     assert.deepEqual(blockerCodes(structuralRemembered, UNTOUCHED_RECEIVE_FORM, 11), ['category_missing']);
+  });
+
+  it('is only suggested by starter categories until the user confirms the suggestion as their pick', () => {
+    const plan = receivePlan({
+      category: {
+        ...receivePlan().category,
+        starter_suggestion: { category: RESISTORS_CATEGORY, starter_leaf_path: 'Resistors/SMD' },
+      },
+    });
+    assert.equal(starterCategorySuggestionAwaitingConfirmation(UNTOUCHED_RECEIVE_FORM, plan), RESISTORS_CATEGORY);
+    assert.deepEqual(blockerCodes(plan, UNTOUCHED_RECEIVE_FORM, 11), ['category_suggestion_unconfirmed']);
+    const unconfirmed = receiveDecision({ plan, form: UNTOUCHED_RECEIVE_FORM, pageLocationId: 11, listings: LISTINGS }, { barcode: 'X' }, {}, false);
+    assert.equal(unconfirmed.body, null);
+    const confirmed: ReceiveForm = { ...UNTOUCHED_RECEIVE_FORM, pickedCategoryId: RESISTORS_CATEGORY.category_id };
+    assert.equal(starterCategorySuggestionAwaitingConfirmation(confirmed, plan), null);
+    const decision = receiveDecision({ plan, form: confirmed, pageLocationId: 11, listings: LISTINGS }, { barcode: 'X' }, {}, false);
+    assert.equal(decision.body?.part_category_id, RESISTORS_CATEGORY.category_id);
+  });
+
+  it('is never suggested structural, nor over a remembered choice', () => {
+    const structuralSuggestion = receivePlan({
+      category: {
+        ...receivePlan().category,
+        starter_suggestion: { category: PASSIVES_CATEGORY, starter_leaf_path: 'Passives' },
+      },
+    });
+    assert.equal(starterCategorySuggestionAwaitingConfirmation(UNTOUCHED_RECEIVE_FORM, structuralSuggestion), null);
+    assert.deepEqual(blockerCodes(structuralSuggestion, UNTOUCHED_RECEIVE_FORM, 11), ['category_missing']);
+    const remembered = rememberedResistorsPlan();
+    const rememberedWithSuggestion = receivePlan({
+      category: {
+        ...remembered.category,
+        starter_suggestion: { category: PASSIVES_CATEGORY, starter_leaf_path: 'Passives' },
+      },
+    });
+    assert.equal(starterCategorySuggestionAwaitingConfirmation(UNTOUCHED_RECEIVE_FORM, rememberedWithSuggestion), null);
   });
 
   it('is neither needed nor sent when adding stock', () => {

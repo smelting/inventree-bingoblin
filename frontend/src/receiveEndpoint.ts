@@ -71,7 +71,14 @@ export type ReceivePlanCategory = {
   category: PartCategory | null;
   remembered_choice: RememberedCategoryChoice | null;
   digikey_category: DigiKeyCategory | null;
+  starter_suggestion?: StarterCategorySuggestion | null;
 };
+
+/**
+ * The one existing starter-categories leaf that lists the DigiKey category, offered when nothing is remembered for it.
+ * Only a preselection: the part is filed there when the user confirms it as their pick.
+ */
+export type StarterCategorySuggestion = { category: PartCategory; starter_leaf_path: string };
 
 export type ReceivePlanVariantOption = { digikey_product_number: string; package_type_name: string | null };
 
@@ -106,6 +113,7 @@ export type ParameterResolution =
   | 'name_match'
   | 'chosen'
   | 'chosen_skip'
+  | 'starter_alias'
   | 'remembered'
   | 'remembered_skip'
   | 'unmatched';

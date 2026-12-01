@@ -4,11 +4,13 @@ Which template: only existing templates that are enabled and offered for parts (
 none is ever created. First rule that applies, per DigiKey parameter:
 1. name_match: a template whose name equals DigiKey's ParameterText, case-insensitive and trimmed.
 2. chosen / chosen_skip: the user's pick in this request's parameter_template_choices (a template, or null = skip).
-3. remembered / remembered_skip: the mapping remembered for DigiKey's ParameterId (remembered_parameter_mappings.py).
-4. unmatched: nothing; the card offers a template picker.
+3. starter_alias: DigiKey's ParameterText is one of the starter tree's DigiKey aliases of a template the user has
+   (starter_supplier_names.py), e.g. "Current - Saturation" fills "Current - Saturation (Isat)".
+4. remembered / remembered_skip: the mapping remembered for DigiKey's ParameterId (remembered_parameter_mappings.py).
+5. unmatched: nothing; the card offers a template picker.
 A pick for a parameter that matches by name, that DigiKey did not send, or of a template that is not offered is
 ignored and reported in rejected_choices. A template is filled once: exact name matches claim their template first,
-then picks and mappings in DigiKey's order; a later parameter for a claimed template is skipped and says which one won.
+then picks, starter aliases and mappings in DigiKey's order; a later parameter for a claimed template is skipped and says which one won.
 
 Which value (stored_value_for_template; anything uncertain is skipped with a reason, never guessed):
 - "-", "", "Not Applicable", "N/A" are skipped for every template.
@@ -61,6 +63,7 @@ from .remembered_parameter_mappings import (
     parameter_template_json,
     part_parameter_templates,
 )
+from .starter_supplier_names import STARTER_SUPPLIER_DIGIKEY, starter_alias_template_for
 
 PARAMETER_TEMPLATE_CHOICES_ANSWER = 'parameter_template_choices'
 PARAMETER_DATA_MAXIMUM_LENGTH = 500
@@ -111,6 +114,7 @@ class ParameterResolution(StrEnum):
     NAME_MATCH = 'name_match'
     CHOSEN = 'chosen'
     CHOSEN_SKIP = 'chosen_skip'
+    STARTER_ALIAS = 'starter_alias'
     REMEMBERED = 'remembered'
     REMEMBERED_SKIP = 'remembered_skip'
     UNMATCHED = 'unmatched'
@@ -377,6 +381,9 @@ def _resolved_template(
     if parameter.parameter_id in accepted_choices:
         template = accepted_choices[parameter.parameter_id]
         return (ParameterResolution.CHOSEN if template else ParameterResolution.CHOSEN_SKIP), template, None
+    alias_matched = starter_alias_template_for(STARTER_SUPPLIER_DIGIKEY, parameter.parameter_text, templates_by_name)
+    if alias_matched is not None:
+        return ParameterResolution.STARTER_ALIAS, alias_matched, None
     mapping = remembered.get(parameter.parameter_id)
     if mapping is not None:
         resolution = ParameterResolution.REMEMBERED_SKIP if mapping.skips else ParameterResolution.REMEMBERED
@@ -417,6 +424,7 @@ def part_parameter_plan_for(
         if each.parameter_id is not None
         and each.parameter_id not in name_matched_ids
         and each.parameter_id not in accepted_choices
+        and starter_alias_template_for(STARTER_SUPPLIER_DIGIKEY, each.parameter_text, templates_by_name) is None
     }
     remembered = remembered_mappings.usable_mappings_for(unresolved_ids) if unresolved_ids else {}
 

@@ -35,6 +35,11 @@ host on the supplier's allowlist). The receive downloads it after its transactio
 Part parameters: when the plan creates a part, part_parameters says, per DigiKey parameter, which InvenTree template
 it fills and with what value, or why it is skipped (receiving/part_parameters.py). An add_stock plan has none: an
 existing part's parameters are never touched.
+
+Starter category suggestion: a new part whose DigiKey category has no remembered InvenTree category gets
+starter_category_suggestion when exactly one existing starter-categories leaf lists that DigiKey category
+(receiving/starter_supplier_names.py). The category resolution stays unresolved: the receive never files the part there
+unless the user sends that category as their pick.
 """
 
 from dataclasses import dataclass, field
@@ -69,6 +74,7 @@ from .part_parameters import (
     planned_part_parameter_json,
 )
 from .remembered_categories import RememberedCategoryChoices, category_json
+from .starter_supplier_names import STARTER_SUPPLIER_DIGIKEY, StarterCategorySuggestion, starter_category_suggestion_for
 from .remembered_parameter_mappings import RememberedParameterMappings
 
 RECEIPT_METADATA_KEY = 'bingoblin'
@@ -121,6 +127,7 @@ class ReceivePlan:
     part_photo_source: ProductPhotoSource | None = None
     part_parameters: PartParameterPlan = field(default_factory=PartParameterPlan)
     identity_conflict_resolutions: tuple[AppliedConflictResolution, ...] = ()
+    starter_category_suggestion: StarterCategorySuggestion | None = None
 
     @property
     def proposed_part_name(self) -> str:
@@ -360,6 +367,11 @@ def receive_plan_for(
         remembered_category, remembered_entry = _remembered_category(remembered_categories, digikey_category)
     else:
         remembered_category, remembered_entry = None, None
+    starter_category_suggestion = (
+        starter_category_suggestion_for(STARTER_SUPPLIER_DIGIKEY, digikey_category.name)
+        if kind is ReceivePlanKind.NEW_PART and remembered_category is None and digikey_category is not None
+        else None
+    )
     receipt_key = receipt_key_for_label(result.label)
     part_parameters = (
         part_parameter_plan_for(
@@ -393,6 +405,7 @@ def receive_plan_for(
         rejected_choices=supplier_part.rejected_choices + part_parameters.rejected_choices,
         part_parameters=part_parameters,
         identity_conflict_resolutions=result.lookup.applied_conflict_resolutions,
+        starter_category_suggestion=starter_category_suggestion,
         part_photo_source=product_photo_source_for(result.label.supplier, product.photo_url)
         if kind is ReceivePlanKind.NEW_PART and download_part_photos
         else None,
@@ -443,6 +456,12 @@ def _category_section_json(plan: ReceivePlan) -> dict:
         'category': category_json(plan.remembered_category) if plan.remembered_category else None,
         'remembered_choice': plan.remembered_category_entry,
         'digikey_category': digikey_category,
+        'starter_suggestion': {
+            'category': category_json(suggestion.category),
+            'starter_leaf_path': suggestion.starter_leaf_path,
+        }
+        if (suggestion := plan.starter_category_suggestion) is not None
+        else None,
     }
 
 
