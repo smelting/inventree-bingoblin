@@ -6,7 +6,8 @@
  * unticked. Categories with children are structural: an existing family or chosen parent that is not comes with a
  * "Make structural" tick, unticked by default and offered only for a family of the selection or the parent; an existing
  * leaf that is structural is a conflict and gets no links. The summary before Create counts exactly what the server would do with the same plan; the server plans
- * again anyway, so a change in between only changes the result, never breaks it.
+ * again anyway, so a change in between only changes the result, never breaks it. A leaf that already exists (a tree
+ * applied from an older BinGoblin) only gains the templates a newer tree added: its row and the summary name them.
  */
 import type { PartCategoryListing } from './receiveEndpoint.ts';
 
@@ -127,6 +128,7 @@ export type StarterSelectionSummary = {
   parameterTemplates: StarterStatusCounts;
   categoryParameters: StarterStatusCounts;
   conflicts: { templateName: string; reason: string; leafCount: number }[];
+  existingLeafAdditions: { path: string; templateNames: string[] }[];
 };
 
 export function starterPlanEndpoint(parentCategoryId: number | null): string {
@@ -178,6 +180,12 @@ export function leafTemplateStatus(template: StarterLeafTemplate): StarterStatus
   return template.link_status;
 }
 
+/** The templates an existing leaf would gain: a newer tree's additions to a leaf applied before. [] for a new leaf. */
+export function templatesAddedToExistingLeaf(leaf: StarterLeafPlan): string[] {
+  if (leaf.status !== 'exists') return [];
+  return leaf.templates.filter((template) => template.link_status === 'create').map((template) => template.name);
+}
+
 /** A leaf's badge: conflict when any of its links is one, else new when it or any link is still to create. */
 export function leafStatus(leaf: StarterLeafPlan): StarterStatus {
   if (leaf.status === 'conflict') return 'conflict';
@@ -215,6 +223,7 @@ export function selectionSummary(plan: StarterPlanResponse, selected: ReadonlySe
     parameterTemplates: emptyCounts(),
     categoryParameters: emptyCounts(),
     conflicts: [],
+    existingLeafAdditions: [],
   };
   const templateStatusByLowercaseName = new Map<string, StarterStatus>();
   const conflictsByLowercaseName = new Map<string, StarterSelectionSummary['conflicts'][number]>();
@@ -225,6 +234,8 @@ export function selectionSummary(plan: StarterPlanResponse, selected: ReadonlySe
     for (const leaf of selectedLeaves) {
       summary.selectedLeafCount += 1;
       summary.categories[leaf.status] += 1;
+      const added = templatesAddedToExistingLeaf(leaf);
+      if (added.length > 0) summary.existingLeafAdditions.push({ path: leaf.path, templateNames: added });
       for (const template of leaf.templates) {
         templateStatusByLowercaseName.set(template.name.toLowerCase(), template.template_status);
         summary.categoryParameters[template.link_status] += 1;

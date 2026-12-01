@@ -6,7 +6,9 @@ none is ever created. First rule that applies, per DigiKey parameter:
 2. chosen / chosen_skip: the user's pick in this request's parameter_template_choices (a template, or null = skip).
 3. starter_alias: the parameter's name is one of the starter tree's aliases for the label's supplier of a template the
    user has (starter_supplier_names.py), e.g. DigiKey's "Current - Saturation" fills "Current - Saturation (Isat)",
-   LCSC's "Pd - Power Dissipation" fills "Power - Max".
+   LCSC's "Pd - Power Dissipation" fills "Power - Max". An alias scoped to supplier categories counts only for a part in
+   one of them (supplier_category_name), e.g. LCSC's "Resistance @ 25℃" fills "Resistance" for an NTC thermistor but
+   not for a resettable fuse.
 4. remembered / remembered_skip: the mapping remembered for DigiKey's ParameterId (remembered_parameter_mappings.py).
 5. unmatched: nothing; the card offers a template picker.
 A pick for a parameter that matches by name, that DigiKey did not send, or of a template that is not offered is
@@ -387,6 +389,7 @@ def _resolved_template(
     accepted_choices: dict[int, ParameterTemplate | None],
     remembered: dict,
     starter_supplier_key: str,
+    supplier_category_name: str | None,
 ) -> tuple[ParameterResolution, ParameterTemplate | None, dict | None]:
     name_matched = templates_by_name.get(_comparable_name(parameter.parameter_text))
     if name_matched is not None:
@@ -394,7 +397,9 @@ def _resolved_template(
     if parameter.parameter_id in accepted_choices:
         template = accepted_choices[parameter.parameter_id]
         return (ParameterResolution.CHOSEN if template else ParameterResolution.CHOSEN_SKIP), template, None
-    alias_matched = starter_alias_template_for(starter_supplier_key, parameter.parameter_text, templates_by_name)
+    alias_matched = starter_alias_template_for(
+        starter_supplier_key, parameter.parameter_text, templates_by_name, supplier_category_name
+    )
     if alias_matched is not None:
         return ParameterResolution.STARTER_ALIAS, alias_matched, None
     mapping = remembered.get(parameter.parameter_id)
@@ -420,9 +425,11 @@ def part_parameter_plan_for(
     remembered_mappings: RememberedParameterMappings,
     *,
     may_write_part_parameters: bool,
+    supplier_category_name: str | None = None,
 ) -> PartParameterPlan:
-    """One entry per supplier parameter, in the supplier's order (the supplier is remembered_mappings'). Reading never
-    writes, except that remembered mappings of templates that are gone, disabled or no longer for parts are dropped."""
+    """One entry per supplier parameter, in the supplier's order (the supplier is remembered_mappings'); the part's
+    supplier category name decides which scoped starter aliases count. Reading never writes, except that remembered
+    mappings of templates that are gone, disabled or no longer for parts are dropped."""
     supplier_name = remembered_mappings.supplier.value
     starter_supplier_key = profile_of(remembered_mappings.supplier).starter_supplier_key
     offered_templates = part_parameter_templates().in_bulk()
@@ -441,12 +448,20 @@ def part_parameter_plan_for(
         if each.parameter_id is not None
         and each.parameter_id not in name_matched_ids
         and each.parameter_id not in accepted_choices
-        and starter_alias_template_for(starter_supplier_key, each.parameter_text, templates_by_name) is None
+        and starter_alias_template_for(
+            starter_supplier_key, each.parameter_text, templates_by_name, supplier_category_name
+        )
+        is None
     }
     remembered = remembered_mappings.usable_mappings_for(unresolved_ids) if unresolved_ids else {}
 
     resolved = [
-        (parameter, *_resolved_template(parameter, templates_by_name, accepted_choices, remembered, starter_supplier_key))
+        (
+            parameter,
+            *_resolved_template(
+                parameter, templates_by_name, accepted_choices, remembered, starter_supplier_key, supplier_category_name
+            ),
+        )
         for parameter in product_parameters
     ]
     claim_order = sorted(

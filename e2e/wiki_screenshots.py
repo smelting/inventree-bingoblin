@@ -14,7 +14,8 @@ capacitor bag (plan, then received card), a garbled scan, a stock check of the s
 does not exist, an LCSC bag (received, then a label whose MPN LCSC does not confirm), then the page's other tabs and
 the plugin's settings in InvenTree's admin center. The Starter categories tab has its own scene on a database without
 the capacitor catalog: a hand-made non-structural Capacitors and a Resistance template in kohm, then the tree created
-at the top level; what it created is deleted again.
+at the top level, then Resistors / Thermistors as an older tree left it, showing what a newer tree adds; what it
+created is deleted again.
 
 LCSC is the recorded fake too (e2e/fake_lcsc_api.py, answering the recorded C17168); its photo host is answered in the
 browser with a drawing of a chip resistor. The LCSC label's sales order and pick batch are the dummies of SITE_LCSC.
@@ -542,6 +543,8 @@ def plugin_settings_scene(receive_page, screenshot_writer) -> None:
 STARTER_EXISTING_FAMILY_NAME = 'Capacitors'
 STARTER_CONFLICTING_TEMPLATE = ('Resistance', 'kohm')
 STARTER_CREATE_TIMEOUT_MS = 60_000
+STARTER_UPDATED_LEAF_PATH = 'Resistors/Thermistors'
+STARTER_COMMON_TEMPLATE_NAMES = ('Package / Case', 'Mounting Type', 'Operating Temperature')
 
 
 @pytest.fixture
@@ -595,8 +598,57 @@ def starter_categories_scenes(receive_page, screenshot_writer) -> None:
     save_viewport_down_to(page, page.locator('[data-starter-family]').nth(1), screenshot_writer, 'starter-categories-result')
 
 
-def test_take_starter_categories_screenshots(starter_categories_page, screenshot_writer):
+def create_starter_leaf(page, leaf_path: str) -> None:
+    page.locator(f'[data-starter-leaf-checkbox="{leaf_path}"]').check()
+    page.locator('[data-starter-create]').click()
+    confirm = page.locator('[data-starter-confirm]')
+    confirm.wait_for()
+    confirm.locator('[data-starter-confirm-create]').click()
+    page.locator('[data-starter-result="applied"]').wait_for(timeout=STARTER_CREATE_TIMEOUT_MS)
+
+
+def starter_update_scenes(receive_page, rest_api, screenshot_writer) -> None:
+    """A newer tree meeting Resistors / Thermistors made by an older one: the leaf, created with only the common three
+    linked, as 0.11.0 shipped it, shows the templates a Create would add, and the confirm step names them. The kohm
+    Resistance of the first scenes is put back to ohm first, so the new links are plain additions, not conflicts."""
+    page = receive_page.page
+    resistance = next(
+        each for each in rest_api.request('GET', '/api/parameter/template/') if each['name'] == STARTER_CONFLICTING_TEMPLATE[0]
+    )
+    rest_api.request('PATCH', f'/api/parameter/template/{resistance["pk"]}/', json={'units': 'ohm'})
+    page.reload()
+    receive_page.open_tab('Starter categories', tab_focuses_an_input=False)
+    page.locator('[data-starter-family="Resistors"]').wait_for()
+    create_starter_leaf(page, STARTER_UPDATED_LEAF_PATH)
+    thermistors = next(
+        each
+        for each in rest_api.request('GET', '/api/part/category/', params={'name': STARTER_UPDATED_LEAF_PATH.split('/')[1]})
+        if each['pathstring'].endswith(STARTER_UPDATED_LEAF_PATH)
+    )
+    templates_by_id = {each['pk']: each['name'] for each in rest_api.request('GET', '/api/parameter/template/')}
+    for link in rest_api.request('GET', '/api/part/category/parameters/', params={'category': thermistors['pk']}):
+        if templates_by_id[link['template']] not in STARTER_COMMON_TEMPLATE_NAMES:
+            rest_api.delete_object(f'/api/part/category/parameters/{link["pk"]}/')
+
+    page.reload()
+    receive_page.open_tab('Starter categories', tab_focuses_an_input=False)
+    page.locator(f'[data-starter-leaf-additions="{STARTER_UPDATED_LEAF_PATH}"]').wait_for()
+    page.locator(f'[data-starter-leaf-checkbox="{STARTER_UPDATED_LEAF_PATH}"]').check()
+    page.locator(f'[data-starter-leaf-expand="{STARTER_UPDATED_LEAF_PATH}"]').click()
+    page.locator(f'[data-starter-leaf-templates="{STARTER_UPDATED_LEAF_PATH}"]').wait_for()
+    tidy_inventree_page(page)
+    screenshot_writer.save(page.locator('[data-starter-family="Resistors"]'), 'starter-categories-update')
+
+    page.locator('[data-starter-create]').click()
+    confirm = page.locator('[data-starter-confirm]')
+    confirm.locator('[data-starter-existing-additions]').wait_for()
+    tidy_inventree_page(page)
+    screenshot_writer.save(confirm, 'starter-categories-update-confirm')
+
+
+def test_take_starter_categories_screenshots(starter_categories_page, inventree_test_data, screenshot_writer):
     starter_categories_scenes(starter_categories_page, screenshot_writer)
+    starter_update_scenes(starter_categories_page, inventree_test_data, screenshot_writer)
 
 
 def label_digikey_conflict_scenes(receive_page, screenshot_writer) -> None:

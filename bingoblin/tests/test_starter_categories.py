@@ -2,6 +2,8 @@
 InvenTree rows."""
 
 import json
+from pathlib import Path
+from unittest import mock
 
 from django.contrib.auth.models import Group, User
 from django.contrib.contenttypes.models import ContentType
@@ -30,6 +32,7 @@ from bingoblin.tests.test_plugin_integration import PLUGIN_SLUG, BinGoblinPlugin
 UNITS_ALLOWED_ON_STARTER_TEMPLATES = {'', 'ohm', 'F', 'H', 'V', 'A', 'W', 'Hz'}
 MAXIMUM_QUERIES_PER_CREATED_RECORD = 12
 APPLY_ID = '5f1c7e2a-8b3d-4c9e-a1f0-2d4b6c8e0a1b'
+STARTER_TREE_0_11_0_FILE = Path(__file__).parent / 'starter_trees' / 'electronics_0_11_0.json'
 ANOTHER_APPLY_ID = '6a2d8f3b-9c4e-4daf-b2a1-3e5c7d9f1b2c'
 
 
@@ -166,6 +169,95 @@ class StarterTreeFileTest(InvenTreeTestCase):
         }}]})
         self.assertEqual(tree.template_for_supplier_alias('mouser', ' r ').name, 'Resistance')
         self.assertIsNone(tree.template_for_supplier_alias('digikey', 'R'))
+
+    def test_a_scoped_alias_applies_only_in_its_supplier_categories_and_beats_a_global_one(self):
+        tree = starter_tree_from_json({'name': 'T', 'categories': [
+            {'path': 'Resistors', 'structural': True},
+            {'path': 'Resistors/SMD', 'templates': ['Power (Watts)'], 'supplier_categories': {'lcsc': ['Chip Resistor']}},
+            {'path': 'Resistors/Thermistors', 'templates': ['Resistance', 'Power - Max'], 'supplier_categories': {
+                'lcsc': ['NTC Thermistors'],
+            }},
+        ], 'templates': [
+            {'name': 'Resistance', 'units': 'ohm', 'aliases': {'lcsc': [
+                {'name': 'Resistance @ 25℃', 'supplier_categories': ['NTC Thermistors']},
+            ]}},
+            {'name': 'Power (Watts)', 'units': 'W', 'aliases': {'lcsc': ['Power(Watts)']}},
+            {'name': 'Power - Max', 'units': 'W', 'aliases': {'lcsc': [
+                {'name': 'Power(Watts)', 'supplier_categories': ['NTC Thermistors']},
+            ]}},
+        ]})
+        alias = tree.template_for_supplier_alias
+        self.assertEqual(alias('lcsc', 'resistance @ 25℃', ' ntc thermistors ').name, 'Resistance')
+        self.assertIsNone(alias('lcsc', 'Resistance @ 25℃', 'PTC Resettable Fuses'))
+        self.assertIsNone(alias('lcsc', 'Resistance @ 25℃'))
+        self.assertIsNone(alias('digikey', 'Resistance @ 25℃', 'NTC Thermistors'))
+        self.assertEqual(alias('lcsc', 'Power(Watts)', 'NTC Thermistors').name, 'Power - Max')
+        self.assertEqual(alias('lcsc', 'Power(Watts)', 'Chip Resistor').name, 'Power (Watts)')
+        self.assertEqual(alias('lcsc', 'Power(Watts)', None).name, 'Power (Watts)')
+
+    def test_a_file_with_an_ambiguous_or_malformed_scoped_alias_is_refused(self):
+        categories = [
+            {'path': 'Resistors', 'structural': True},
+            {'path': 'Resistors/Thermistors', 'templates': ['Resistance', 'Tolerance'], 'supplier_categories': {
+                'lcsc': ['NTC Thermistors', 'PTC Thermistors'],
+            }},
+        ]
+
+        def document_with(resistance_aliases, tolerance_aliases=()):
+            return {'name': 'T', 'categories': categories, 'templates': [
+                {'name': 'Resistance', 'units': 'ohm', 'aliases': {'lcsc': list(resistance_aliases)}},
+                {'name': 'Tolerance', 'units': '', 'aliases': {'lcsc': list(tolerance_aliases)}},
+            ]}
+
+        broken_documents = {
+            'scoped alias equal to a template name': document_with(
+                [{'name': 'tolerance', 'supplier_categories': ['NTC Thermistors']}]
+            ),
+            'one name for two templates in a shared category': document_with(
+                [{'name': 'R25', 'supplier_categories': ['NTC Thermistors', 'PTC Thermistors']}],
+                [{'name': 'r25', 'supplier_categories': ['PTC Thermistors']}],
+            ),
+            'category no leaf lists': document_with([{'name': 'R25', 'supplier_categories': ['NTC Thermistor']}]),
+            'no categories': document_with([{'name': 'R25', 'supplier_categories': []}]),
+            'an unknown key': document_with([{'name': 'R25', 'supplier_categories': ['NTC Thermistors'], 'mpn': 'x'}]),
+            'an empty global alias': document_with(['  ']),
+            'a number': document_with([25]),
+        }
+        for case, document in broken_documents.items():
+            with self.subTest(case=case), self.assertRaises(StarterTreeFileError):
+                starter_tree_from_json(document)
+
+        tree = starter_tree_from_json(document_with(
+            [{'name': 'R25', 'supplier_categories': ['NTC Thermistors']}],
+            [{'name': 'R25', 'supplier_categories': ['PTC Thermistors']}],
+        ))
+        self.assertEqual(tree.template_for_supplier_alias('lcsc', 'R25', 'NTC Thermistors').name, 'Resistance')
+        self.assertEqual(tree.template_for_supplier_alias('lcsc', 'R25', 'PTC Thermistors').name, 'Tolerance')
+
+    def test_the_tree_only_adds_to_0_11_0_so_reapplying_never_renames_or_conflicts(self):
+        old_tree = starter_tree_from_json(json.loads(STARTER_TREE_0_11_0_FILE.read_text(encoding='utf-8')))
+        new_leaves = self.tree.leaves_by_path()
+        for old_leaf in old_tree.leaves:
+            with self.subTest(leaf=old_leaf.path):
+                self.assertIn(old_leaf.path, new_leaves)
+                new_names = {name.lower() for name in new_leaves[old_leaf.path].template_names}
+                self.assertLessEqual({name.lower() for name in old_leaf.template_names}, new_names)
+        for old_template in old_tree.templates:
+            with self.subTest(template=old_template.name):
+                new_template = self.tree.template_named(old_template.name)
+                self.assertEqual((new_template.name, new_template.units), (old_template.name, old_template.units))
+                for supplier in SUPPLIER_KEYS:
+                    self.assertLessEqual(set(old_template.aliases_for(supplier)), set(new_template.aliases_for(supplier)))
+
+    def test_every_leaf_has_parameters_to_pick_a_part_by(self):
+        for leaf in self.tree.leaves:
+            with self.subTest(leaf=leaf.path):
+                generic = {'package / case', 'mounting type', 'operating temperature'}
+                self.assertGreaterEqual(len({name.lower() for name in leaf.template_names} - generic), 3)
+        thermistors = self.tree.leaves_by_path()['Resistors/Thermistors']
+        self.assertEqual(thermistors.template_names[:2], ('Resistance', 'Tolerance'))
+        self.assertIn('B25/50', thermistors.template_names)
+        self.assertIn('Power - Max', thermistors.template_names)
 
     def test_no_shipped_alias_collides_with_a_name_or_another_alias_of_the_same_supplier(self):
         names = {comparable_supplier_name(template.name) for template in self.tree.templates}
@@ -399,6 +491,44 @@ class StarterCategoriesApplyTest(StarterCategoriesTestCase):
         self.assertIsNone(resistance.model_type)
         self.assertEqual(PartCategoryParameterTemplate.objects.get(category=mlcc, template=capacitance).default_value, '100n')
         self.assertEqual(PartCategory.objects.filter(name__iexact='MLCC').count(), 1)
+
+    def test_reapplying_after_the_0_11_0_tree_creates_only_the_additions(self):
+        old_tree = starter_tree_from_json(json.loads(STARTER_TREE_0_11_0_FILE.read_text(encoding='utf-8')))
+        with mock.patch('bingoblin.api.starter_category_views.electronics_starter_tree', return_value=old_tree):
+            self.apply(selected_leaf_paths=[leaf.path for leaf in old_tree.leaves], apply_id=APPLY_ID)
+        templates_before = {each.pk: (each.name, each.units, each.description) for each in ParameterTemplate.objects.all()}
+        links_before = set(PartCategoryParameterTemplate.objects.values_list('pk', 'category_id', 'template_id'))
+        categories_before = PartCategory.objects.count()
+
+        old_template_names = {each.name.lower() for each in old_tree.templates}
+        old_links = {(leaf.path, name.lower()) for leaf in old_tree.leaves for name in leaf.template_names}
+        new_links = {(leaf.path, name.lower()) for leaf in self.tree.leaves for name in leaf.template_names}
+        expected_new_templates = {each.name for each in self.tree.templates if each.name.lower() not in old_template_names}
+
+        plan = self.plan()
+        self.assertEqual(plan['counts']['categories'], {'create': 0, 'exists': categories_before, 'conflict': 0})
+        self.assertEqual(plan['counts']['parameter_templates']['create'], len(expected_new_templates))
+        self.assertEqual(plan['counts']['parameter_templates']['conflict'], 0)
+        self.assertEqual(plan['counts']['category_parameters']['create'], len(new_links - old_links))
+        (resistors,) = [each for each in plan['families'] if each['name'] == 'Resistors']
+        (thermistors,) = [each for each in resistors['leaves'] if each['name'] == 'Thermistors']
+        self.assertEqual(thermistors['status'], 'exists')
+        link_statuses = {each['name']: each['link_status'] for each in thermistors['templates']}
+        self.assertEqual((link_statuses['Resistance'], link_statuses['Package / Case']), ('create', 'exists'))
+
+        answer = self.apply(apply_id=ANOTHER_APPLY_ID)
+        self.assertEqual(answer['skipped'], [])
+        self.assertEqual(answer['created']['categories'], [])
+        self.assertEqual({each['name'] for each in answer['created']['parameter_templates']}, expected_new_templates)
+        created_links = {
+            (each['category_pathstring'], each['template_name'].lower()) for each in answer['created']['category_parameters']
+        }
+        self.assertEqual(created_links, new_links - old_links)
+        self.assertEqual(PartCategory.objects.count(), categories_before)
+        for pk, (name, units, description) in templates_before.items():
+            template = ParameterTemplate.objects.get(pk=pk)
+            self.assertEqual((template.name, template.units, template.description), (name, units, description))
+        self.assertLessEqual(links_before, set(PartCategoryParameterTemplate.objects.values_list('pk', 'category_id', 'template_id')))
 
     def test_a_units_conflict_is_reported_skipped_and_left_unchanged(self):
         resistance = ParameterTemplate.objects.create(name='Resistance', units='kohm', description='mine')

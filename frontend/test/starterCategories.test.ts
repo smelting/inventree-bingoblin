@@ -21,6 +21,7 @@ import {
   starterApplyRequestBody,
   starterPlanEndpoint,
   starterStatusLabel,
+  templatesAddedToExistingLeaf,
   withFamilyToggled,
   withLeafToggled,
 } from '../src/starterCategories.ts';
@@ -132,6 +133,18 @@ describe('the summary before Create', () => {
     assert.deepEqual(summary.parameterTemplates, { create: 3, exists: 0, conflict: 0 });
     assert.deepEqual(summary.categoryParameters, { create: 4, exists: 0, conflict: 0 });
     assert.deepEqual(summary.conflicts, []);
+    assert.deepEqual(summary.existingLeafAdditions, []);
+  });
+
+  it('names the templates a newer tree adds to a leaf that already exists', () => {
+    const existingLink = template('Package / Case', { template_status: 'exists', link_status: 'exists' });
+    const thermistors = leaf('Resistors/Thermistors', [RESISTANCE, existingLink, template('B25/50')], { status: 'exists' });
+    const tree = plan([family('Resistors', [thermistors, leaf('Resistors/SMD', [RESISTANCE])], { status: 'exists' })]);
+    assert.deepEqual(templatesAddedToExistingLeaf(thermistors), ['Resistance', 'B25/50']);
+    assert.deepEqual(templatesAddedToExistingLeaf(leaf('Resistors/SMD', [RESISTANCE])), []);
+    const summary = selectionSummary(tree, new Set(['Resistors/Thermistors', 'Resistors/SMD']));
+    assert.deepEqual(summary.existingLeafAdditions, [{ path: 'Resistors/Thermistors', templateNames: ['Resistance', 'B25/50'] }]);
+    assert.deepEqual(summary.categoryParameters, { create: 3, exists: 1, conflict: 0 });
   });
 
   it('leaves out unselected families and lists each conflicting template once with its leaf count', () => {
