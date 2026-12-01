@@ -11,6 +11,7 @@ import json
 import pytest
 from inventree_rest_api import server_process_answers_digikey_from_recordings
 from playwright.sync_api import expect
+from test_receive_page_check_mode import check_panel, choose_scan_mode
 from test_receive_page_receive import (
     DIGIKEY_MANUFACTURER_NAME,
     RMCF_33R0_SCAN,
@@ -215,3 +216,47 @@ def test_a_digikey_card_still_says_digikey(receiving_catalog, fake_digikey_crede
     assert 'Verified by DigiKey'.lower() in new_part_text.lower()
     assert 'DigiKey category:' in new_part_text
     assert 'lcsc' not in new_part_text.lower()
+
+
+def every_visible_wording_of(card) -> str:
+    """The card's text plus every tooltip (title attribute) under it, which is where the check rows explain themselves."""
+    tooltips = card.evaluate("element => [...element.querySelectorAll('[title]')].map(each => each.title)")
+    return '\n'.join([card.inner_text(), *tooltips])
+
+
+def test_an_lcsc_receive_that_creates_the_supplier_part_and_a_part_check_never_say_digikey(
+    lcsc_catalog, lcsc_parameter_templates, receive_page
+):
+    rest_api = lcsc_catalog['rest_api']
+    choose_page_location(receive_page, lcsc_catalog['location'])
+    scan(receive_page, LCSC_SCAN)
+    receive_page.wait_for_outcome(1, 'choose_manufacturer').locator('button[data-new-manufacturer]').click()
+    receive_page.wait_for_outcome(1, 'new_part')
+    pick_category(receive_page, 1, lcsc_catalog['category'])
+    press_receive(receive_page, 1)
+    received_card = wait_for_receive_answer(receive_page, 1, 'received')
+    assert received_card.locator('[data-created-record="supplier_part"]').is_visible()
+    assert 'LCSC supplier part' in received_card.inner_text()
+    assert 'digikey' not in every_visible_wording_of(received_card).lower(), every_visible_wording_of(received_card)
+
+    part = rest_api.parts_with_manufacturer_part_number(LCSC_MANUFACTURER_PART_NUMBER)[0]
+    resistance_parameter = next(
+        each
+        for each in rest_api.request(
+            'GET',
+            '/api/parameter/',
+            params={'model_type': 'part', 'model_id': part['pk'], 'template_detail': True},
+        )
+        if each['template_detail']['name'] == 'Resistance'
+    )
+    rest_api.request('PATCH', f'/api/parameter/{resistance_parameter["pk"]}/', json={'data': '47'})
+
+    choose_scan_mode(receive_page, 'Part check', 'part_check')
+    scan(receive_page, LCSC_SCAN)
+    receive_page.wait_for_outcome(2, 'add_stock_to_existing_part')
+    panel = check_panel(receive_page, 2, 'part_check')
+    assert panel.locator('[data-check-parameter-status="different"]').count() >= 1
+    check_card = receive_page.scan_card(2)
+    check_wording = every_visible_wording_of(check_card)
+    assert 'LCSC' in check_wording
+    assert 'digikey' not in check_wording.lower(), check_wording
