@@ -94,7 +94,7 @@ def _parse_separated_digikey_fields(normalized_scan: str, envelope: Iso15434Enve
     if envelope.unparseable_field_texts:
         audit.garbled_reasons.append('some fields could not be read')
     _audit_structure(envelope.fields, audit)
-    values_by_identifier = _single_value_per_identifier(envelope.fields, audit)
+    values_by_identifier = single_value_per_identifier(envelope.fields, audit)
 
     supplier_sku, customer_part_number = _resolve_sku_and_customer_part_number(
         values_by_identifier.get('P'), values_by_identifier.get('30P'), audit
@@ -120,7 +120,7 @@ def _parse_separated_digikey_fields(normalized_scan: str, envelope: Iso15434Enve
         customer_part_number=customer_part_number,
         manufacturer_part_number=manufacturer_part_number,
         manufacturer_name=values_by_identifier.get('1V'),
-        quantity=_parse_quantity(values_by_identifier.get('Q'), audit),
+        quantity=parse_label_quantity(values_by_identifier.get('Q'), audit),
         lot_code=audit.checked_value(LOT_CODE_RULE, values_by_identifier.get('1T')),
         date_code=date_code,
         country_of_origin=audit.checked_value(COUNTRY_RULE, values_by_identifier.get('4L')),
@@ -151,7 +151,7 @@ def _audit_structure(fields: tuple[DataIdentifierField, ...], audit: ScanAudit) 
         audit.mark_garbled(f'pick marker 11Z is {sorted(pick_marker_values)} instead of PICK or PREPACK')
 
 
-def _single_value_per_identifier(
+def single_value_per_identifier(
     fields: tuple[DataIdentifierField, ...], audit: ScanAudit
 ) -> dict[str, str]:
     """Empty values count as absent; an identifier repeated with different values is garbled and dropped."""
@@ -199,7 +199,7 @@ def _resolve_sku_and_customer_part_number(
     return None, None
 
 
-def _parse_quantity(quantity_text: str | None, audit: ScanAudit) -> int | None:
+def parse_label_quantity(quantity_text: str | None, audit: ScanAudit) -> int | None:
     if quantity_text is None:
         return None
     if not quantity_text.isdigit() or int(quantity_text) <= 0:
@@ -272,7 +272,7 @@ def _parse_separatorless_digikey_body(normalized_scan: str, body: str) -> Scanne
         barcode_format=BarcodeFormat.ISO15434_SEPARATORS_LOST,
         supplier_sku=supplier_sku,
         manufacturer_part_number=manufacturer_part_number,
-        quantity=_parse_quantity(quantity_match.group('quantity'), audit) if quantity_match else None,
+        quantity=parse_label_quantity(quantity_match.group('quantity'), audit) if quantity_match else None,
         date_code=audit.checked_date_code(
             DATE_CODE_9D_FIELD_LABEL, date_code_match.group('date_code') if date_code_match else None
         ),

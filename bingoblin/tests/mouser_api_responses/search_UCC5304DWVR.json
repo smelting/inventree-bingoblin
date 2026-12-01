@@ -1,0 +1,43 @@
+{
+  "_fixture_provenance": "Hand-written, not recorded: no Mouser Search API key was available. The shape follows Mouser's published Search API v1 schema (https://api.mouser.com/api/docs/v1, SearchResponseRoot / MouserPart); manufacturer part numbers and names are real, the Mouser part numbers, attribute values and URLs are illustrative.",
+  "status_code": 200,
+  "body": {
+    "Errors": [],
+    "SearchResults": {
+      "NumberOfResult": 1,
+      "Parts": [
+        {
+          "Availability": "1000 In Stock",
+          "DataSheetUrl": "https://www.mouser.com/datasheet/2/0/ucc5304dwvr.pdf",
+          "Description": "Galvanically Isolated Gate Drivers 4-A/6-A single-channel isolated gate driver",
+          "ImagePath": "https://www.mouser.com/images/example/images/ucc5304dwvr.jpg",
+          "Category": "Galvanically Isolated Gate Drivers",
+          "LeadTime": "42 Days",
+          "LifecycleStatus": null,
+          "Manufacturer": "Texas Instruments",
+          "ManufacturerPartNumber": "UCC5304DWVR",
+          "Min": "1",
+          "Mult": "1",
+          "MouserPartNumber": "595-UCC5304DWVR",
+          "ProductAttributes": [
+            {
+              "AttributeName": "Packaging",
+              "AttributeValue": "Reel"
+            },
+            {
+              "AttributeName": "Packaging",
+              "AttributeValue": "Cut Tape"
+            },
+            {
+              "AttributeName": "Package / Case",
+              "AttributeValue": "SOIC-8"
+            }
+          ],
+          "ProductDetailUrl": "https://www.mouser.com/ProductDetail/Texas/UCC5304DWVR",
+          "ROHSStatus": "RoHS Compliant",
+          "IsDiscontinued": "false"
+        }
+      ]
+    }
+  }
+}

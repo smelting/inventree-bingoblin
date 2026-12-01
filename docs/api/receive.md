@@ -287,6 +287,18 @@ An LCSC bag is received the same way, with these differences:
 - A label-versus-LCSC conflict is resolved and recorded as for DigiKey (`identity_conflict_resolutions`), the note reading `label and LCSC disagreed, chosen: …`.
 - Remembered manufacturers, categories and parameter mappings are LCSC's own (`remembered_*_lcsc` in the plugin's metadata); the listings carry `supplier` and `DELETE` takes `?supplier=LCSC`, as for remembered manufacturers in [identify.md](identify.md).
 
+## Mouser bags
+
+A Mouser bag is received the same way, with these differences:
+
+- The supplier company is `MOUSER_SUPPLIER_COMPANY`; when none is configured or found, the `Mouser` supplier company (website `https://www.mouser.com`) is created and the setting set to it.
+- The SupplierPart's SKU is the Mouser part number from Mouser's answer (`595-TCAN332DR`), its link Mouser's product page, its packaging Mouser's Packaging attribute. Manufacturer, description, datasheet, category, parameters (ProductAttributes) and photo come from Mouser (photo host `www.mouser.com`). Mouser has no ids: parameters and categories are remembered by an id derived from Mouser's exact name.
+- The label quantity is the stock quantity; 1T, when present, is the batch.
+- Receipt metadata under `bingoblin`: `supplier` (`"Mouser"`), `mouser_product_number` in place of `digikey_product_number`, `sales_order` (11K), `customer_purchase_order` (K), `order_line` (14K), `lot_code`, `date_code`, `country_of_origin`, `label_quantity` and the raw scan as for DigiKey.
+- `receipt_key` is `mouser:line:<11K>|<14K>|<1P>`, null unless the label has all three. One Mouser bag holds one line of one sales order, so the sales order, the customer's order line and the MPN name the bag; a reprinted label of the same bag gives the same key, and a second line of the same part in one order (another 14K) is another bag. A previous receipt of the same bag is one with the same `receipt_key`, and `receive_duplicate_anyway` receives it again all the same.
+- A label-versus-Mouser conflict is resolved and recorded as for DigiKey (`identity_conflict_resolutions`), the note reading `label and Mouser disagreed, chosen: …`.
+- Remembered manufacturers, categories and parameter mappings are Mouser's own (`remembered_*_mouser` in the plugin's metadata); `DELETE` takes `?supplier=Mouser`.
+
 ## 3. Pickers
 
 - `GET part-categories/` → `{"categories": [{category_id, pathstring, structural, parent_id}]}` sorted by `pathstring`, all categories.

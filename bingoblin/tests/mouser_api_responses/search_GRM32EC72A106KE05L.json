@@ -1,0 +1,67 @@
+{
+  "_fixture_provenance": "Hand-written, not recorded: no Mouser Search API key was available. The shape follows Mouser's published Search API v1 schema (https://api.mouser.com/api/docs/v1, SearchResponseRoot / MouserPart); manufacturer part numbers and names are real, the Mouser part numbers, attribute values and URLs are illustrative.",
+  "status_code": 200,
+  "body": {
+    "Errors": [],
+    "SearchResults": {
+      "NumberOfResult": 1,
+      "Parts": [
+        {
+          "Availability": "1000 In Stock",
+          "DataSheetUrl": "https://www.mouser.com/datasheet/2/0/grm32ec72a106ke05l.pdf",
+          "Description": "Multilayer Ceramic Capacitors MLCC - SMD/SMT 1210 10uF 100V X7S 10%",
+          "ImagePath": "https://www.mouser.com/images/example/images/grm32ec72a106ke05l.jpg",
+          "Category": "Multilayer Ceramic Capacitors MLCC - SMD/SMT",
+          "LeadTime": "42 Days",
+          "LifecycleStatus": null,
+          "Manufacturer": "Murata Electronics",
+          "ManufacturerPartNumber": "GRM32EC72A106KE05L",
+          "Min": "1",
+          "Mult": "1",
+          "MouserPartNumber": "81-GRM32EC72A106KE5L",
+          "ProductAttributes": [
+            {
+              "AttributeName": "Packaging",
+              "AttributeValue": "Reel"
+            },
+            {
+              "AttributeName": "Packaging",
+              "AttributeValue": "Cut Tape"
+            },
+            {
+              "AttributeName": "Packaging",
+              "AttributeValue": "MouseReel"
+            },
+            {
+              "AttributeName": "Capacitance",
+              "AttributeValue": "10 uF"
+            },
+            {
+              "AttributeName": "Voltage Rating DC",
+              "AttributeValue": "100 VDC"
+            },
+            {
+              "AttributeName": "Dielectric",
+              "AttributeValue": "X7S"
+            },
+            {
+              "AttributeName": "Tolerance",
+              "AttributeValue": "10 %"
+            },
+            {
+              "AttributeName": "Case Code - in",
+              "AttributeValue": "1210"
+            },
+            {
+              "AttributeName": "Case Code - mm",
+              "AttributeValue": "3225"
+            }
+          ],
+          "ProductDetailUrl": "https://www.mouser.com/ProductDetail/Murata/GRM32EC72A106KE05L",
+          "ROHSStatus": "RoHS Compliant",
+          "IsDiscontinued": "false"
+        }
+      ]
+    }
+  }
+}

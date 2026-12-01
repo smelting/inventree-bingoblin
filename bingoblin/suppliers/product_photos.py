@@ -1,8 +1,8 @@
 """Download a supplier's product photo safely and turn it into clean image bytes for an InvenTree part image.
 
 Supplier-neutral: a supplier's product only says where its photo is (ProductPhotoSource.photo_url), and
-PRODUCT_PHOTO_HOSTS_BY_SUPPLIER says which hosts that supplier serves photos from. Mouser and LCSC plug in by adding
-their hosts there and passing their product's photo URL; nothing else changes.
+PRODUCT_PHOTO_HOSTS_BY_SUPPLIER says which hosts that supplier serves photos from. Each supplier plugs in by adding
+its hosts there and passing its product's photo URL; nothing else changes.
 
 Every rule refuses with ProductPhotoRefused, whose message is a short plain sentence for the receive's notices:
 - https only; a protocol-relative URL ("//host/x.jpg") gets https. The host must be on the supplier's allowlist.
@@ -30,6 +30,7 @@ from ..scanner.scanned_label import Supplier
 PRODUCT_PHOTO_HOSTS_BY_SUPPLIER: dict[Supplier, frozenset[str]] = {
     Supplier.DIGIKEY: frozenset({'mm.digikey.com'}),
     Supplier.LCSC: frozenset({'assets.lcsc.com'}),
+    Supplier.MOUSER: frozenset({'www.mouser.com'}),
 }
 PHOTO_DOWNLOAD_TOTAL_SECONDS = 10.0
 PHOTO_CONNECT_TIMEOUT_SECONDS = 5.0

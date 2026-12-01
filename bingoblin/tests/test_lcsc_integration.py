@@ -311,7 +311,7 @@ class LcscReceiveTest(LcscTestCase):
             f'plugin:{PLUGIN_SLUG}:remembered-category', kwargs={'digikey_category_id': CHIP_RESISTOR_LCSC_CATEGORY_ID}
         )
         self.delete(detail_url, expected_code=404)
-        self.delete(f'{detail_url}?supplier=Mouser', expected_code=400)
+        self.delete(f'{detail_url}?supplier=Mouser', expected_code=404)
         self.delete(f'{detail_url}?supplier=LCSC', expected_code=204)
         self.assertEqual(self.get(categories_url).data['remembered_categories'], [])
 

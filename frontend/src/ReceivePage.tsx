@@ -901,7 +901,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
           <Text size='xs' c='dimmed' data-scan-mode-explanation={scanMode}>
             {scanMode === 'stock_check'
               ? 'Stock check: scan a bag, count it, and record the count on its stock item. Nothing is received.'
-              : 'Part check: scan a bag to compare its part with its supplier (DigiKey or LCSC); only what you tick is written.'}
+              : 'Part check: scan a bag to compare its part with its supplier (DigiKey, LCSC or Mouser); only what you tick is written.'}
           </Text>
         )}
       </Stack>

@@ -250,6 +250,7 @@ class IdentifyLabelView(APIView):
             catalog=inventree_catalog_for(self.plugin, label.supplier),
             now_iso8601=timezone.now().isoformat(),
             lcsc_client=self.plugin.lcsc_client(),
+            mouser_client=self.plugin.mouser_client(),
         )
         plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
         identify_json = identify_response_json_with_receive_plan(result, plan)

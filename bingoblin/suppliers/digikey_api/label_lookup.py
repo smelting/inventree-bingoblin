@@ -16,6 +16,11 @@
    the product data. Resolutions sent for a lookup without conflicts are rejected.
 
 Every DigiKeyApiError other than not-found propagates to the caller.
+
+Mouser's lookup takes the same flow (LabelLookupFlow with its supplier and not-found error, suppliers/mouser_api/
+label_lookup.py): its label's Mouser part number when it has one, else the MPN search, every message naming Mouser.
+A Mouser product is exactly one Mouser part number (SUPPLIERS_WHOSE_PRODUCT_IS_ONE_PART_NUMBER), so a product verified
+by MPN search names its own part number; several Mouser part numbers for one MPN are candidates for the user to pick.
 """
 
 from dataclasses import dataclass, field
@@ -49,6 +54,7 @@ from .products import DigiKeyProduct
 from .rate_limit import RateLimitStatus
 
 MAXIMUM_CANDIDATES_TO_PICK_FROM = 5
+SUPPLIERS_WHOSE_PRODUCT_IS_ONE_PART_NUMBER = frozenset({Supplier.MOUSER})
 
 
 class LabelLookupOutcome(StrEnum):
@@ -256,10 +262,22 @@ def settle_conflicts_with_user_resolutions(
     )
 
 
-class _LabelLookup:
-    def __init__(self, request: LabelLookupRequest, client: DigiKeyApiClient):
+class LabelLookupFlow:
+    """client has product_details(sku) and keyword_search(mpn), each answering with .product or .result and
+    .rate_limit; not_found_error is what product_details raises when the supplier has no such part number."""
+
+    def __init__(
+        self,
+        request: LabelLookupRequest,
+        client,
+        supplier: Supplier = Supplier.DIGIKEY,
+        not_found_error: type[Exception] = DigiKeyProductNotFoundError,
+    ):
         self.request = request
         self.client = client
+        self.supplier = supplier
+        self.supplier_name = supplier.value
+        self.not_found_error = not_found_error
         self.claim = request.claim
         self.label_sku = present_or_none(self.claim.digikey_sku)
         self.label_mpn = present_or_none(self.claim.manufacturer_part_number)
@@ -272,7 +290,7 @@ class _LabelLookup:
 
     def result(self, outcome: LabelLookupOutcome, identity_check: IdentityCheckResult, **fields) -> LabelLookupResult:
         settled = settle_conflicts_with_user_resolutions(
-            outcome, identity_check, self.request.conflict_resolutions, self.label_sku
+            outcome, identity_check, self.request.conflict_resolutions, self.label_sku, self.supplier
         )
         self.rejected_choices.extend(settled.rejected_choices)
         return LabelLookupResult(
@@ -308,13 +326,13 @@ class _LabelLookup:
                 outcome=IdentityCheckOutcome.NOTHING_TO_LOOK_UP,
                 looked_up_by=None,
                 looked_up_value=None,
-                explanation='The label carries neither a DigiKey part number nor a manufacturer part number.',
+                explanation=f'The label carries neither a {self.supplier_name} part number nor a manufacturer part number.',
             )
             return self.result(LabelLookupOutcome.NOTHING_TO_LOOK_UP, check)
         if self.label_sku is not None:
             try:
                 lookup = self.client.product_details(self.label_sku)
-            except DigiKeyProductNotFoundError:
+            except self.not_found_error:
                 self.label_sku_unknown_to_digikey = self.label_sku
             else:
                 self.rate_limit = lookup.rate_limit
@@ -323,9 +341,10 @@ class _LabelLookup:
 
     def result_of_sku_lookup(self, product: DigiKeyProduct) -> LabelLookupResult:
         self.reject_unused_search_choices(
-            f'DigiKey knows the label\'s part number "{self.label_sku}", so the label decides and this was not used.'
+            f'{self.supplier_name} knows the label\'s part number "{self.label_sku}", so the label decides and this was '
+            'not used.'
         )
-        check = cross_check_sku_lookup(self.claim, product)
+        check = cross_check_sku_lookup(self.claim, product, self.supplier)
         outcome = (
             LabelLookupOutcome.VERIFIED
             if check.outcome is IdentityCheckOutcome.VERIFIED
@@ -335,7 +354,7 @@ class _LabelLookup:
 
     def not_found_explanation(self, searched_mpn: str | None) -> str:
         sku_part = (
-            f'DigiKey part number "{self.label_sku}" not found. '
+            f'{self.supplier_name} part number "{self.label_sku}" not found. '
             if self.label_sku_unknown_to_digikey
             else ''
         )
@@ -343,7 +362,7 @@ class _LabelLookup:
             return sku_part + 'The label has no manufacturer part number to search for; type it from the bag.'
         return (
             sku_part
-            + f'DigiKey has no product whose manufacturer part number is exactly "{searched_mpn}". '
+            + f'{self.supplier_name} has no product whose manufacturer part number is exactly "{searched_mpn}". '
             'Check it and type the manufacturer part number from the bag.'
         )
 
@@ -369,7 +388,7 @@ class _LabelLookup:
 
         try:
             lookup = self.client.keyword_search(searched_mpn)
-        except DigiKeyProductNotFoundError:
+        except self.not_found_error:
             search_result = None
         else:
             self.rate_limit = lookup.rate_limit
@@ -383,8 +402,9 @@ class _LabelLookup:
         )
 
         if not exact_products:
-            self.reject(FollowUpChoiceKind.DIGIKEY_CANDIDATE, self.candidate_key, 'DigiKey offered no candidates.')
-            self.reject(FollowUpChoiceKind.MANUFACTURER_NAME_FILTER, self.name_filter, 'DigiKey offered no candidates.')
+            no_candidates = f'{self.supplier_name} offered no candidates.'
+            self.reject(FollowUpChoiceKind.DIGIKEY_CANDIDATE, self.candidate_key, no_candidates)
+            self.reject(FollowUpChoiceKind.MANUFACTURER_NAME_FILTER, self.name_filter, no_candidates)
             check = IdentityCheckResult(
                 outcome=IdentityCheckOutcome.NOT_FOUND, explanation=self.not_found_explanation(searched_mpn), **common
             )
@@ -394,12 +414,15 @@ class _LabelLookup:
             self.reject(
                 FollowUpChoiceKind.DIGIKEY_CANDIDATE,
                 self.candidate_key,
-                'Exactly one DigiKey product has this manufacturer part number, so there is nothing to pick.',
+                f'Exactly one {self.supplier_name} product has this manufacturer part number, so there is nothing to '
+                'pick.',
             )
             self.reject(
                 FollowUpChoiceKind.MANUFACTURER_NAME_FILTER, self.name_filter, 'There is only one match to narrow.'
             )
-            return self.verified_by_search(exact_products[0], 'Exactly one DigiKey product has', common, search_fields)
+            return self.verified_by_search(
+                exact_products[0], f'Exactly one {self.supplier_name} product has', common, search_fields
+            )
 
         if len(exact_products) <= MAXIMUM_CANDIDATES_TO_PICK_FROM:
             self.reject(
@@ -417,7 +440,7 @@ class _LabelLookup:
             self.reject(
                 FollowUpChoiceKind.DIGIKEY_CANDIDATE,
                 self.candidate_key,
-                'That pick is not among the DigiKey products offered; narrow the matches down first.',
+                f'That pick is not among the {self.supplier_name} products offered; narrow the matches down first.',
             )
             narrowing_note = (
                 f' {len(offered)} of them have a manufacturer name containing "{self.name_filter}".'
@@ -427,7 +450,7 @@ class _LabelLookup:
             check = IdentityCheckResult(
                 outcome=IdentityCheckOutcome.AMBIGUOUS,
                 explanation=(
-                    f'Too many matches: {len(exact_products)} DigiKey products have manufacturer part number '
+                    f'Too many matches: {len(exact_products)} {self.supplier_name} products have manufacturer part number '
                     f'"{searched_mpn}".{narrowing_note} Narrow them down by manufacturer name '
                     f'to at most {MAXIMUM_CANDIDATES_TO_PICK_FROM}.'
                 ),
@@ -447,11 +470,11 @@ class _LabelLookup:
             self.reject(
                 FollowUpChoiceKind.DIGIKEY_CANDIDATE,
                 self.candidate_key,
-                'That pick is not among the DigiKey products this lookup offers; pick again from the list.',
+                f'That pick is not among the {self.supplier_name} products this lookup offers; pick again from the list.',
             )
 
         truncation_note = (
-            f' DigiKey reported {search_result.products_count} results but returned {len(search_result.products)}, '
+            f' {self.supplier_name} reported {search_result.products_count} results but returned {len(search_result.products)}, '
             'so another exact match cannot be ruled out.'
             if search_is_truncated
             else ''
@@ -460,7 +483,7 @@ class _LabelLookup:
             outcome=IdentityCheckOutcome.AMBIGUOUS,
             candidates=tuple(candidate_for_product(each) for each in offered),
             explanation=(
-                f'{len(offered)} DigiKey product(s) have manufacturer part number "{searched_mpn}"; '
+                f'{len(offered)} {self.supplier_name} product(s) have manufacturer part number "{searched_mpn}"; '
                 f'none was chosen.{truncation_note} Pick the one on the bag.'
             ),
             **common,
@@ -481,11 +504,13 @@ class _LabelLookup:
             if self.label_sku
             else None
         )
+        if matched_variation is None and self.supplier in SUPPLIERS_WHOSE_PRODUCT_IS_ONE_PART_NUMBER:
+            matched_variation = product.variations[0]
         notices = []
-        if self.label_sku_unknown_to_digikey is not None and matched_variation is None:
+        if self.label_sku_unknown_to_digikey is not None and self.label_sku not in product.digikey_product_numbers:
             notices.append(
-                f'DigiKey does not know the label\'s part number "{self.label_sku}" (it may be an old number). '
-                f'This product\'s current DigiKey part numbers are '
+                f'{self.supplier_name} does not know the label\'s part number "{self.label_sku}" (it may be an old '
+                f'number). This product\'s current {self.supplier_name} part numbers are '
                 f'{", ".join(product.digikey_product_numbers) or "(none)"}.'
             )
         lifecycle_notices = lifecycle_notices_for_product(product)
@@ -496,7 +521,8 @@ class _LabelLookup:
                 digikey_product=product,
                 conflicts=(conflict,),
                 lifecycle_notices=lifecycle_notices,
-                explanation='The label and DigiKey disagree; choose for each difference which value is right.',
+                explanation=f'The label and {self.supplier_name} disagree; choose for each difference which value is '
+                'right.',
                 **common,
             )
             return self.result(LabelLookupOutcome.CONFLICT, check, notices=tuple(notices), **search_fields)
@@ -507,7 +533,7 @@ class _LabelLookup:
             lifecycle_notices=lifecycle_notices,
             explanation=(
                 f'{how_it_was_chosen} manufacturer part number "{searched_mpn}": {product.manufacturer.name}.'
-                + ('' if matched_variation else ' The label names no DigiKey packaging DigiKey knows.')
+                + ('' if matched_variation else f' The label names no {self.supplier_name} packaging it knows.')
             ),
             **common,
         )
@@ -515,7 +541,7 @@ class _LabelLookup:
 
 
 def look_up_label_with_digikey(request: LabelLookupRequest, client: DigiKeyApiClient) -> LabelLookupResult:
-    return _LabelLookup(request, client).run()
+    return LabelLookupFlow(request, client).run()
 
 
 def verify_label_identity_with_digikey(claim: LabelIdentityClaim, client: DigiKeyApiClient) -> IdentityCheckResult:

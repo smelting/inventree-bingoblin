@@ -7,7 +7,7 @@
  * A bag already received leads with its earlier stock items (to adjust or check out there); receiving it again is the
  * secondary "Receive again anyway" button. A plan the server blocked shows why, and Receive stays disabled.
  *
- * A new part's supplier (DigiKey or LCSC) parameters are listed as the InvenTree parameters they fill, then a collapsed list of the ones
+ * A new part's supplier (DigiKey, LCSC or Mouser) parameters are listed as the InvenTree parameters they fill, then a collapsed list of the ones
  * that will not be filled, with why and a template picker for each one that can be mapped. A pick re-identifies the
  * card and is remembered only when the bag is received.
  */

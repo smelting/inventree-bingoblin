@@ -589,10 +589,6 @@ class NotYetSupportedScanTest(unittest.TestCase):
         with self.assertRaises(UnrecognizedBarcodeError):
             decode_scanned_barcode('\r\n')
 
-    def test_mouser_2d_label(self):
-        with self.assertRaisesRegex(UnrecognizedBarcodeError, 'not a DigiKey label'):
-            decode_scanned_barcode(payloads.INVENTREE_MOUSER_MC34063)
-
     def test_mouser_part_number_barcode(self):
         with self.assertRaises(UnrecognizedBarcodeError):
             decode_scanned_barcode(payloads.SITE_MOUSER_PART_NUMBER_ONLY)
@@ -613,7 +609,7 @@ class ManualEntryTest(unittest.TestCase):
         self.assertEqual(label.barcode_format, BarcodeFormat.MANUAL_ENTRY)
         self.assertEqual(label.warnings, ())
 
-    def test_manual_mouser_sku_is_accepted_ahead_of_mouser_barcode_support(self):
+    def test_manual_mouser_sku(self):
         label = label_from_manually_entered_sku(Supplier.MOUSER, '595-TCAN332DR')
         self.assertEqual(label.supplier, Supplier.MOUSER)
         self.assertEqual(label.supplier_sku, '595-TCAN332DR')

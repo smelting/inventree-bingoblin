@@ -28,10 +28,12 @@ from .api.starter_category_views import StarterCategoryApplyView, StarterCategor
 from .suppliers.digikey_api.client_provider import DigiKeyClientProvider, digikey_client_provider
 from .suppliers.digikey_api.credentials import DigiKeyCredentials
 from .suppliers.lcsc_api.client import LcscApiClient, LcscClientProvider, lcsc_client_provider
+from .suppliers.mouser_api.client import MouserClientProvider, MouserLookupClient, mouser_client_provider
 from .suppliers.product_photos import ProductPhotoDownloader, product_photo_downloader
 from .suppliers.supplier_profiles import (
     DIGIKEY_SUPPLIER_COMPANY_SETTING,
     LCSC_SUPPLIER_COMPANY_SETTING,
+    MOUSER_SUPPLIER_COMPANY_SETTING,
     profile_of,
 )
 
@@ -39,6 +41,8 @@ RECEIVE_PAGE_ROUTE_PATH = 'receive'
 DIGIKEY_CLIENT_ID_SETTING = 'DIGIKEY_CLIENT_ID'
 DIGIKEY_CLIENT_SECRET_SETTING = 'DIGIKEY_CLIENT_SECRET'
 LCSC_LOOKUPS_SETTING = 'LCSC_LOOKUPS'
+MOUSER_LOOKUPS_SETTING = 'MOUSER_LOOKUPS'
+MOUSER_SEARCH_API_KEY_SETTING = 'MOUSER_SEARCH_API_KEY'
 DOWNLOAD_PART_PHOTOS_SETTING = 'DOWNLOAD_PART_PHOTOS'
 KEEP_EMPTY_CATEGORY_PARAMETERS_SETTING = 'KEEP_EMPTY_CATEGORY_PARAMETERS'
 
@@ -91,6 +95,26 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
             'model': 'company.company',
             'model_filters': {'is_supplier': True},
         },
+        MOUSER_LOOKUPS_SETTING: {
+            'name': 'Look up Mouser parts',
+            'description': 'Identify Mouser bags with Mouser\'s Search API (needs the Mouser Search API key below). '
+            'Off: Mouser bags are not identified',
+            'validator': bool,
+            'default': True,
+        },
+        MOUSER_SEARCH_API_KEY_SETTING: {
+            'name': 'Mouser Search API key',
+            'description': 'Your Mouser Search API key (mouser.com, My Account > APIs; Mouser emails it)',
+            'default': '',
+            'protected': True,
+        },
+        MOUSER_SUPPLIER_COMPANY_SETTING: {
+            'name': 'Mouser supplier company',
+            'description': 'The supplier company that is Mouser. Leave empty to use the only supplier named like '
+            'Mouser',
+            'model': 'company.company',
+            'model_filters': {'is_supplier': True},
+        },
         DOWNLOAD_PART_PHOTOS_SETTING: {
             'name': 'Add product photos to parts',
             'description': 'When a receive creates a new part, download the supplier\'s product photo and set it as '
@@ -133,6 +157,17 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
         if not bool(self.get_setting(LCSC_LOOKUPS_SETTING)):
             return None
         return self.lcsc_client_provider().client()
+
+    def mouser_client_provider(self) -> MouserClientProvider:
+        """The process-wide provider, as this module imported it; tests replace its transport_factory."""
+        return mouser_client_provider
+
+    def mouser_client(self) -> MouserLookupClient | None:
+        """The process-wide Mouser client bound to the MOUSER_SEARCH_API_KEY setting (a blank key is reported when a
+        Mouser bag is looked up), or None while the MOUSER_LOOKUPS setting is off."""
+        if not bool(self.get_setting(MOUSER_LOOKUPS_SETTING)):
+            return None
+        return self.mouser_client_provider().lookup_client(str(self.get_setting(MOUSER_SEARCH_API_KEY_SETTING) or ''))
 
     def download_part_photos_setting(self) -> bool:
         return bool(self.get_setting(DOWNLOAD_PART_PHOTOS_SETTING))

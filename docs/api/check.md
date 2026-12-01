@@ -16,6 +16,10 @@ The JSON examples below were produced by the backend code in the test environmen
 
 Check mode works the same for an LCSC bag: identity goes by the LCSC supplier part whose SKU is the C-number, then MPN plus manufacturer; the part check compares the part with LCSC's parameters and photo (host `assets.lcsc.com`), and the bag's own stock items are found by the LCSC receipt fields (the bag id `pdi` when the label has one, else C-number, label quantity, `on`, `pbn`; see [receive.md](receive.md#lcsc-bags)). A label-versus-LCSC conflict is resolved as for DigiKey. Where this page says DigiKey, read the label's supplier.
 
+## Mouser
+
+A Mouser bag is checked the same way: identity goes by the Mouser supplier part whose SKU is the Mouser part number Mouser answered with, then MPN plus manufacturer; the part check compares the part with Mouser's attributes and photo (host `www.mouser.com`), and the bag's own stock items are found by its `receipt_key` (`mouser:line:<11K>|<14K>|<1P>`, see [receive.md](receive.md#mouser-bags)).
+
 ## Identity
 
 A check finds the existing part with the same rules as a receive, and never creates anything:

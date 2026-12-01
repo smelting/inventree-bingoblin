@@ -60,7 +60,7 @@ export function ParameterMappingTab({ context, isActive }: { context: InvenTreeP
   return (
     <Stack gap='sm' pt='md' data-remembered-parameter-mappings='true'>
       <Text size='sm' c='dimmed'>
-        A supplier's (DigiKey's or LCSC's) parameter fills the InvenTree parameter template of the same name. One with no such template can be
+        A supplier's (DigiKey's, LCSC's or Mouser's) parameter fills the InvenTree parameter template of the same name. One with no such template can be
         mapped on a new part's card, under "not filled"; the pick is remembered here when the bag is received. Forget
         one to leave that parameter unmapped again.
       </Text>

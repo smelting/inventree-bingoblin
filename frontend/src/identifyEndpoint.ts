@@ -35,6 +35,15 @@ export type IdentifyOutcome =
   | 'lcsc_server_error'
   | 'lcsc_malformed_response'
   | 'lcsc_not_found'
+  | 'mouser_lookups_off'
+  | 'mouser_api_key_not_set'
+  | 'mouser_authentication_failed'
+  | 'mouser_rate_limited'
+  | 'mouser_unreachable'
+  | 'mouser_server_error'
+  | 'mouser_request_rejected'
+  | 'mouser_malformed_response'
+  | 'mouser_not_found'
   | 'choose_digikey_candidate'
   | 'too_many_matches'
   | 'identity_conflict'
@@ -153,6 +162,7 @@ export type ManufacturerSection = {
   remembered_choice: RememberedManufacturerChoice | null;
   options: ManufacturerOption[];
   new_manufacturer_allowed: boolean;
+  label_manufacturer_name_to_confirm?: string | null;
 };
 
 export type InvenTreeSection = {
