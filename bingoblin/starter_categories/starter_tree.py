@@ -10,6 +10,14 @@ names that supplier gives the same parameter. Template names are DigiKey's spell
 category that spells it differently, and LCSC's and Mouser's names. supplier_name_sources says, per supplier, where
 the supplier names come from.
 
+An alias is a text (global: it applies to every part of that supplier) or {"name", "supplier_categories"} (scoped: it
+applies only to a part whose supplier category is one of those names). Scoping is for a name a supplier uses for
+different quantities in different categories: LCSC's "Resistance @ 25℃" is a thermistor's resistance under "NTC
+Thermistors" but a resettable fuse's cold resistance under "PTC Resettable Fuses", so it is an alias of "Resistance"
+only in the thermistor categories. A scoped alias is looked up before the global ones, so within its categories it
+may give a name that is elsewhere a global alias of another template (LCSC's "Power(Watts)" is a thermistor's "Power -
+Max" but a resistor's "Power (Watts)").
+
 Aliases and supplier categories are used by a receive (receiving/starter_supplier_names.py): a supplier parameter whose
 name is an alias of a template fills that template when the user has one, and a supplier category that exactly one
 existing starter leaf lists is suggested for the new part.
@@ -19,8 +27,10 @@ structural and every leaf is not, so parts can only be filed in leaves. Template
 1.7 copies a parent category's templates to every child category. starter_tree_from_json refuses a file that breaks
 the structural rule, puts templates on a family, names a template it does not define, lists a leaf before its family,
 or repeats a path or a template name (names compare case-insensitively, as InvenTree's do). It also refuses an alias
-that equals, within the same supplier, a template name or another alias (so an alias names exactly one template), an
-unknown supplier key, and supplier categories on a family.
+that equals a template name, a global alias that equals another global alias of the same supplier, a scoped alias
+that equals another scoped alias of the same supplier in a shared supplier category (so in any supplier category an
+alias names exactly one template), a scoped alias whose supplier category no leaf lists for that supplier, an unknown
+supplier key, and supplier categories on a family.
 """
 
 import json
@@ -38,17 +48,36 @@ class StarterTreeFileError(ValueError):
 
 
 @dataclass(frozen=True)
+class ScopedAlias:
+    """An alias that applies only to a part whose supplier category is one of supplier_category_names."""
+
+    name: str
+    supplier_category_names: tuple[str, ...]
+
+    def applies_in(self, supplier_category_name: str | None) -> bool:
+        wanted = comparable_supplier_name(supplier_category_name or '')
+        return bool(wanted) and any(comparable_supplier_name(each) == wanted for each in self.supplier_category_names)
+
+
+@dataclass(frozen=True)
 class StarterTemplate:
-    """aliases_by_supplier holds a tuple of names for every key of SUPPLIER_KEYS, () when the file gives none."""
+    """aliases_by_supplier (global aliases) and scoped_aliases_by_supplier hold a tuple for every key of SUPPLIER_KEYS,
+    () when the file gives none."""
 
     name: str
     units: str
     description: str
     choices: tuple[str, ...]
     aliases_by_supplier: dict[str, tuple[str, ...]] = field(default_factory=dict, hash=False, compare=False)
+    scoped_aliases_by_supplier: dict[str, tuple[ScopedAlias, ...]] = field(
+        default_factory=dict, hash=False, compare=False
+    )
 
     def aliases_for(self, supplier: str) -> tuple[str, ...]:
         return self.aliases_by_supplier.get(supplier, ())
+
+    def scoped_aliases_for(self, supplier: str) -> tuple[ScopedAlias, ...]:
+        return self.scoped_aliases_by_supplier.get(supplier, ())
 
 
 @dataclass(frozen=True)
@@ -102,9 +131,23 @@ class StarterTree:
     def leaves_by_path(self) -> dict[str, StarterCategory]:
         return {leaf.path: leaf for leaf in self.leaves}
 
-    def template_for_supplier_alias(self, supplier: str, parameter_name: str) -> StarterTemplate | None:
-        """The template one of whose aliases for supplier is parameter_name (trimmed, case-insensitive)."""
+    def template_for_supplier_alias(
+        self, supplier: str, parameter_name: str, supplier_category_name: str | None = None
+    ) -> StarterTemplate | None:
+        """The template with a scoped alias for supplier that is parameter_name and applies in supplier_category_name,
+        else the one with such a global alias (names trimmed, case-insensitive)."""
         wanted = comparable_supplier_name(parameter_name)
+        scoped_match = next(
+            (
+                template
+                for template in self.templates
+                for alias in template.scoped_aliases_for(supplier)
+                if comparable_supplier_name(alias.name) == wanted and alias.applies_in(supplier_category_name)
+            ),
+            None,
+        )
+        if scoped_match is not None:
+            return scoped_match
         return next(
             (
                 template
@@ -148,6 +191,43 @@ def _names_by_supplier(entry: dict, key: str, where: str) -> dict[str, tuple[str
     return names_by_supplier
 
 
+def _aliases_by_supplier(
+    entry: dict, where: str
+) -> tuple[dict[str, tuple[str, ...]], dict[str, tuple[ScopedAlias, ...]]]:
+    value = entry.get('aliases', {})
+    if not isinstance(value, dict) or not set(value) <= set(SUPPLIER_KEYS):
+        raise StarterTreeFileError(f'{where}: "aliases" must be an object keyed by {", ".join(SUPPLIER_KEYS)}')
+    global_aliases, scoped_aliases = {}, {}
+    for supplier in SUPPLIER_KEYS:
+        aliases = value.get(supplier, [])
+        if not isinstance(aliases, list):
+            raise StarterTreeFileError(f'{where}: "aliases"."{supplier}" must be a list')
+        global_aliases[supplier] = tuple(
+            each.strip() for each in aliases if isinstance(each, str) and each.strip()
+        )
+        scoped_aliases[supplier] = tuple(
+            _scoped_alias(each, f'{where}: "aliases"."{supplier}"') for each in aliases if not isinstance(each, str)
+        )
+        if len(global_aliases[supplier]) != sum(isinstance(each, str) for each in aliases):
+            raise StarterTreeFileError(f'{where}: "aliases"."{supplier}" has an empty alias')
+    return global_aliases, scoped_aliases
+
+
+def _scoped_alias(entry: object, where: str) -> ScopedAlias:
+    if not isinstance(entry, dict) or set(entry) != {'name', 'supplier_categories'}:
+        raise StarterTreeFileError(f'{where}: an alias is a text or {{"name", "supplier_categories"}}')
+    category_names = entry['supplier_categories']
+    if (
+        not isinstance(category_names, list)
+        or not category_names
+        or not all(isinstance(each, str) and each.strip() for each in category_names)
+    ):
+        raise StarterTreeFileError(f'{where}: a scoped alias\'s "supplier_categories" must be a non-empty list of texts')
+    return ScopedAlias(
+        name=_text(entry, 'name', where), supplier_category_names=tuple(each.strip() for each in category_names)
+    )
+
+
 def _starter_template(entry: object, index: int) -> StarterTemplate:
     where = f'template {index}'
     if not isinstance(entry, dict):
@@ -157,12 +237,14 @@ def _starter_template(entry: object, index: int) -> StarterTemplate:
         raise StarterTreeFileError(f'{where}: "choices" must be a list of non-empty texts')
     if any(',' in each for each in choices):
         raise StarterTreeFileError(f'{where}: a choice cannot contain a comma (InvenTree separates choices by commas)')
+    global_aliases, scoped_aliases = _aliases_by_supplier(entry, where)
     return StarterTemplate(
         name=_text(entry, 'name', where),
         units=_text(entry, 'units', where, required=False),
         description=_text(entry, 'description', where, required=False),
         choices=tuple(each.strip() for each in choices),
-        aliases_by_supplier=_names_by_supplier(entry, 'aliases', where),
+        aliases_by_supplier=global_aliases,
+        scoped_aliases_by_supplier=scoped_aliases,
     )
 
 
@@ -206,6 +288,36 @@ def _refuse_ambiguous_aliases(templates: list[StarterTemplate]) -> None:
                         f'"{template.name}"'
                     )
                 template_by_alias[comparable_alias] = template.name
+        template_by_scoped_alias: dict[tuple[str, str], str] = {}
+        for template in templates:
+            for alias in template.scoped_aliases_for(supplier):
+                comparable_alias = comparable_supplier_name(alias.name)
+                if comparable_alias in template_names:
+                    raise StarterTreeFileError(
+                        f'template "{template.name}": {supplier} alias "{alias.name}" is a template name, which '
+                        'matches by name'
+                    )
+                for category_name in alias.supplier_category_names:
+                    key = (comparable_alias, comparable_supplier_name(category_name))
+                    if key in template_by_scoped_alias and template_by_scoped_alias[key] != template.name:
+                        raise StarterTreeFileError(
+                            f'{supplier} alias "{alias.name}" in "{category_name}" is given to both '
+                            f'"{template_by_scoped_alias[key]}" and "{template.name}"'
+                        )
+                    template_by_scoped_alias[key] = template.name
+
+
+def _refuse_scopes_no_leaf_lists(templates: list[StarterTemplate], leaves: list[StarterCategory]) -> None:
+    for supplier in SUPPLIER_KEYS:
+        listed = {comparable_supplier_name(name) for leaf in leaves for name in leaf.supplier_categories_for(supplier)}
+        for template in templates:
+            for alias in template.scoped_aliases_for(supplier):
+                unlisted = [each for each in alias.supplier_category_names if comparable_supplier_name(each) not in listed]
+                if unlisted:
+                    raise StarterTreeFileError(
+                        f'template "{template.name}": {supplier} alias "{alias.name}" is scoped to {unlisted}, which '
+                        f'no leaf lists as a {supplier} category'
+                    )
 
 
 def _supplier_name_sources(document: dict) -> dict[str, str]:
@@ -258,6 +370,7 @@ def starter_tree_from_json(document: object) -> StarterTree:
         else:
             leaves_by_family_name[category.family_name].append(category)
 
+    _refuse_scopes_no_leaf_lists(templates, [leaf for leaves in leaves_by_family_name.values() for leaf in leaves])
     return StarterTree(
         name=_text(document, 'name', 'tree'),
         description=_text(document, 'description', 'tree', required=False),

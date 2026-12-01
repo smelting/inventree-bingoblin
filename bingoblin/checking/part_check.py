@@ -251,8 +251,13 @@ def part_check_plan_for(
     *,
     download_part_photos: bool,
 ) -> PartCheckPlan:
+    supplier_category = product.deepest_category
     parameter_plan = part_parameter_plan_for(
-        product.parameters, choices, remembered_mappings, may_write_part_parameters=True
+        product.parameters,
+        choices,
+        remembered_mappings,
+        may_write_part_parameters=True,
+        supplier_category_name=supplier_category.name if supplier_category is not None else None,
     )
     current = current_parameters_by_template_id(part)
     parameters = tuple(

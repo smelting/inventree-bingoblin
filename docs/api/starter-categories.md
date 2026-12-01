@@ -9,7 +9,7 @@ All endpoints are under `/plugin/bingoblin/`, need a signed-in user, and return 
 | GET | `starter-categories/plan/` | Say, for every category, parameter template and category parameter of the tree, whether a Create would make it, reuse it or skip it. Writes nothing. |
 | POST | `starter-categories/apply/` | Create what the selected leaves need and is missing. |
 
-The tree ships with the plugin in `bingoblin/starter_categories/electronics.json`: 17 families, 74 leaves and 174 parameter templates. The JSON examples below were produced by the backend code in the test environment. The database held a non-structural category `Electronics` (id 1), a non-structural `Electronics/Capacitors` (id 2), and a template `Resistance` with units `kohm`. Lists are shortened.
+The tree ships with the plugin in `bingoblin/starter_categories/electronics.json`: 17 families, 74 leaves and 226 parameter templates. The JSON examples below were produced by the backend code in the test environment. The database held a non-structural category `Electronics` (id 1), a non-structural `Electronics/Capacitors` (id 2), and a template `Resistance` with units `kohm`. Lists are shortened.
 
 ## The rules
 
@@ -17,6 +17,7 @@ The tree ships with the plugin in `bingoblin/starter_categories/electronics.json
 - **Parents are structural.** Every category with children is structural, so no part can be filed in it, and every leaf is not. A new family is always created structural.
 - **Templates on leaves only.** InvenTree copies a category's templates to every part created in it *and in its subcategories*. A template on a family would therefore reach every leaf.
 - **Nothing is deleted.** Nothing existing is changed either, with one exception: an explicit "Make structural" tick (below).
+- **A newer tree only adds.** A plugin update may add templates to leaves, but never renames or removes one. Applying it again to categories made by an older tree creates only the new templates and their category parameters; the page lists them per leaf (`+N new parameters`) and in the confirm step.
 - **Matching is by name, never by id.**
   - A family matches a category with the same name under the chosen parent, at the top level when there is none.
   - A leaf matches a child of its family's category.
@@ -52,7 +53,8 @@ An existing family, or the chosen parent, that is not structural is reused with 
 The tree file also holds each supplier's own names, keyed `digikey`, `lcsc` and `mouser`. The plan and apply endpoints do not return them; the receive uses them (docs/api/receive.md).
 
 - A **template's `aliases`** are the names a supplier gives the same parameter where it differs from the template name, for example LCSC's `Pd - Power Dissipation` for `Power - Max`. A DigiKey, LCSC or Mouser parameter whose name is one of that supplier's aliases fills the template, but only when the user already has an enabled template with that name. A receive never creates a template. A name match and the user's pick win over an alias, and an alias wins over a remembered mapping.
-- No alias may equal a template name, or another template's alias, for the same supplier, compared trimmed and case-insensitively. A file that breaks this is refused.
+- An alias may be **scoped** to supplier categories: `{"name": "Resistance @ 25℃", "supplier_categories": ["NTC Thermistors", "PTC Thermistors"]}`. It fills the template only when the product's supplier category (DigiKey's category, LCSC's `catalogName`, Mouser's `Category`) is one of those. A plain string alias applies in every category. A scoped alias is checked before plain ones, so one supplier name can fill different templates in different categories, for example LCSC's `Resonant Frequency` fills `Frequency` for a buzzer and `Frequency - Self Resonant (Hz)` for a speaker.
+- No alias may equal a template name, compared trimmed and case-insensitively. A plain alias may not be another template's plain alias for the same supplier, and a scoped alias may not be another template's scoped alias for the same supplier and supplier category. Every scoped alias's supplier categories must be listed by some leaf for that supplier. A file that breaks any of this is refused.
 - A **leaf's `supplier_categories`** are the supplier categories its parts are filed under. When a new part's DigiKey, LCSC or Mouser category has no remembered InvenTree category, and exactly one existing, non-structural InvenTree category is a leaf listing it, the card preselects that category as a suggestion. The part is filed there only once the user confirms it. Families carry no supplier categories.
 - `supplier_name_sources` says where each supplier's names come from.
 - DigiKey, LCSC and Mouser receives use these names.

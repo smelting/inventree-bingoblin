@@ -476,6 +476,7 @@ def receive_plan_for(
             parameter_template_choices,
             remembered_parameter_mappings,
             may_write_part_parameters=may_write_part_parameters,
+            supplier_category_name=digikey_category.name if digikey_category is not None else None,
         )
         if kind is ReceivePlanKind.NEW_PART
         else PartParameterPlan()

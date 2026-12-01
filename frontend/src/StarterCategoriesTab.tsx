@@ -38,6 +38,7 @@ import {
   type StarterStatus,
   type StarterStructuralChange,
   TOP_LEVEL_PICKER_VALUE,
+  confirmQuestion,
   everyLeafPath,
   familySelection,
   familyStatus,
@@ -50,6 +51,7 @@ import {
   recommendedLeafPaths,
   selectionCreatesNothing,
   selectionSummary,
+  templatesAddedToExistingLeaf,
   selectionWithinPlan,
   starterApplyRequestBody,
   starterPlanEndpoint,
@@ -141,6 +143,7 @@ function LeafRow({
   onExpand: () => void;
 }) {
   const notes = [...leaf.notes, ...(leaf.conflict_reason ? [leaf.conflict_reason] : []), ...(leaf.optional ? ['optional'] : [])];
+  const addedTemplateCount = templatesAddedToExistingLeaf(leaf).length;
   return (
     <Stack gap={2} data-starter-leaf={leaf.path}>
       <Group gap='xs' wrap='nowrap'>
@@ -160,6 +163,11 @@ function LeafRow({
             <Text size='xs' c='dimmed'>
               {leaf.templates.length}
             </Text>
+            {addedTemplateCount > 0 && (
+              <Text size='xs' c='blue' data-starter-leaf-additions={leaf.path}>
+                +{addedTemplateCount} new {addedTemplateCount === 1 ? 'parameter' : 'parameters'}
+              </Text>
+            )}
             {notes.length > 0 && (
               <Text size='xs' c='dimmed' fs='italic'>
                 {notes.join('; ')}
@@ -300,8 +308,8 @@ function ConfirmPanel({
   return (
     <Paper withBorder p='md' data-starter-confirm='true'>
       <Stack gap='sm'>
-        <Text fw={600}>
-          Create {summary.selectedLeafCount} {summary.selectedLeafCount === 1 ? 'leaf' : 'leaves'} under {parentLabel}?
+        <Text fw={600} data-starter-confirm-question='true'>
+          {confirmQuestion(summary, parentLabel)}
         </Text>
         <SummaryTable summary={summary} />
         {madeStructuralPathstrings.length > 0 && (
@@ -320,8 +328,19 @@ function ConfirmPanel({
             </Stack>
           </Alert>
         )}
+        {summary.existingLeafAdditions.length > 0 && (
+          <Alert color='blue' title='Existing categories get new parameters' data-starter-existing-additions='true'>
+            <Stack gap={2}>
+              {summary.existingLeafAdditions.map((addition) => (
+                <Text size='sm' key={addition.path}>
+                  <b>{addition.path}</b>: {addition.templateNames.join(', ')}
+                </Text>
+              ))}
+            </Stack>
+          </Alert>
+        )}
         <Text size='xs' c='dimmed'>
-          Nothing that exists is deleted, and nothing is changed except what you ticked "Make structural".
+          Nothing that exists is deleted or renamed, and nothing is changed except what you ticked "Make structural".
         </Text>
         <Group gap='xs'>
           <Button onClick={onCreate} loading={applying} data-starter-confirm-create='true'>

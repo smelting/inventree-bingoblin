@@ -4,7 +4,9 @@ tree's key for the label's supplier (SupplierProfile.starter_supplier_key): 'dig
 Starter alias (starter_alias_template_for): a supplier parameter whose name is not a template's name, is not picked on
 the card, but equals (trimmed, case-insensitive) one of that supplier's aliases of a starter template fills the
 InvenTree template with the starter template's name, when the user has one that is enabled and offered for parts. A
-template is never created here; without that template the parameter stays unmatched.
+scoped alias counts only when supplier_category_name, the part's supplier category (DigiKey's category, LCSC's
+catalogName), is one of its supplier categories, and is looked up before the global aliases. A template is never
+created here; without that template the parameter stays unmatched.
 
 Suggested category (starter_category_suggestion_for): when a new part's supplier category has no remembered InvenTree
 category, the starter leaves whose supplier_categories list that supplier category name are looked up in InvenTree by
@@ -25,11 +27,16 @@ from part.models import PartCategory
 from ..starter_categories.starter_tree import comparable_supplier_name, electronics_starter_tree
 
 def starter_alias_template_for(
-    supplier: str, parameter_name: str, offered_templates_by_comparable_name: dict[str, ParameterTemplate]
+    supplier: str,
+    parameter_name: str,
+    offered_templates_by_comparable_name: dict[str, ParameterTemplate],
+    supplier_category_name: str | None = None,
 ) -> ParameterTemplate | None:
     """offered_templates_by_comparable_name maps comparable_supplier_name(template.name) to the templates a receive
     may fill."""
-    starter_template = electronics_starter_tree().template_for_supplier_alias(supplier, parameter_name)
+    starter_template = electronics_starter_tree().template_for_supplier_alias(
+        supplier, parameter_name, supplier_category_name
+    )
     if starter_template is None:
         return None
     return offered_templates_by_comparable_name.get(comparable_supplier_name(starter_template.name))
