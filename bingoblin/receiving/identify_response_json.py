@@ -233,6 +233,7 @@ def manufacturer_section_json(match: InventreeMatch | None) -> dict | None:
             for each in match.manufacturer_options
         ],
         'new_manufacturer_allowed': match.new_manufacturer_allowed,
+        'label_manufacturer_name_to_confirm': match.label_manufacturer_name_to_confirm,
     }
 
 

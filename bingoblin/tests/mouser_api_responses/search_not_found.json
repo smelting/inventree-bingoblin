@@ -1,0 +1,11 @@
+{
+  "_fixture_provenance": "Hand-written, not recorded: no Mouser Search API key was available. The shape follows Mouser's published Search API v1 schema (https://api.mouser.com/api/docs/v1, SearchResponseRoot / MouserPart); manufacturer part numbers and names are real, the Mouser part numbers, attribute values and URLs are illustrative.",
+  "status_code": 200,
+  "body": {
+    "Errors": [],
+    "SearchResults": {
+      "NumberOfResult": 0,
+      "Parts": []
+    }
+  }
+}

@@ -1,5 +1,5 @@
 """What the starter tree's supplier names (starter_categories/electronics.json) do in a receive. supplier is the starter
-tree's key for the label's supplier (SupplierProfile.starter_supplier_key): 'digikey' or 'lcsc'.
+tree's key for the label's supplier (SupplierProfile.starter_supplier_key): 'digikey', 'lcsc' or 'mouser'.
 
 Starter alias (starter_alias_template_for): a supplier parameter whose name is not a template's name, is not picked on
 the card, but equals (trimmed, case-insensitive) one of that supplier's aliases of a starter template fills the

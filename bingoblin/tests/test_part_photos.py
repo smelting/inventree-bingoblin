@@ -56,9 +56,13 @@ class PhotoUrlRulesTest(unittest.TestCase):
     def test_digikey_photo_hosts_are_only_the_recorded_media_host(self):
         self.assertEqual(digikey_photo_source().allowed_hosts, DIGIKEY_HOSTS)
 
-    def test_a_supplier_without_an_allowlist_downloads_nothing(self):
+    def test_mouser_photos_come_only_from_mouser_s_host(self):
+        mouser_hosts = product_photo_source_for(Supplier.MOUSER, 'x').allowed_hosts
+        self.assertEqual(
+            checked_photo_url('https://www.mouser.com/images/x.jpg', mouser_hosts), 'https://www.mouser.com/images/x.jpg'
+        )
         with self.assertRaises(ProductPhotoRefused):
-            checked_photo_url('https://www.mouser.com/images/x.jpg', product_photo_source_for(Supplier.MOUSER, 'x').allowed_hosts)
+            checked_photo_url('https://mm.digikey.com/a.jpg', mouser_hosts)
 
     def test_protocol_relative_links_get_https(self):
         self.assertEqual(checked_photo_url('//mm.digikey.com/a.jpg', DIGIKEY_HOSTS), 'https://mm.digikey.com/a.jpg')

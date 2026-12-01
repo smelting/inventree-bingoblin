@@ -1,6 +1,6 @@
 /**
  * The name of the supplier a scan card's part came from, as its wording uses it. The server answers every identified
- * supplier (DigiKey, LCSC) in the same shape and the card words it with the label's supplier: "Verified by LCSC",
+ * supplier (DigiKey, LCSC, Mouser) in the same shape and the card words it with the label's supplier: "Verified by LCSC",
  * "From LCSC". Fields keep their digikey_ names for every supplier; only the visible wording changes.
  *
  * The card puts the name in SupplierNameContext, so its panels (receive, check) read it with useSupplierName; pure
@@ -9,7 +9,7 @@
 import { createContext, useContext } from 'react';
 
 export const DEFAULT_SUPPLIER_NAME = 'DigiKey';
-export const LOOKED_UP_SUPPLIER_NAMES = ['DigiKey', 'LCSC'] as const;
+export const LOOKED_UP_SUPPLIER_NAMES = ['DigiKey', 'LCSC', 'Mouser'] as const;
 
 /** The label's supplier when BinGoblin looks it up, DigiKey otherwise (a card that never got that far). */
 export function supplierNameOfLabel(label: { supplier: string } | null | undefined): string {
@@ -24,7 +24,7 @@ export function inSupplierWording(digikeyText: string, supplierName: string): st
 
 /**
  * The ?supplier= query of a remembered-choice endpoint: none for DigiKey, so a DigiKey request is the one it always
- * was; the supplier's name otherwise, because LCSC's ids are its own.
+ * was; the supplier's name otherwise, because every other supplier's ids are its own.
  */
 export function supplierQueryOf(supplierName: string = DEFAULT_SUPPLIER_NAME): string {
   return supplierName === DEFAULT_SUPPLIER_NAME ? '' : `?supplier=${encodeURIComponent(supplierName)}`;

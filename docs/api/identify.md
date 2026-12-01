@@ -82,7 +82,7 @@ The outcome decides what the page shows. Those marked **blocks** must not lead t
 |---|---|---|
 | `refused_garbled_scan` | blocks | Ask for a rescan. Nothing was looked up. |
 | `nothing_to_look_up` | blocks | The label has neither a DigiKey part number nor an MPN. Ask for a rescan, or for manual entry. |
-| `supplier_not_supported` | blocks | Mouser labels are decoded but not looked up yet. |
+| `supplier_not_supported` | blocks | A label of a supplier BinGoblin does not look up. DigiKey, LCSC and Mouser labels never get it. |
 | `credentials_not_set` | blocks | Show `message` exactly: "DigiKey API credentials are not set — add them in Admin Center > Plugins > BinGoblin". |
 | `digikey_authentication_failed` | blocks | DigiKey refused the client ID or secret. |
 | `digikey_rate_limited` | blocks | Show `message`, which includes DigiKey's wait time when it sent one. |
@@ -96,6 +96,15 @@ The outcome decides what the page shows. Those marked **blocks** must not lead t
 | `lcsc_server_error` | blocks | LCSC answered with an HTTP error. Offer to retry. |
 | `lcsc_malformed_response` | blocks | LCSC answered with something unreadable, or for another part number, so nothing was verified. |
 | `lcsc_not_found` | blocks | LCSC has no part with this C-number. LCSC cannot be searched by MPN, so nothing else is asked. |
+| `mouser_lookups_off` | blocks | A Mouser label while the `MOUSER_LOOKUPS` setting is off. Nothing was asked. |
+| `mouser_api_key_not_set` | blocks | No `MOUSER_SEARCH_API_KEY` is set. Nothing was asked. |
+| `mouser_authentication_failed` | blocks | Mouser refused the API key. |
+| `mouser_rate_limited` | blocks | BinGoblin's own Mouser limits (30 lookups a minute, 1,000 a day), or Mouser reported a limit. Offer to retry later. |
+| `mouser_unreachable` | blocks | Network error or timeout (15 s). Offer to retry. |
+| `mouser_server_error` | blocks | Mouser answered with an HTTP error. Offer to retry. |
+| `mouser_request_rejected` | blocks | Mouser reported an error other than a key or limit problem. |
+| `mouser_malformed_response` | blocks | Mouser answered with something unreadable, so nothing was verified. |
+| `mouser_not_found` | asks | Mouser has no part with exactly this MPN (or typed Mouser part number). `digikey.manual_mpn_entry_offered` is true: ask for the MPN from the bag and send it as `typed_manufacturer_part_number`. |
 | `digikey_not_found` | asks | `digikey.manual_mpn_entry_offered` is true. Ask the user to type the MPN from the bag, then send it as `typed_manufacturer_part_number`. |
 | `choose_digikey_candidate` | asks | Show `digikey.candidates` (up to 5) and send the chosen `candidate_key`. If `digikey.candidate_list_may_be_incomplete` is true, the search was cut short and the right part may be missing, so offer a rescan or manual MPN as well. |
 | `too_many_matches` | asks | `digikey.exact_match_count` is above 5. Show `digikey.exact_match_manufacturer_names` and send the user's text as `narrow_by_manufacturer_name`. |
@@ -1202,7 +1211,7 @@ The next request adds `"narrow_by_manufacturer_name": "diotec"`. That gives `cho
 ```json
 {
   "outcome": "supplier_not_supported",
-  "message": "Mouser lookups are not supported yet; only DigiKey and LCSC parts are identified.",
+  "message": "Unknown lookups are not supported; only DigiKey, LCSC and Mouser parts are identified.",
   "label": "…",
   "digikey": null,
   "identity_conflicts": [],
@@ -1310,9 +1319,25 @@ An LCSC label (`label.supplier` `"LCSC"`, `barcode_format` `"lcsc_qr_code"`) is 
 
 BinGoblin sends `User-Agent: BinGoblin/<version> (InvenTree plugin)`, waits at most 10 s, asks LCSC at most 30 times in any 60 s per server process, and keeps each answer (including "no such part") for 15 minutes.
 
+## Mouser labels
+
+A Mouser bag carries an ISO/IEC 15434 DataMatrix (`label.supplier` `"Mouser"`): K the customer's purchase order and 14K its line, 1P the MPN, Q the quantity, 11K Mouser's sales order, 4L the country of origin, 1V the manufacturer's name, and sometimes 10D a date code and 1T a lot. P, when a label has it, is kept apart from 1P: it is `supplier_sku` only when it has a Mouser part number's form (`595-TCAN332DR`), and `customer_part_number` otherwise.
+
+The part is looked up with Mouser's Search API, `POST https://api.mouser.com/api/v1/search/partnumber?apiKey=<key>` with `{"SearchByPartRequest": {"mouserPartNumber": "<1P>", "partSearchOptions": "Exact"}}`. The answer fills the same sections as DigiKey's:
+
+- Only parts whose MPN equals 1P exactly (case and all) count; a part Mouser lists but does not sell (Mouser part number "N/A") is left out. None: `mouser_not_found`, which offers typing the MPN. Several Mouser part numbers for one MPN: `choose_digikey_candidate`, the user picks. A label with a Mouser-form P is looked up by it, and a P whose part names another MPN is an `identity_conflict` resolved as for DigiKey (in Mouser words).
+- A hand-typed Mouser part number (`supplier: "Mouser"`, `supplier_sku`) is looked up the same way; it has no receipt key.
+- `product.digikey_product_numbers` holds the Mouser part number, `product.manufacturer_name` is Mouser's name, `category_path` is Mouser's one category, `photo_url` is on `www.mouser.com`, the parameters are Mouser's ProductAttributes (repeated values joined with ", "). Mouser sends no ids, so `digikey_manufacturer_id`, category ids and parameter ids are derived from the exact name (the first 48 bits of its SHA-256): only exactly the same name shares a remembered choice.
+- The label's 1V must agree with Mouser's manufacturer name. When they differ (1V "TI", Mouser "Texas Instruments"), the company is resolved by Mouser's name (exact name, then remembered pick) and must be the same company 1V resolves to (exact name, then remembered pick). If 1V resolves to nothing yet, or to another company, the outcome is `choose_manufacturer` with the one company to confirm, `new_manufacturer_allowed` false and `manufacturer.label_manufacturer_name_to_confirm` set to the 1V name (null otherwise); confirming remembers it for both names. Nothing is matched by similarity alone.
+- Matching to InvenTree is the same as for DigiKey, with the Mouser supplier company: the supplier part whose SKU is the Mouser part number first, then MPN plus manufacturer.
+- Remembered manufacturers, categories and parameter mappings are Mouser's own (`?supplier=Mouser` on the list and delete endpoints).
+- A failure is one of the `mouser_*` outcomes, with `digikey_error` filled in as for DigiKey (never the key). Every failure blocks.
+
+BinGoblin waits at most 15 s, asks Mouser at most 30 times in any 60 s and 1,000 times in any 24 h per server process (Mouser's own limits per key), and keeps each answer for an hour. Failures are not kept.
+
 ## Remembered manufacturer choices
 
-Each supplier has its own remembered choices, because the ids are the supplier's own. The list endpoint returns every supplier's, each row starting with `supplier` (`"DigiKey"` or `"LCSC"`). `DELETE` forgets DigiKey's without a query, as before LCSC, and another supplier's with `?supplier=LCSC`; an unknown supplier is a 400. The DigiKey store keeps its metadata key; LCSC's is `remembered_manufacturer_choices_lcsc`.
+Each supplier has its own remembered choices, because the ids are the supplier's own. The list endpoint returns every supplier's, each row starting with `supplier` (`"DigiKey"`, `"LCSC"` or `"Mouser"`). `DELETE` forgets DigiKey's without a query, as before LCSC, and another supplier's with `?supplier=LCSC` or `?supplier=Mouser`; an unknown supplier is a 400. The DigiKey store keeps its metadata key; LCSC's is `remembered_manufacturer_choices_lcsc`, Mouser's `remembered_manufacturer_choices_mouser`.
 
 When the user picks an existing manufacturer (`manufacturer_choice.company_id`) for a DigiKey manufacturer that has no exact-name match, the plugin remembers the choice under DigiKey's manufacturer ID. The DigiKey name is not used as the key. The choice is stored once the scan reaches `new_part`, `add_stock_to_existing_part` or `choose_existing_part`. It is not stored when the scan ends in a conflict.
 
@@ -1359,6 +1384,9 @@ The settings are in Admin Center > Plugins > BinGoblin.
 | `DIGIKEY_CLIENT_ID`, `DIGIKEY_CLIENT_SECRET` | The DigiKey API app credentials. They are protected, so the settings API shows `***`. The plugin uses one client per server process and reuses its token. Changing either setting takes effect at the next scan. |
 | `DIGIKEY_SUPPLIER_COMPANY` | The InvenTree supplier company that is DigiKey. When it is empty, the plugin uses the only supplier whose name, ignoring case and punctuation, contains "digikey". If there are several, the result is `digikey_supplier_company_unclear`. If there are none, the supplier part check is skipped and a notice says so. |
 | `LCSC_LOOKUPS` | Bool, default true. Off: an LCSC label stops at `lcsc_lookups_off` and LCSC is never asked. |
+| `MOUSER_LOOKUPS` | Bool, default true. Off: a Mouser label stops at `mouser_lookups_off` and Mouser is never asked. |
+| `MOUSER_SEARCH_API_KEY` | Mouser's Search API key (mouser.com, My Account > APIs). Protected. Empty: a Mouser label stops at `mouser_api_key_not_set`. |
+| `MOUSER_SUPPLIER_COMPANY` | The InvenTree supplier company that is Mouser, found like LCSC's (a supplier whose name contains "mouser"). A receive that finds none creates "Mouser" (`https://www.mouser.com`) and sets this setting. |
 | `LCSC_SUPPLIER_COMPANY` | The InvenTree supplier company that is LCSC, found like DigiKey's (a supplier whose name contains "lcsc"). A receive that finds none creates "LCSC" (`https://www.lcsc.com`) and sets this setting. |
 | `DOWNLOAD_PART_PHOTOS` | Bool, default true. When a receive creates a part, the supplier's product photo becomes its image (`receive_plan.photo_will_be_added`, see receive.md, *Part image*). A receive never changes an existing part's image; a part check offers adding or replacing it (check.md). Off: neither happens. |
 

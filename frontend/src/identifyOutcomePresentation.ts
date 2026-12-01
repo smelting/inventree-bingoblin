@@ -67,6 +67,15 @@ export const PRESENTATION_BY_OUTCOME: Record<IdentifyOutcome, OutcomePresentatio
   lcsc_server_error: blocking('LCSC server error', 'LCSC error', true),
   lcsc_malformed_response: blocking('LCSC answered with something unreadable', 'LCSC unreadable'),
   lcsc_not_found: blocking('LCSC part number not found', 'Not found'),
+  mouser_lookups_off: blocking('Mouser lookups are switched off', 'Mouser off'),
+  mouser_api_key_not_set: blocking('The Mouser Search API key is not set', 'No Mouser key'),
+  mouser_authentication_failed: blocking('Mouser refused the API key', 'Mouser refused'),
+  mouser_rate_limited: blocking("Mouser's request limit is reached", 'Rate limited', true),
+  mouser_unreachable: blocking('Mouser did not answer', 'Mouser unreachable', true),
+  mouser_server_error: blocking('Mouser server error', 'Mouser error', true),
+  mouser_request_rejected: blocking('Mouser rejected the search', 'Mouser rejected'),
+  mouser_malformed_response: blocking('Mouser answered with something unreadable', 'Mouser unreadable'),
+  mouser_not_found: question('Mouser has no part with this MPN', 'Type the MPN'),
 };
 
 /** An outcome this page does not know (a newer server) blocks, so it can never lead to receiving. */

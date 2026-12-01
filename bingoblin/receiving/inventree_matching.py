@@ -135,6 +135,8 @@ class InventreeMatch:
 
     matched_parts lists the resolved manufacturer's parts with this MPN; chosen_part is the one stock goes to.
     new_manufacturer_allowed is False when several companies carry DigiKey's name exactly: the user picks among them.
+    label_manufacturer_name_to_confirm is the label's manufacturer name (Mouser's 1V) when the one option is a company
+    the user confirms for both that name and the supplier's; the confirmation is remembered for both.
     """
 
     outcome: InventreeMatchOutcome
@@ -153,6 +155,7 @@ class InventreeMatch:
     same_manufacturer_part_number_under_other_manufacturers: tuple[ManufacturerPartRecord, ...] = ()
     rejected_choices: tuple[MatchRejectedChoice, ...] = ()
     notices: tuple[str, ...] = ()
+    label_manufacturer_name_to_confirm: str | None = None
 
 
 def _trimmed(value: str | None) -> str:
@@ -472,11 +475,14 @@ class _Matcher:
         self.manufacturer = None
         self.remembered_choice = None
         self.choice_to_remember = None
-        return self.match(
-            InventreeMatchOutcome.CHOOSE_MANUFACTURER,
-            explanation,
-            manufacturer_options=(ManufacturerOption(company, 1.0, True, False),),
-            new_manufacturer_allowed=False,
+        return replace(
+            self.match(
+                InventreeMatchOutcome.CHOOSE_MANUFACTURER,
+                explanation,
+                manufacturer_options=(ManufacturerOption(company, 1.0, True, False),),
+                new_manufacturer_allowed=False,
+            ),
+            label_manufacturer_name_to_confirm=self.component.label_manufacturer_name,
         )
 
     def label_company_confirmation(self, label_company: CompanyRecord) -> InventreeMatch:

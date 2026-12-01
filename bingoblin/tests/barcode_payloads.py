@@ -260,3 +260,53 @@ def as_group_separated(fields: tuple[str, ...]) -> str:
 
 
 OBSOLETE_CUT_TAPE_TPS72325DBVT = as_backtick_separated(OBSOLETE_CUT_TAPE_TPS72325DBVT_FIELDS)
+
+
+DUMMY_MOUSER_PURCHASE_ORDER = '00000001'
+DUMMY_MOUSER_ORDER_LINE = '001'
+DUMMY_MOUSER_SALES_ORDER = '000000001'
+DUMMY_MOUSER_LOT = '0000000.0'
+
+
+def mouser_label_fields(
+    manufacturer_part_number: str,
+    quantity: int,
+    manufacturer_name: str,
+    country: str,
+    date_code: str | None = None,
+    lot: str | None = None,
+    order_line: str = DUMMY_MOUSER_ORDER_LINE,
+    sales_order: str = DUMMY_MOUSER_SALES_ORDER,
+) -> tuple[str, ...]:
+    """A Mouser bag label's fields in the order Mouser prints them: K, 14K, 1P, Q, 11K, [10D, 1T], 4L, 1V. Order, line,
+    sales order and lot are dummies."""
+    return (
+        f'K{DUMMY_MOUSER_PURCHASE_ORDER}',
+        f'14K{order_line}',
+        f'1P{manufacturer_part_number}',
+        f'Q{quantity}',
+        f'11K{sales_order}',
+        *((f'10D{date_code}',) if date_code else ()),
+        *((f'1T{lot}',) if lot else ()),
+        f'4L{country}',
+        f'1V{manufacturer_name}',
+    )
+
+
+MOUSER_LABEL_SHAPES = (
+    ('GRM32EC72A106KE05L', 10, 'Murata', 'JP', None, None),
+    ('TCAN332DR', 2, 'TI', 'MX', None, None),
+    ('LTC2865IDE#PBF', 455, 'Analog Devices Inc.', 'MY', '2111', DUMMY_MOUSER_LOT),
+    ('TCAN332DR', 5, 'TI', 'MX', None, None),
+    ('NTCG103JF103JTDS', 10, 'TDK', 'JP', None, None),
+    ('SMD1206B025TF', 10, 'YAGEO', 'CN', None, None),
+    ('TLS203B0EJV33XUMA1', 5, 'Infineon', 'MY', None, None),
+    ('UCC5304DWVR', 2, 'TI', 'PH', None, None),
+)
+"""(MPN, quantity, 1V, 4L, 10D, 1T) of eight Mouser bags as this site's NETUM C750 scanned them: real MPNs,
+manufacturer names and quantities; every order, line, sales order and lot is a dummy."""
+
+MOUSER_BAGS_BACKTICK_SEPARATED = tuple(as_backtick_separated(mouser_label_fields(*shape)) for shape in MOUSER_LABEL_SHAPES)
+MOUSER_TCAN332DR = as_group_separated(mouser_label_fields(*MOUSER_LABEL_SHAPES[1]))
+MOUSER_LTC2865 = as_group_separated(mouser_label_fields(*MOUSER_LABEL_SHAPES[2]))
+MOUSER_GRM32 = as_group_separated(mouser_label_fields(*MOUSER_LABEL_SHAPES[0]))

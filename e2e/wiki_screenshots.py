@@ -18,6 +18,12 @@ at the top level; what it created is deleted again.
 
 LCSC is the recorded fake too (e2e/fake_lcsc_api.py, answering the recorded C17168); its photo host is answered in the
 browser with a drawing of a chip resistor. The LCSC label's sales order and pick batch are the dummies of SITE_LCSC.
+
+test_take_mouser_screenshots takes the Mouser scenes on their own page (select it with -k mouser): a TCAN332DR bag
+whose label says "TI" while Mouser says "Texas Instruments" (the confirmation, the plan, the received card), the same
+bag scanned again, and the plugin's settings with the Mouser rows. Mouser is the fake (e2e/fake_mouser_api.py) with
+its fake key; its photo host is answered in the browser with a drawing of an SOIC. The label's purchase order, line,
+sales order and lot are the dummies of barcode_payloads.
 """
 
 import dataclasses
@@ -26,6 +32,7 @@ import os
 from pathlib import Path
 
 import pytest
+from fake_mouser_api import FAKE_MOUSER_SEARCH_API_KEY
 from PIL import Image, ImageDraw
 from receive_page_driver import ReceivePageDriver
 from test_receive_page_check_mode import check_panel, choose_scan_mode, press_check_apply, wait_for_check_answer
@@ -44,6 +51,7 @@ from bingoblin.tests import barcode_payloads
 
 OUTPUT_DIRECTORY_ENVIRONMENT_VARIABLE = 'WIKI_SCREENSHOT_OUTPUT_DIRECTORY'
 VIEWPORT = {'width': 1280, 'height': 900}
+SETTINGS_SCENE_VIEWPORT_HEIGHT = 1600
 DEVICE_SCALE_FACTOR = 1
 PNG_PALETTE_COLOR_COUNT = 256
 CROP_MARGIN_PIXELS = 12
@@ -92,6 +100,13 @@ RESISTOR_CATEGORY_NAME = 'Chip resistors'
 RESISTOR_TEMPLATE_UNITS_BY_NAME = {'Resistance': 'ohm', 'Power': 'W'}
 RESISTOR_CATEGORY_TEMPLATE_NAMES = ('Resistance', 'Power', 'Voltage Rating', 'Tolerance')
 LCSC_PHOTO_HOST_ROUTE = '**://assets.lcsc.com/**'
+MOUSER_PHOTO_HOST_ROUTE = '**://www.mouser.com/**'
+MOUSER_SCAN = barcode_payloads.MOUSER_TCAN332DR
+MOUSER_MANUFACTURER_PART_NUMBER = 'TCAN332DR'
+MOUSER_SUPPLIER_NAME = 'Mouser'
+MOUSER_SUPPLIER_SETTING_KEY = 'MOUSER_SUPPLIER_COMPANY'
+MOUSER_KEY_SETTING_KEY = 'MOUSER_SEARCH_API_KEY'
+MOUSER_CATEGORY_NAME = 'CAN transceivers'
 DIGIKEY_SUPPLIER_NAME = 'DigiKey'
 DIGIKEY_SUPPLIER_SETTING_KEY = 'DIGIKEY_SUPPLIER_COMPANY'
 TOP_CATEGORY_NAME = 'Capacitors'
@@ -193,10 +208,29 @@ def chip_photo_jpeg(body_colour: tuple[int, int, int]) -> bytes:
     return encoded.getvalue()
 
 
+def soic_photo_jpeg() -> bytes:
+    """A plain drawing of an SOIC-8, standing in for Mouser's product photo in the browser."""
+    photo = Image.new('RGB', (300, 300), (255, 255, 255))
+    drawing = ImageDraw.Draw(photo)
+    for pin in range(4):
+        left = 88 + pin * 34
+        drawing.rectangle((left, 70, left + 16, 104), fill=(200, 200, 205), outline=(150, 150, 158))
+        drawing.rectangle((left, 196, left + 16, 230), fill=(200, 200, 205), outline=(150, 150, 158))
+    drawing.rounded_rectangle((70, 100, 230, 200), radius=6, fill=(32, 32, 36))
+    drawing.ellipse((84, 176, 96, 188), fill=(70, 70, 76))
+    encoded = io.BytesIO()
+    photo.save(encoded, format='JPEG', quality=90)
+    return encoded.getvalue()
+
+
 def answer_supplier_photos_with_drawings(context) -> None:
-    """DigiKey's photos are a chip capacitor, LCSC's a chip resistor."""
+    """DigiKey's photos are a chip capacitor, LCSC's a chip resistor, Mouser's an SOIC."""
     capacitor_photo = chip_photo_jpeg((196, 160, 112))
     resistor_photo = chip_photo_jpeg((40, 40, 44))
+    soic_photo = soic_photo_jpeg()
+    context.route(
+        MOUSER_PHOTO_HOST_ROUTE, lambda route: route.fulfill(status=200, body=soic_photo, content_type='image/jpeg')
+    )
     context.route(
         DIGIKEY_PHOTO_HOST_ROUTE, lambda route: route.fulfill(status=200, body=capacitor_photo, content_type='image/jpeg')
     )
@@ -211,6 +245,7 @@ def delete_everything_the_scenes_may_have_written(rest_api) -> None:
         PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER,
         LCSC_MANUFACTURER_PART_NUMBER,
         OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER,
+        MOUSER_MANUFACTURER_PART_NUMBER,
     ):
         rest_api.delete_parts_with_manufacturer_part_number(manufacturer_part_number)
     rest_api.delete_companies_named(
@@ -220,11 +255,14 @@ def delete_everything_the_scenes_may_have_written(rest_api) -> None:
         LCSC_MANUFACTURER_NAME,
         LCSC_SUPPLIER_NAME,
         OBSOLETE_CUT_TAPE_MANUFACTURER_NAME,
+        MOUSER_SUPPLIER_NAME,
     )
-    rest_api.delete_part_categories_named(TOP_CATEGORY_NAME, CATEGORY_NAME, RESISTOR_CATEGORY_NAME)
+    rest_api.delete_part_categories_named(TOP_CATEGORY_NAME, CATEGORY_NAME, RESISTOR_CATEGORY_NAME, MOUSER_CATEGORY_NAME)
     rest_api.delete_stock_locations_named(LOCATION_NAME)
     rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, '')
     rest_api.set_plugin_setting(LCSC_SUPPLIER_SETTING_KEY, '')
+    rest_api.set_plugin_setting(MOUSER_SUPPLIER_SETTING_KEY, '')
+    rest_api.set_plugin_setting(MOUSER_KEY_SETTING_KEY, '')
     rest_api.forget_every_remembered_category_choice()
     rest_api.forget_every_remembered_manufacturer_choice()
     rest_api.delete_parameter_templates_named(*WIKI_TEMPLATE_UNITS_BY_NAME, *RESISTOR_TEMPLATE_UNITS_BY_NAME)
@@ -484,8 +522,10 @@ def tab_scenes(receive_page, screenshot_writer) -> None:
 
 
 def plugin_settings_scene(receive_page, screenshot_writer) -> None:
-    """Only the Plugin Settings section of the plugin's drawer in InvenTree's admin center."""
+    """Only the Plugin Settings section of the plugin's drawer in InvenTree's admin center, in a viewport tall enough
+    for the whole section to show inside the drawer."""
     page = receive_page.page
+    page.set_viewport_size({'width': VIEWPORT['width'], 'height': SETTINGS_SCENE_VIEWPORT_HEIGHT})
     page.goto(f'{receive_page.server_url}/web/settings/admin/plugin/bingoblin/')
     drawer = page.get_by_role('dialog')
     drawer.get_by_text('Keep empty category parameters').wait_for(timeout=30_000)
@@ -494,6 +534,7 @@ def plugin_settings_scene(receive_page, screenshot_writer) -> None:
     tidy_inventree_page(page)
     settings_section = drawer.locator('[class*="Accordion-item"]').filter(has_text='Keep empty category parameters')
     screenshot_writer.save(settings_section, 'plugin-settings')
+    page.set_viewport_size(VIEWPORT)
 
 
 STARTER_EXISTING_FAMILY_NAME = 'Capacitors'
@@ -586,3 +627,48 @@ def test_take_wiki_screenshots(wiki_catalog, wiki_page, screenshot_writer, stock
     lcsc_scenes(wiki_page, wiki_catalog, screenshot_writer)
     tab_scenes(wiki_page, screenshot_writer)
     plugin_settings_scene(wiki_page, screenshot_writer)
+
+
+@pytest.fixture
+def mouser_can_category(wiki_catalog) -> dict:
+    """The fake Mouser key set and CAN transceivers created before the page opens, which lists categories on load; an
+    LCSC supplier set as the LCSC supplier company, so plugin-settings shows every supplier's company filled in."""
+    wiki_catalog.rest_api.set_plugin_setting(MOUSER_KEY_SETTING_KEY, FAKE_MOUSER_SEARCH_API_KEY)
+    lcsc_supplier = wiki_catalog.rest_api.create(
+        '/api/company/', {'name': LCSC_SUPPLIER_NAME, 'is_manufacturer': False, 'is_supplier': True}
+    )
+    wiki_catalog.rest_api.set_plugin_setting(LCSC_SUPPLIER_SETTING_KEY, str(lcsc_supplier['pk']))
+    return wiki_catalog.rest_api.create(
+        '/api/part/category/', {'name': MOUSER_CATEGORY_NAME, 'description': 'Interface ICs'}
+    )
+
+
+def mouser_scenes(receive_page, catalog: WikiCatalog, can_category: dict, screenshot_writer) -> None:
+    """The TCAN332DR bag: the label's "TI" confirmed as Mouser's "Texas Instruments", the plan, the received card, the
+    same bag scanned again, then the plugin's settings (plugin-settings, now with the Mouser rows)."""
+    choose_page_location(receive_page, catalog.location)
+    choose_scan_mode(receive_page, 'Receive', 'receive')
+    scan(receive_page, MOUSER_SCAN)
+    card = receive_page.wait_for_outcome(1, 'choose_manufacturer')
+    receive_page.scan_input.click()
+    save_whole_card(receive_page, screenshot_writer, 1, 'mouser-confirm-manufacturer')
+    card.locator(f'[data-manufacturer-option="{OBSOLETE_CUT_TAPE_MANUFACTURER_NAME}"]').get_by_role(
+        'button', name=OBSOLETE_CUT_TAPE_MANUFACTURER_NAME
+    ).click()
+    receive_page.wait_for_outcome(1, 'new_part')
+    pick_category(receive_page, 1, can_category)
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 1, 'button[data-receive-submit]', 'mouser-receive-plan')
+    press_receive(receive_page, 1)
+    wait_for_receive_answer(receive_page, 1, 'received')
+    save_card_down_to(receive_page, screenshot_writer, 1, '[data-received-details]', 'mouser-received-card')
+    receive_page.scan_input.click()
+    scan(receive_page, MOUSER_SCAN)
+    receive_page.wait_for_outcome(2, 'add_stock_to_existing_part')
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 2, '[data-previous-receipts]', 'mouser-already-received')
+    plugin_settings_scene(receive_page, screenshot_writer)
+
+
+def test_take_mouser_screenshots(wiki_catalog, mouser_can_category, wiki_page, screenshot_writer):
+    mouser_scenes(wiki_page, wiki_catalog, mouser_can_category, screenshot_writer)
