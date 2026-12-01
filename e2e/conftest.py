@@ -16,6 +16,36 @@ from receive_page_driver import ReceivePageDriver, log_in_through_web_ui
 WINDOWS_ALT_CODE_RECORDING_PATH = RECORDINGS_DIRECTORY / 'windows_chrome_digikey_rmcf0805ft51r0_alt_code_separators.json'
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        '--test-shard',
+        default=None,
+        metavar='K/N',
+        help='Run only shard K of N (1-based): every N-th collected test starting at the K-th, so the N shards together '
+        'run each test exactly once and each file is spread evenly over them. CI runs the shards on separate servers.',
+    )
+
+
+def shard_number_and_count(test_shard_option: str) -> tuple[int, int]:
+    shard_number_text, _, shard_count_text = test_shard_option.partition('/')
+    if not (shard_number_text.isdigit() and shard_count_text.isdigit()):
+        raise pytest.UsageError(f'--test-shard takes K/N, e.g. 2/3, not {test_shard_option!r}')
+    shard_number, shard_count = int(shard_number_text), int(shard_count_text)
+    if not 1 <= shard_number <= shard_count:
+        raise pytest.UsageError(f'--test-shard {test_shard_option}: K must be between 1 and N')
+    return shard_number, shard_count
+
+
+def pytest_collection_modifyitems(config, items):
+    test_shard_option = config.getoption('--test-shard')
+    if test_shard_option is None:
+        return
+    shard_number, shard_count = shard_number_and_count(test_shard_option)
+    tests_in_other_shards = [item for index, item in enumerate(items) if index % shard_count != shard_number - 1]
+    items[:] = [item for index, item in enumerate(items) if index % shard_count == shard_number - 1]
+    config.hook.pytest_deselected(items=tests_in_other_shards)
+
+
 @pytest.fixture(scope='session')
 def windows_alt_code_recording() -> KeystrokeRecording:
     return KeystrokeRecording.load(WINDOWS_ALT_CODE_RECORDING_PATH)
