@@ -1,4 +1,4 @@
-"""The milestone 2 DigiKey identification on the real Scan & Receive page: every good decode is looked up, questions
+"""The milestone 2 DigiKey identification on the real BinGoblin page: every good decode is looked up, questions
 are answered on the scan's own card, and blocking outcomes lead nowhere. DigiKey is the recorded fake
 (e2e/fake_digikey_api.py); the fake_digikey_credentials fixture refuses to run against any other server."""
 

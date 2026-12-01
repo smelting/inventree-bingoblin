@@ -763,9 +763,17 @@ function ManufacturerPicker({ response, actions }: { response: IdentifyResponse;
         </Group>
       )}
       <Text size='xs' c='dimmed' data-remembered-choice-note='true'>
-        {manufacturer.new_manufacturer_allowed
-          ? `Picking an existing manufacturer is remembered for ${supplierName}'s "${digikeyManufacturerName}", so later scans use it without asking; you can forget it in the Remembered manufacturers tab. A new manufacturer is created when the bag is received, and remembered then.`
-          : 'Several InvenTree manufacturers have exactly this name, so you pick every time and nothing is remembered.'}
+        {manufacturer.new_manufacturer_allowed ? (
+          <>
+            {`Picking an existing manufacturer is remembered for ${supplierName}'s "${digikeyManufacturerName}", so later scans use it without asking; you can forget it in `}
+            <Anchor href='#settings/remembered-manufacturers' size='xs'>
+              Settings, Remembered manufacturers
+            </Anchor>
+            . A new manufacturer is created when the bag is received, and remembered then.
+          </>
+        ) : (
+          'Several InvenTree manufacturers have exactly this name, so you pick every time and nothing is remembered.'
+        )}
       </Text>
     </Stack>
   );

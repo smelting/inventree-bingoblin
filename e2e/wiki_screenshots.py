@@ -1,4 +1,4 @@
-"""Takes the screenshots of the BinGoblin wiki on the real Scan & Receive page, from dummy data only.
+"""Takes the screenshots of the BinGoblin wiki on the real BinGoblin page, from dummy data only.
 
 Not a test: pytest collects only test_*.py, so the browser tests in CI never run it, and it skips itself unless
 WIKI_SCREENSHOT_OUTPUT_DIRECTORY names the directory the PNGs go to. Run it with scripts/take_wiki_screenshots.sh.
@@ -344,7 +344,7 @@ def save_viewport_down_to(page, last_included, screenshot_writer, name: str) -> 
 
 
 def visible_tab_panel(page):
-    return page.get_by_role('tabpanel').filter(visible=True).first
+    return page.get_by_role('tabpanel').filter(visible=True).last
 
 
 def map_digikey_parameters_on_the_card(receive_page, attempt_number: int) -> None:

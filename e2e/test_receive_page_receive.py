@@ -1,4 +1,4 @@
-"""The milestone 3 receive on the real Scan & Receive page: a verified DigiKey bag is written into InvenTree (part,
+"""The milestone 3 receive on the real BinGoblin page: a verified DigiKey bag is written into InvenTree (part,
 manufacturer part, DigiKey supplier part, stock item) and every write is checked back through the REST API.
 
 DigiKey is the recorded fake (e2e/fake_digikey_api.py); the fake_digikey_credentials fixture refuses to run against

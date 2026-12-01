@@ -1,4 +1,4 @@
-"""Text on the Scan & Receive page can be selected by mouse and copied with Ctrl+C while the scan capture stays
+"""Text on the BinGoblin page can be selected by mouse and copied with Ctrl+C while the scan capture stays
 ready: the focus-keeper must not collapse a selection, Ctrl+C must not become scan input, and a scan arriving while
 text is selected must still be captured."""
 
