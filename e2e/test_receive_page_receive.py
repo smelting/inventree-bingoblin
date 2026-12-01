@@ -29,7 +29,16 @@ RMCF_33R0_LOT = 'E2243101460'
 RMCF_33R0_LABEL_QUANTITY = 100
 RMCF_51R0_SCAN = barcode_payloads.SITE_DIGIKEY_RMCF_51R0_WITH_SEPARATORS
 RMCF_51R0_MANUFACTURER_PART_NUMBER = 'RMCF0805FT51R0'
-MANUFACTURER_PART_NUMBERS_RECEIVED = (RMCF_33R0_MANUFACTURER_PART_NUMBER, RMCF_51R0_MANUFACTURER_PART_NUMBER)
+OBSOLETE_CUT_TAPE_SCAN = barcode_payloads.OBSOLETE_CUT_TAPE_TPS72325DBVT
+OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER = 'TPS72325DBVT'
+OBSOLETE_CUT_TAPE_LABEL_DIGIKEY_PART_NUMBER = '296-15799-1-ND'
+OBSOLETE_CUT_TAPE_LISTED_DIGIKEY_PART_NUMBER = '296-15799-2-ND'
+OBSOLETE_CUT_TAPE_MANUFACTURER_NAME = 'Texas Instruments'
+MANUFACTURER_PART_NUMBERS_RECEIVED = (
+    RMCF_33R0_MANUFACTURER_PART_NUMBER,
+    RMCF_51R0_MANUFACTURER_PART_NUMBER,
+    OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER,
+)
 E2E_CATEGORY_NAME = 'E2E Chip resistors'
 E2E_LOCATION_NAME = 'E2E Receiving shelf'
 E2E_OTHER_LOCATION_NAME = 'E2E Overflow shelf'
@@ -60,7 +69,7 @@ class ReceivingCatalog:
 def delete_everything_a_receive_may_have_written(rest_api) -> None:
     for manufacturer_part_number in MANUFACTURER_PART_NUMBERS_RECEIVED:
         rest_api.delete_parts_with_manufacturer_part_number(manufacturer_part_number)
-    rest_api.delete_companies_named(DIGIKEY_MANUFACTURER_NAME, DIGIKEY_SUPPLIER_NAME)
+    rest_api.delete_companies_named(DIGIKEY_MANUFACTURER_NAME, DIGIKEY_SUPPLIER_NAME, OBSOLETE_CUT_TAPE_MANUFACTURER_NAME)
     rest_api.delete_part_categories_named(E2E_CATEGORY_NAME)
     rest_api.delete_stock_locations_named(E2E_LOCATION_NAME, E2E_OTHER_LOCATION_NAME)
     rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, '')
@@ -521,3 +530,39 @@ def test_receive_retried_after_a_lost_answer_reuses_its_receive_id_and_writes_on
     assert re.fullmatch(VERSION_4_UUID_PATTERN, sent_bodies[0]['receive_id'])
     assert sent_bodies[1]['receive_id'] == sent_bodies[0]['receive_id']
     assert sent_bodies[0]['expected_receive_plan_kind'] == 'new_part'
+
+
+def test_obsolete_cut_tape_bag_is_received_under_the_labels_digikey_part_number(receiving_catalog, receive_page):
+    """DigiKey lists only the Tape & Reel variation of the label's Cut Tape number; choosing the label's number
+    links a supplier part with that number to the part, and the receipt records the choice."""
+    rest_api = receiving_catalog.rest_api
+    rest_api.create_company(OBSOLETE_CUT_TAPE_MANUFACTURER_NAME)
+    choose_page_location(receive_page, receiving_catalog.location)
+    scan(receive_page, OBSOLETE_CUT_TAPE_SCAN)
+
+    result = receive_page.wait_for_outcome(1, 'identity_conflict')
+    row = result.locator('[data-conflict-row="sku_not_among_product_variations"]')
+    assert row.locator('[data-packaging-variant]').inner_text().startswith(
+        'Same part in a different packaging (Cut Tape vs Tape & Reel).'
+    )
+    assert receive_panel(receive_page, 1).count() == 0
+    submit = result.locator('button[data-conflict-resolution-submit]')
+    assert submit.is_disabled()
+    row.locator('input[data-conflict-choice="label"]').check()
+    submit.click()
+
+    card = receive_page.wait_for_outcome(1, 'new_part')
+    assert OBSOLETE_CUT_TAPE_LABEL_DIGIKEY_PART_NUMBER in card.locator('[data-resolved-conflicts]').inner_text()
+    pick_category(receive_page, 1, receiving_catalog.category)
+    press_receive(receive_page, 1)
+
+    wait_for_receive_answer(receive_page, 1, 'received')
+    part = receiving_catalog.only_part_with_manufacturer_part_number(OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER)
+    supplier_parts = rest_api.supplier_parts_with_sku(OBSOLETE_CUT_TAPE_LABEL_DIGIKEY_PART_NUMBER)
+    assert [(each['supplier'], each['part']) for each in supplier_parts] == [
+        (receiving_catalog.digikey_supplier['pk'], part['pk'])
+    ]
+    assert rest_api.supplier_parts_with_sku(OBSOLETE_CUT_TAPE_LISTED_DIGIKEY_PART_NUMBER) == []
+    stock_item = rest_api.stock_item(received_stock_item_id(receive_page, 1))
+    assert stock_item['supplier_part'] == supplier_parts[0]['pk']
+    assert float(stock_item['quantity']) == 1

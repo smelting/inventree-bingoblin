@@ -15,6 +15,7 @@ from users.permissions import check_user_role
 from ..receiving.identify_label import IdentifyRequest, IdentifyResult
 from ..receiving.identify_response_json import manufacturer_part_json, part_json, rejected_choice_json, supplier_part_json
 from ..receiving.remembered_parameter_mappings import RememberedParameterMappings
+from ..suppliers.digikey_api.conflict_resolution import AppliedConflictResolution
 from .check_identification import CheckedPartIdentification, CheckMode, checked_part_identification
 from .part_check import PartCheckPlan, part_check_plan_for, part_check_plan_json
 from .stock_check import StockCheckPlan, stock_check_plan_for, stock_check_plan_json
@@ -32,6 +33,7 @@ class CheckPlan:
     missing_permissions: tuple[str, ...]
     stock_check: StockCheckPlan | None = None
     part_check: PartCheckPlan | None = None
+    identity_conflict_resolutions: tuple[AppliedConflictResolution, ...] = ()
 
     @property
     def blocked_reason(self) -> str | None:
@@ -76,6 +78,7 @@ def check_plan_for(
         missing_permissions=missing_check_permissions(mode, user),
         stock_check=stock_check,
         part_check=part_check,
+        identity_conflict_resolutions=result.lookup.applied_conflict_resolutions if result.lookup else (),
     )
 
 

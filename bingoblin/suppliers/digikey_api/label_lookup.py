@@ -11,6 +11,9 @@
    among the candidates this very lookup offers; the client never supplies product data.
 5. A product verified by MPN search is still compared with the label's own MPN (a typed MPN that differs from the
    label's is a conflict). A label SKU DigiKey did not know is reported in label_sku_unknown_to_digikey.
+6. A CONFLICT becomes VERIFIED only when the user resolved every one of its conflicts explicitly (conflict_resolution.py);
+   the result then keeps the conflicts and lists applied_conflict_resolutions, and DigiKey's product stays the source of
+   the product data. Resolutions sent for a lookup without conflicts are rejected.
 
 Every DigiKeyApiError other than not-found propagates to the caller.
 """
@@ -19,10 +22,18 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from .client import DigiKeyApiClient
+from .conflict_resolution import (
+    AppliedConflictResolution,
+    ConflictResolutionChoice,
+    RequestedConflictResolution,
+    applied_resolution_for,
+    resolve_identity_conflicts,
+)
 from .errors import DigiKeyProductNotFoundError
 from .identity_check import (
     IdentityCheckOutcome,
     IdentityCheckResult,
+    ConflictKind,
     LabelIdentityClaim,
     LookupKind,
     candidate_for_product,
@@ -60,6 +71,7 @@ class FollowUpChoiceKind(StrEnum):
     MANUFACTURER_NAME_FILTER = 'narrow_by_manufacturer_name'
     MANUFACTURER = 'manufacturer_choice'
     MANUFACTURER_PART = 'manufacturer_part_choice'
+    IDENTITY_CONFLICT_RESOLUTIONS = 'identity_conflict_resolutions'
 
 
 @dataclass(frozen=True)
@@ -79,6 +91,7 @@ class LabelLookupRequest:
     typed_manufacturer_part_number: str | None = None
     chosen_candidate_key: str | None = None
     manufacturer_name_filter: str | None = None
+    conflict_resolutions: tuple[RequestedConflictResolution, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -102,10 +115,32 @@ class LabelLookupResult:
     rate_limit: RateLimitStatus | None = None
     rejected_choices: tuple[RejectedFollowUpChoice, ...] = ()
     notices: tuple[str, ...] = field(default_factory=tuple)
+    applied_conflict_resolutions: tuple[AppliedConflictResolution, ...] = ()
 
     @property
     def verified_product(self) -> DigiKeyProduct | None:
         return self.identity_check.digikey_product if self.outcome is LabelLookupOutcome.VERIFIED else None
+
+    @property
+    def is_resolved_by_user(self) -> bool:
+        return self.outcome is LabelLookupOutcome.VERIFIED and bool(self.applied_conflict_resolutions)
+
+    @property
+    def digikey_part_number_resolution(self) -> AppliedConflictResolution | None:
+        return applied_resolution_for(self.applied_conflict_resolutions, ConflictKind.SKU_NOT_AMONG_PRODUCT_VARIATIONS)
+
+    @property
+    def manufacturer_part_number_resolution(self) -> AppliedConflictResolution | None:
+        return applied_resolution_for(self.applied_conflict_resolutions, ConflictKind.MANUFACTURER_PART_NUMBER_DIFFERS)
+
+    @property
+    def manufacturer_part_number_for_inventree(self) -> str | None:
+        """The MPN the InvenTree part and manufacturer part get: the user's resolution, else DigiKey's."""
+        product = self.verified_product
+        if product is None:
+            return None
+        resolution = self.manufacturer_part_number_resolution
+        return resolution.chosen_value if resolution is not None else product.manufacturer_product_number
 
 
 def candidate_key_for_product(product: DigiKeyProduct) -> str:
@@ -118,6 +153,27 @@ def candidate_key_for_product(product: DigiKeyProduct) -> str:
 
 def _manufacturer_name_contains(product: DigiKeyProduct, name_filter: str) -> bool:
     return name_filter.casefold() in product.manufacturer.name.casefold()
+
+
+def resolution_notices(
+    applied_resolutions: tuple[AppliedConflictResolution, ...], product: DigiKeyProduct
+) -> tuple[str, ...]:
+    """What the user's resolutions mean for the records: whose values go where."""
+    notices = []
+    for each in applied_resolutions:
+        if each.choice is ConflictResolutionChoice.DIGIKEY:
+            continue
+        if each.conflict.kind is ConflictKind.SKU_NOT_AMONG_PRODUCT_VARIATIONS:
+            notices.append(
+                f'The DigiKey supplier part gets the label\'s number "{each.chosen_value}" (what was bought); the '
+                f'product data comes from DigiKey\'s {product.manufacturer_product_number}.'
+            )
+        elif each.chosen_value != product.manufacturer_product_number:
+            notices.append(
+                f'The part and its manufacturer part get the MPN you chose, "{each.chosen_value}"; the description, '
+                f'parameters and photo come from DigiKey\'s {product.manufacturer_product_number}.'
+            )
+    return tuple(notices)
 
 
 class _LabelLookup:
@@ -135,14 +191,74 @@ class _LabelLookup:
         self.label_sku_unknown_to_digikey: str | None = None
 
     def result(self, outcome: LabelLookupOutcome, identity_check: IdentityCheckResult, **fields) -> LabelLookupResult:
+        applied_resolutions: tuple[AppliedConflictResolution, ...] = ()
+        if outcome is LabelLookupOutcome.CONFLICT:
+            outcome, identity_check, applied_resolutions = self.with_conflicts_resolved(identity_check)
+            if outcome is LabelLookupOutcome.VERIFIED:
+                fields['notices'] = (
+                    *fields.get('notices', ()),
+                    *resolution_notices(applied_resolutions, identity_check.digikey_product),
+                )
+        else:
+            for each in self.request.conflict_resolutions:
+                self.rejected_choices.append(
+                    RejectedFollowUpChoice(
+                        FollowUpChoiceKind.IDENTITY_CONFLICT_RESOLUTIONS,
+                        f'{each.conflict_kind}: {each.choice} "{each.value or ""}"',
+                        'The label and DigiKey do not disagree here, so there is nothing to resolve.',
+                    )
+                )
         return LabelLookupResult(
             outcome=outcome,
             identity_check=identity_check,
             label_sku_unknown_to_digikey=self.label_sku_unknown_to_digikey,
             rate_limit=self.rate_limit,
             rejected_choices=tuple(self.rejected_choices),
+            applied_conflict_resolutions=applied_resolutions,
             **fields,
         )
+
+    def with_conflicts_resolved(
+        self, check: IdentityCheckResult
+    ) -> tuple[LabelLookupOutcome, IdentityCheckResult, tuple[AppliedConflictResolution, ...]]:
+        """VERIFIED with the user's resolutions when every conflict has a valid one; otherwise still CONFLICT, with
+        the valid ones listed so the card can show them."""
+        resolved = resolve_identity_conflicts(check.conflicts, self.request.conflict_resolutions)
+        for each in resolved.rejected:
+            self.rejected_choices.append(
+                RejectedFollowUpChoice(FollowUpChoiceKind.IDENTITY_CONFLICT_RESOLUTIONS, each.sent_value, each.message)
+            )
+        if not resolved.every_conflict_is_resolved or check.digikey_product is None:
+            return LabelLookupOutcome.CONFLICT, check, resolved.applied
+        product = check.digikey_product
+        sku_resolution = applied_resolution_for(resolved.applied, ConflictKind.SKU_NOT_AMONG_PRODUCT_VARIATIONS)
+        if sku_resolution is not None and sku_resolution.choice is ConflictResolutionChoice.DIGIKEY:
+            matched_variation = next(
+                each for each in product.variations if present_or_none(each.digikey_product_number) == sku_resolution.chosen_value
+            )
+        elif sku_resolution is not None:
+            matched_variation = None
+        else:
+            matched_variation = next(
+                (each for each in product.variations if self.label_sku and each.digikey_product_number == self.label_sku),
+                None,
+            )
+        resolved_check = IdentityCheckResult(
+            outcome=IdentityCheckOutcome.VERIFIED,
+            looked_up_by=check.looked_up_by,
+            looked_up_value=check.looked_up_value,
+            verified_identity=verified_identity_for_product(product, matched_variation),
+            digikey_product=product,
+            conflicts=check.conflicts,
+            lifecycle_notices=check.lifecycle_notices,
+            explanation=(
+                'The label and DigiKey disagreed; you chose: '
+                + '; '.join(each.description() for each in resolved.applied)
+                + f'. The product data comes from DigiKey\'s {product.manufacturer.name} '
+                f'{product.manufacturer_product_number}.'
+            ),
+        )
+        return LabelLookupOutcome.VERIFIED, resolved_check, resolved.applied
 
     def reject(self, choice: FollowUpChoiceKind, sent_value: str | None, message: str) -> None:
         if sent_value is not None:
@@ -355,7 +471,7 @@ class _LabelLookup:
                 digikey_product=product,
                 conflicts=(conflict,),
                 lifecycle_notices=lifecycle_notices,
-                explanation='The label and DigiKey disagree; resolve the conflict by hand.',
+                explanation='The label and DigiKey disagree; choose for each difference which value is right.',
                 **common,
             )
             return self.result(LabelLookupOutcome.CONFLICT, check, notices=tuple(notices), **search_fields)

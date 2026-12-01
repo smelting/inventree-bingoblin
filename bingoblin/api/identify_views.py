@@ -26,10 +26,12 @@ from ..receiving.remembered_parameter_mappings import RememberedParameterMapping
 from ..scanner.garbled_scan_detection import MANUFACTURER_PART_NUMBER_RULE, ScanAudit
 from ..scanner.identify import decode_scanned_barcode, label_from_manually_entered_sku
 from ..scanner.scanned_label import ScannedLabel, Supplier, UnrecognizedBarcodeError
+from ..suppliers.digikey_api.conflict_resolution import ConflictResolutionChoice, RequestedConflictResolution
 from .scan_views import ScanRequestSerializer
 
 
 MAXIMUM_PARAMETER_TEMPLATE_CHOICES = 200
+MAXIMUM_CONFLICT_RESOLUTIONS = 10
 
 
 class ManufacturerChoiceSerializer(serializers.Serializer):
@@ -50,6 +52,29 @@ class ParameterTemplateChoiceSerializer(serializers.Serializer):
     parameter_template_id = serializers.IntegerField(min_value=1, allow_null=True)
 
 
+class ConflictResolutionSerializer(serializers.Serializer):
+    """One row of the blocked card: the conflict kind it resolves, the choice, the chosen value and, for an MPN, the
+    "I checked the bag" confirmation. Only the shape is checked here; the rules run against the server's own lookup
+    (suppliers/digikey_api/conflict_resolution.py). A typed value must pass the typed MPN character rule."""
+
+    conflict_kind = serializers.CharField(max_length=100)
+    choice = serializers.ChoiceField(choices=[each.value for each in ConflictResolutionChoice])
+    value = serializers.CharField(max_length=100, allow_blank=True)
+    bag_checked = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attributes):
+        value = attributes['value'].strip()
+        if (
+            attributes['choice'] == ConflictResolutionChoice.TYPED.value
+            and value
+            and ScanAudit().checked_value(MANUFACTURER_PART_NUMBER_RULE, value) is None
+        ):
+            raise serializers.ValidationError(
+                {'value': f'"{value}" contains characters a manufacturer part number cannot have; type it again.'}
+            )
+        return {**attributes, 'value': value}
+
+
 class IdentifyRequestSerializer(ScanRequestSerializer):
     typed_manufacturer_part_number = serializers.CharField(required=False, allow_blank=True, max_length=100)
     digikey_candidate_key = serializers.CharField(required=False, allow_blank=True, max_length=2000)
@@ -63,6 +88,9 @@ class IdentifyRequestSerializer(ScanRequestSerializer):
         many=True, required=False, allow_null=True, max_length=MAXIMUM_PARAMETER_TEMPLATE_CHOICES
     )
     check_mode = serializers.ChoiceField(choices=[each.value for each in CheckMode], required=False, allow_null=True)
+    identity_conflict_resolutions = ConflictResolutionSerializer(
+        many=True, required=False, allow_null=True, max_length=MAXIMUM_CONFLICT_RESOLUTIONS
+    )
 
     def validate_typed_manufacturer_part_number(self, value):
         typed = value.strip()
@@ -109,6 +137,15 @@ def identify_request_from_attributes(attributes: dict, label: ScannedLabel, user
         parameter_template_choices=tuple(
             ParameterTemplateChoice(each['digikey_parameter_id'], each.get('parameter_template_id'))
             for each in attributes.get('parameter_template_choices') or ()
+        ),
+        conflict_resolutions=tuple(
+            RequestedConflictResolution(
+                conflict_kind=each['conflict_kind'],
+                choice=each['choice'],
+                value=each['value'],
+                bag_checked=bool(each.get('bag_checked')),
+            )
+            for each in attributes.get('identity_conflict_resolutions') or ()
         ),
     )
 
