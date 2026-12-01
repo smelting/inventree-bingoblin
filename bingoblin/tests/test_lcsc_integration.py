@@ -34,6 +34,18 @@ ANOTHER_BAG_OF_C17168_FROM_THE_SAME_PICK = payloads.SITE_LCSC.replace('pdi:10000
 SITE_LCSC_WITHOUT_BAG_ID = payloads.SITE_LCSC.replace(',pdi:10000001', '')
 
 
+def sentences_naming_digikey(value, path='response') -> list[str]:
+    """Every string in an API answer that says "DigiKey" with its capitals, i.e. text for people; the machine-readable
+    values and field names (digikey_part_number, digikey_*) are lower-case and never match."""
+    if isinstance(value, str):
+        return [f'{path}: {value}'] if 'DigiKey' in value else []
+    if isinstance(value, dict):
+        return [found for key, each in value.items() for found in sentences_naming_digikey(each, f'{path}.{key}')]
+    if isinstance(value, (list, tuple)):
+        return [found for index, each in enumerate(value) for found in sentences_naming_digikey(each, f'{path}[{index}]')]
+    return []
+
+
 class LcscTestCase(ReceiveTestCase):
     roles = ReceiveTestCase.roles + ['part.change', 'stock.change']
 
@@ -206,6 +218,27 @@ class LcscReceiveTest(LcscTestCase):
             each.template.name: each.data
             for each in Parameter.objects.filter(model_type=ContentType.objects.get_for_model(Part), model_id=part.pk)
         }
+
+    def test_no_text_for_people_names_digikey_on_an_lcsc_new_part_card_or_its_receipt(self):
+        self.lcsc_answers(recorded_lcsc_response('C17168'), recorded_lcsc_response('C17168'))
+        self.answer_photo_requests_with(photo_response(generated_image_bytes('JPEG')))
+        identified = self.identify_lcsc(
+            parameter_template_choices=[{'digikey_parameter_id': 10837, 'parameter_template_id': self.power.pk}]
+        )
+        self.assertEqual(identified['outcome'], 'new_part')
+        self.assertEqual(sentences_naming_digikey(identified), [])
+        received = self.receive_lcsc(
+            quantity=10000, parameter_template_choices=[{'digikey_parameter_id': 10837, 'parameter_template_id': self.power.pk}]
+        )
+        self.assertEqual(received['outcome'], 'received', received['message'])
+        self.assertEqual(sentences_naming_digikey(received), [])
+
+        stock_item = StockItem.objects.get(pk=received['stock_item']['stock_item_id'])
+        tracking_notes = [each.notes or '' for each in self.stock_tracking_entries(stock_item)]
+        self.assertTrue(any('Received by the BinGoblin plugin' in each for each in tracking_notes), tracking_notes)
+        self.assertEqual([each for each in tracking_notes if 'DigiKey' in each], [])
+        self.assertEqual(sentences_naming_digikey(stock_item.metadata), [])
+        self.assertEqual(SupplierPart.objects.get(SKU='C17168').supplier.name, 'LCSC')
 
     def test_new_part_end_to_end(self):
         self.lcsc_answers(recorded_lcsc_response('C17168'))

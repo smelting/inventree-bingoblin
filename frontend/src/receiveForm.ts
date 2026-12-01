@@ -9,6 +9,7 @@
  * received at all. The body is the identify request the card's response came from, plus the plan kind the card showed,
  * so the server re-runs exactly that identification and refuses when it no longer leads to the same kind of receive.
  */
+import { DEFAULT_SUPPLIER_NAME } from './supplierWording.ts';
 import { identifyRequestBody } from './identifyAnswers.ts';
 import type { IdentifyAnswers } from './identifyEndpoint.ts';
 import type { PartCategory, ReceivePlan, ReceiveRequestBody, StockLocation } from './receiveEndpoint.ts';
@@ -81,15 +82,22 @@ export type ReceiveFormInputs = {
   form: ReceiveForm;
   pageLocationId: number | null;
   listings: PickerListings;
+  supplierName?: string;
 };
 
-export function receiveBlockers({ plan, form, pageLocationId, listings }: ReceiveFormInputs): ReceiveBlocker[] {
+export function receiveBlockers({
+  plan,
+  form,
+  pageLocationId,
+  listings,
+  supplierName = DEFAULT_SUPPLIER_NAME,
+}: ReceiveFormInputs): ReceiveBlocker[] {
   const blockers: ReceiveBlocker[] = [];
   if (plan.blocked_reason) {
     blockers.push({ code: 'blocked', text: 'This bag cannot be received until the problem above is resolved.' });
   }
   if (plan.variant_choice_needed) {
-    blockers.push({ code: 'variant_choice_needed', text: 'Pick which DigiKey variant this bag is.' });
+    blockers.push({ code: 'variant_choice_needed', text: `Pick which ${supplierName} variant this bag is.` });
   }
   const locationId = chosenLocationId(form, pageLocationId);
   if (locationId === null) {

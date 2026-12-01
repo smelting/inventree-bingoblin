@@ -6,13 +6,19 @@ one. Each test starts with no LCSC supplier company, no UNI-ROYAL company and no
 plugin wrote is deleted afterwards.
 """
 
+import json
+
 import pytest
 from inventree_rest_api import server_process_answers_digikey_from_recordings
 from playwright.sync_api import expect
+from test_receive_page_check_mode import check_panel, choose_scan_mode
 from test_receive_page_receive import (
+    DIGIKEY_MANUFACTURER_NAME,
+    RMCF_33R0_SCAN,
     choose_page_location,
     pick_category,
     press_receive,
+    receiving_catalog,  # noqa: F401  (fixture)
     scan,
     wait_for_receive_answer,
 )
@@ -150,3 +156,107 @@ def test_an_lcsc_reel_code_offers_typing_the_lcsc_part_number_instead(receive_pa
     type_part_number_button.click()
     expect(supplier_select).to_have_value('LCSC')
     expect(page.get_by_label('Or type a supplier part number')).to_be_focused()
+
+
+@pytest.fixture
+def lcsc_parameter_templates(lcsc_catalog) -> None:
+    """Resistance and Tolerance, whose names LCSC's parameters share; before the page, which lists templates on load."""
+    lcsc_catalog['rest_api'].create_part_parameter_template('Resistance', units='ohm')
+    lcsc_catalog['rest_api'].create_part_parameter_template('Tolerance')
+
+
+def test_an_lcsc_card_never_says_digikey_before_or_after_the_receive(lcsc_catalog, lcsc_parameter_templates, receive_page):
+    rest_api = lcsc_catalog['rest_api']
+    choose_page_location(receive_page, lcsc_catalog['location'])
+    scan(receive_page, LCSC_SCAN)
+    card = receive_page.wait_for_outcome(1, 'choose_manufacturer')
+    assert 'digikey' not in card.inner_text().lower()
+    card.locator('button[data-new-manufacturer]').click()
+    card = receive_page.wait_for_outcome(1, 'new_part')
+    card.locator('button[data-plan-parameters-not-filled-toggle]').click()
+    pick_category(receive_page, 1, lcsc_catalog['category'])
+    new_part_text = card.inner_text()
+    assert 'LCSC supplier part' in new_part_text
+    assert 'Part parameters from LCSC' in new_part_text
+    assert "from LCSC's Tolerance (same name)" in new_part_text
+    assert 'Verified by LCSC'.lower() in new_part_text.lower()
+    assert 'LCSC category: Chip Resistor - Surface Mount.' in new_part_text
+    assert 'digikey' not in new_part_text.lower(), new_part_text
+    press_receive(receive_page, 1)
+
+    card = wait_for_receive_answer(receive_page, 1, 'received')
+    received_text = card.inner_text()
+    assert 'LCSC' in received_text
+    assert 'digikey' not in received_text.lower(), received_text
+
+    lcsc_supplier = rest_api.companies_named(LCSC_SUPPLIER_NAME)[0]
+    supplier_part = rest_api.supplier_parts_with_sku(LCSC_PART_NUMBER)[0]
+    assert supplier_part['supplier'] == lcsc_supplier['pk']
+    stock_item = rest_api.stock_item(supplier_part_stock_item_id(rest_api, supplier_part))
+    receipt_and_notes = json.dumps([stock_item.get('metadata'), rest_api.stock_tracking_entries_of(stock_item['pk'])])
+    assert 'lcsc' in receipt_and_notes.lower()
+    assert 'digikey' not in receipt_and_notes.lower(), receipt_and_notes
+    assert rest_api.remembered_category_choices() != []
+    assert {each['supplier'] for each in rest_api.remembered_category_choices()} == {'LCSC'}
+
+
+def supplier_part_stock_item_id(rest_api, supplier_part: dict) -> int:
+    return rest_api.stock_items_of_part(supplier_part['part'])[0]['pk']
+
+
+def test_a_digikey_card_still_says_digikey(receiving_catalog, fake_digikey_credentials, receive_page):
+    receiving_catalog.rest_api.create_company(DIGIKEY_MANUFACTURER_NAME)
+    choose_page_location(receive_page, receiving_catalog.location)
+    scan(receive_page, RMCF_33R0_SCAN)
+    card = receive_page.wait_for_outcome(1, 'new_part')
+    pick_category(receive_page, 1, receiving_catalog.category)
+    new_part_text = card.inner_text()
+    assert 'DigiKey supplier part' in new_part_text
+    assert 'Part parameters from DigiKey' in new_part_text
+    assert 'Verified by DigiKey'.lower() in new_part_text.lower()
+    assert 'DigiKey category:' in new_part_text
+    assert 'lcsc' not in new_part_text.lower()
+
+
+def every_visible_wording_of(card) -> str:
+    """The card's text plus every tooltip (title attribute) under it, which is where the check rows explain themselves."""
+    tooltips = card.evaluate("element => [...element.querySelectorAll('[title]')].map(each => each.title)")
+    return '\n'.join([card.inner_text(), *tooltips])
+
+
+def test_an_lcsc_receive_that_creates_the_supplier_part_and_a_part_check_never_say_digikey(
+    lcsc_catalog, lcsc_parameter_templates, receive_page
+):
+    rest_api = lcsc_catalog['rest_api']
+    choose_page_location(receive_page, lcsc_catalog['location'])
+    scan(receive_page, LCSC_SCAN)
+    receive_page.wait_for_outcome(1, 'choose_manufacturer').locator('button[data-new-manufacturer]').click()
+    receive_page.wait_for_outcome(1, 'new_part')
+    pick_category(receive_page, 1, lcsc_catalog['category'])
+    press_receive(receive_page, 1)
+    received_card = wait_for_receive_answer(receive_page, 1, 'received')
+    assert received_card.locator('[data-created-record="supplier_part"]').is_visible()
+    assert 'LCSC supplier part' in received_card.inner_text()
+    assert 'digikey' not in every_visible_wording_of(received_card).lower(), every_visible_wording_of(received_card)
+
+    part = rest_api.parts_with_manufacturer_part_number(LCSC_MANUFACTURER_PART_NUMBER)[0]
+    resistance_parameter = next(
+        each
+        for each in rest_api.request(
+            'GET',
+            '/api/parameter/',
+            params={'model_type': 'part', 'model_id': part['pk'], 'template_detail': True},
+        )
+        if each['template_detail']['name'] == 'Resistance'
+    )
+    rest_api.request('PATCH', f'/api/parameter/{resistance_parameter["pk"]}/', json={'data': '47'})
+
+    choose_scan_mode(receive_page, 'Part check', 'part_check')
+    scan(receive_page, LCSC_SCAN)
+    receive_page.wait_for_outcome(2, 'add_stock_to_existing_part')
+    panel = check_panel(receive_page, 2, 'part_check')
+    assert panel.locator('[data-check-parameter-status="different"]').count() >= 1
+    check_card = receive_page.scan_card(2)
+    check_wording = every_visible_wording_of(check_card)
+    assert 'LCSC' in check_wording
+    assert 'digikey' not in check_wording.lower(), check_wording

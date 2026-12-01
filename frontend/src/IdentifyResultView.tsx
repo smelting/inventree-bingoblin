@@ -598,6 +598,7 @@ function TypedManufacturerPartNumberForm({
 
 function DigiKeyCandidatePicker({ response, actions }: { response: IdentifyResponse; actions: IdentifyResultActions }) {
   const digikey = response.digikey!;
+  const supplierName = useSupplierName();
   return (
     <Stack gap='xs'>
       {digikey.candidates.map((candidate: DigiKeyCandidate) => (
@@ -627,7 +628,7 @@ function DigiKeyCandidatePicker({ response, actions }: { response: IdentifyRespo
       {digikey.candidate_list_may_be_incomplete && (
         <>
           <Alert color='yellow' variant='light' title='The list may be incomplete'>
-            DigiKey had more results than it returned, so the right part may be missing. Rescan, or type the MPN from
+            {supplierName} had more results than it returned, so the right part may be missing. Rescan, or type the MPN from
             the bag.
           </Alert>
           <TypedManufacturerPartNumberForm response={response} actions={actions} />
@@ -639,10 +640,11 @@ function DigiKeyCandidatePicker({ response, actions }: { response: IdentifyRespo
 
 function NarrowByManufacturerForm({ response, actions }: { response: IdentifyResponse; actions: IdentifyResultActions }) {
   const digikey = response.digikey!;
+  const supplierName = useSupplierName();
   return (
     <Stack gap='xs'>
       <Text size='sm'>
-        {digikey.exact_match_count ?? 'Many'} DigiKey products have this MPN exactly. Their manufacturers:
+        {digikey.exact_match_count ?? 'Many'} {supplierName} products have this MPN exactly. Their manufacturers:
       </Text>
       <Group gap='xs'>
         {digikey.exact_match_manufacturer_names.map((manufacturerName) => (

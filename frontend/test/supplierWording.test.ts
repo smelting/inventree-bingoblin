@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { missingPermissionText, receiveOutcomePresentation } from '../src/receiveOutcomePresentation.ts';
+import { receiveBlockers } from '../src/receiveForm.ts';
 import { rememberedManufacturerEndpoint } from '../src/identifyEndpoint.ts';
 import { presentationOfOutcome, presentationOfOutcomeInMode, scanAttemptSummary } from '../src/identifyOutcomePresentation.ts';
 import {
@@ -11,7 +13,8 @@ import {
 import { rememberedCategoryEndpoint, rememberedParameterMappingEndpoint } from '../src/receiveEndpoint.ts';
 import { attemptsWithDecodeSucceeded, attemptsWithLookupAnswered, attemptsWithLookupStarted, newScanAttempt } from '../src/scanQueue.ts';
 import { inSupplierWording, supplierNameOfLabel, supplierQueryOf } from '../src/supplierWording.ts';
-import { identifyResponse, receiveResponse, scannedLabel } from './identifyTestSupport.ts';
+import { UNTOUCHED_RECEIVE_FORM } from '../src/receiveQueue.ts';
+import { identifyResponse, receivePlan, receiveResponse, scannedLabel } from './identifyTestSupport.ts';
 
 const LCSC_LABEL = scannedLabel({
   supplier: 'LCSC',
@@ -86,6 +89,31 @@ describe('an LCSC card', () => {
     });
     assert.equal(receivedParametersLine(received, 'LCSC'), '1 part parameter filled from LCSC.');
     assert.equal(leftOutEmptyParametersLine(received, 'LCSC'), 'Left out empty category parameter LCSC has no value for: Tolerance.');
+  });
+});
+
+describe('an LCSC card after a refused receive', () => {
+  it('asks for the LCSC variant, not the DigiKey one', () => {
+    assert.equal(receiveOutcomePresentation('variant_choice_needed', 'LCSC').title, 'Not received: pick which LCSC variant this bag is');
+    assert.equal(receiveOutcomePresentation('variant_choice_needed').title, 'Not received: pick which DigiKey variant this bag is');
+  });
+
+  it('names the LCSC supplier company in the permission it needs', () => {
+    assert.equal(missingPermissionText('purchase_order.add', 'LCSC'), 'purchase_order.add (add companies: the new manufacturer or the LCSC supplier)');
+    assert.equal(missingPermissionText('part.add', 'LCSC'), 'part.add (add parts, manufacturer parts and supplier parts)');
+  });
+
+  it('words the undecided variant blocker with LCSC', () => {
+    const blockerTexts = (supplierName?: string) =>
+      receiveBlockers({
+        plan: receivePlan({ variant_choice_needed: true }),
+        form: UNTOUCHED_RECEIVE_FORM,
+        pageLocationId: 1,
+        listings: {},
+        supplierName,
+      }).map((blocker) => blocker.text);
+    assert.ok(blockerTexts('LCSC').includes('Pick which LCSC variant this bag is.'));
+    assert.ok(blockerTexts().includes('Pick which DigiKey variant this bag is.'));
   });
 });
 

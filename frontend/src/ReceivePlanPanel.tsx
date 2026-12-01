@@ -188,10 +188,11 @@ function VariantPicker({
   actions: ReceivePlanActions;
   disabled: boolean;
 }) {
+  const supplierName = useSupplierName();
   return (
     <Stack gap={4} data-variant-picker='true'>
       <Text size='sm' fw={600}>
-        Which DigiKey part number is this bag? DigiKey did not know the label's number, so pick the variant.
+        Which {supplierName} part number is this bag? {supplierName} did not know the label's number, so pick the variant.
       </Text>
       <Group gap='xs'>
         {plan.variant_options.map((option) => (
@@ -531,7 +532,8 @@ function PreviousReceiptsList({ receipts }: { receipts: PreviousReceipt[] }) {
 }
 
 function ReceiveAnswerAlert({ response }: { response: ReceiveResponse }) {
-  const presentation = receiveOutcomePresentation(response.outcome);
+  const supplierName = useSupplierName();
+  const presentation = receiveOutcomePresentation(response.outcome, supplierName);
   return (
     <Alert
       color={presentation.color}
@@ -552,7 +554,7 @@ function ReceiveAnswerAlert({ response }: { response: ReceiveResponse }) {
             <Text size='sm'>Missing InvenTree permissions; an admin can grant them:</Text>
             {(response.missing_permissions ?? []).map((permission) => (
               <Text key={permission} size='sm' fw={600}>
-                {missingPermissionText(permission)}
+                {missingPermissionText(permission, supplierName)}
               </Text>
             ))}
           </Stack>
@@ -613,9 +615,10 @@ export function ReceivePlanPanel({
   actions: ReceivePlanActions;
   afterPick: () => void;
 }) {
+  const supplierName = useSupplierName();
   const receiving = receive.status === 'queued' || receive.status === 'receiving';
   const formDisabled = receiving || lookupInProgress;
-  const blockers = receiveBlockers({ plan, form: receive.form, pageLocationId, listings });
+  const blockers = receiveBlockers({ plan, form: receive.form, pageLocationId, listings, supplierName });
   const receiveDisabled = formDisabled || blockers.length > 0;
   const alreadyReceived = previousReceipts.length > 0;
   const labelQuantity = plan.quantity_from_label;
