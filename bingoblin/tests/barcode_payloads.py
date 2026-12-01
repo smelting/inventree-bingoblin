@@ -201,6 +201,38 @@ SITE_DIGIKEY_SAMSUNG_CL21C102_FIELDS = digikey_picked_label_fields(
 )
 """Modelled on three picked labels whose 9D is a six-digit YYMMDD; order, invoice and pick numbers are dummies."""
 
+OBSOLETE_CUT_TAPE_TPS72325DBVT_FIELDS = tuple(
+    'Q1' if each == 'Q100' else each
+    for each in digikey_picked_label_fields('296-15799-1-ND', 'TPS72325DBVT', '2320', 'LOT0000001', 'MY', '1000014')
+)
+"""A picked label of one TPS72325DBVT in cut tape (296-15799-1-ND) with no manufacturer, as bought before DigiKey made
+it obsolete and kept only the tape-and-reel 296-15799-2-ND; lot, order, invoice and pick numbers are dummies."""
+
+TI_PLUS_SUFFIX_DATE_CODE_TCAN332DR_FIELDS = tuple(
+    'Q10' if each == 'Q100' else each
+    for each in digikey_picked_label_fields('296-43711-1-ND', 'TCAN332DR', '2325+5', 'LOT0000003', 'MX', '10000009')
+)
+"""Modelled on a picked TI label whose 9D date code is YYWW followed by +5, once refused as garbled; lot, order,
+invoice and pick numbers are dummies."""
+
+PANJIT_UNDERSCORE_SKU_WITHOUT_DATE_AND_LOT_FIELDS = (
+    'P3757-P4SMAJ70A_R1_00001CT-ND',
+    '1PP4SMAJ70A_R1_00001',
+    '30P3757-P4SMAJ70A_R1_00001CT-ND',
+    'K',
+    '1K10000001',
+    '10K200000002',
+    '11K1',
+    '4LCN',
+    'Q5',
+    '11ZPICK',
+    '12Z10000010',
+    '13Z999999',
+    '20Z' + '0' * 60,
+)
+"""Modelled on a picked Panjit label whose DigiKey part number has underscores like its MPN, and which carries no 9D
+date code and no 1T lot; once refused as garbled. Order, invoice and pick numbers are dummies."""
+
 
 def as_backtick_separated(fields: tuple[str, ...]) -> str:
     return '[)>06`' + '`'.join(fields)
@@ -208,3 +240,6 @@ def as_backtick_separated(fields: tuple[str, ...]) -> str:
 
 def as_group_separated(fields: tuple[str, ...]) -> str:
     return '[)>' + RS + '06' + GS + GS.join(fields) + RS + EOT
+
+
+OBSOLETE_CUT_TAPE_TPS72325DBVT = as_backtick_separated(OBSOLETE_CUT_TAPE_TPS72325DBVT_FIELDS)

@@ -8,7 +8,8 @@ e2e/wiki_screenshot_digikey_responses/. The browser never reaches DigiKey's phot
 are answered with a drawing of a chip capacitor. Order numbers 1K10000001 and 10K200000002 and the 12Z values are
 dummies; the user is the throwaway test admin. Everything arranged or written is deleted again afterwards.
 
-One scene follows the next, as on a shop floor: receive the capacitor bag (plan, then received card), a garbled scan,
+test_take_label_digikey_conflict_screenshots takes the label-versus-DigiKey scenes on their own page (select it
+with -k label_digikey_conflict). In the main test one scene follows the next, as on a shop floor: receive the capacitor bag (plan, then received card), a garbled scan,
 a stock check of the same bag, a part check after its parameters were aged by hand, a part check of a bag whose part
 does not exist, then the page's other tabs and the plugin's settings in InvenTree's admin center.
 """
@@ -71,6 +72,9 @@ GARBLED_SCAN = barcode_payloads.SITE_DIGIKEY_RNCP_180R_TRUNCATED_SHIFTED_TAIL
 PART_NOT_IN_INVENTREE_SCAN = barcode_payloads.SITE_DIGIKEY_RMCF_33R0
 PART_NOT_IN_INVENTREE_MANUFACTURER_NAME = 'Stackpole Electronics Inc'
 PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER = 'RMCF0805FT33R0'
+OBSOLETE_CUT_TAPE_SCAN = barcode_payloads.OBSOLETE_CUT_TAPE_TPS72325DBVT
+OBSOLETE_CUT_TAPE_MANUFACTURER_NAME = 'Texas Instruments'
+OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER = 'TPS72325DBVT'
 
 DIGIKEY_SUPPLIER_NAME = 'DigiKey'
 DIGIKEY_SUPPLIER_SETTING_KEY = 'DIGIKEY_SUPPLIER_COMPANY'
@@ -180,9 +184,18 @@ def answer_digikey_photos_with_a_drawing(context) -> None:
 
 
 def delete_everything_the_scenes_may_have_written(rest_api) -> None:
-    for manufacturer_part_number in (CAPACITOR_MANUFACTURER_PART_NUMBER, PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER):
+    for manufacturer_part_number in (
+        CAPACITOR_MANUFACTURER_PART_NUMBER,
+        PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER,
+        OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER,
+    ):
         rest_api.delete_parts_with_manufacturer_part_number(manufacturer_part_number)
-    rest_api.delete_companies_named(CAPACITOR_MANUFACTURER_NAME, PART_NOT_IN_INVENTREE_MANUFACTURER_NAME, DIGIKEY_SUPPLIER_NAME)
+    rest_api.delete_companies_named(
+        CAPACITOR_MANUFACTURER_NAME,
+        PART_NOT_IN_INVENTREE_MANUFACTURER_NAME,
+        DIGIKEY_SUPPLIER_NAME,
+        OBSOLETE_CUT_TAPE_MANUFACTURER_NAME,
+    )
     rest_api.delete_part_categories_named(TOP_CATEGORY_NAME, CATEGORY_NAME)
     rest_api.delete_stock_locations_named(LOCATION_NAME)
     rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, '')
@@ -214,6 +227,7 @@ def wiki_catalog(screenshot_writer, inventree_test_data, fake_digikey_credential
     rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, str(digikey_supplier['pk']))
     rest_api.create_company(CAPACITOR_MANUFACTURER_NAME)
     rest_api.create_company(PART_NOT_IN_INVENTREE_MANUFACTURER_NAME)
+    rest_api.create_company(OBSOLETE_CUT_TAPE_MANUFACTURER_NAME)
     top_category = rest_api.create('/api/part/category/', {'name': TOP_CATEGORY_NAME, 'description': 'Capacitors'})
     category = rest_api.create(
         '/api/part/category/', {'name': CATEGORY_NAME, 'description': 'MLCC', 'parent': top_category['pk']}
@@ -420,6 +434,26 @@ def plugin_settings_scene(receive_page, screenshot_writer) -> None:
     tidy_inventree_page(page)
     settings_section = drawer.locator('[class*="Accordion-item"]').filter(has_text='Keep empty category parameters')
     screenshot_writer.save(settings_section, 'plugin-settings')
+
+
+def label_digikey_conflict_scenes(receive_page, screenshot_writer) -> None:
+    """The obsolete cut-tape bag: the blocked card with nothing chosen, then the plan once the label's number is
+    chosen. Nothing is received."""
+    choose_scan_mode(receive_page, 'Receive', 'receive')
+    scan(receive_page, OBSOLETE_CUT_TAPE_SCAN)
+    card = receive_page.wait_for_outcome(1, 'identity_conflict')
+    save_card_down_to(
+        receive_page, screenshot_writer, 1, 'button[data-conflict-resolution-submit]', 'label-digikey-conflict-blocked'
+    )
+    card.locator('input[data-conflict-choice="label"]').check()
+    card.locator('button[data-conflict-resolution-submit]').click()
+    receive_page.wait_for_outcome(1, 'new_part')
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 1, 'button[data-receive-submit]', 'label-digikey-conflict-resolved')
+
+
+def test_take_label_digikey_conflict_screenshots(wiki_catalog, wiki_page, screenshot_writer):
+    label_digikey_conflict_scenes(wiki_page, screenshot_writer)
 
 
 def test_take_wiki_screenshots(wiki_catalog, wiki_page, screenshot_writer, stock_history_tab_shown):

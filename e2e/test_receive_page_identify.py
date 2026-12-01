@@ -176,14 +176,27 @@ def test_manufacturer_pick_is_remembered_for_the_next_scan_until_forgotten(recei
 
 
 @pytest.mark.usefixtures('fake_digikey_credentials')
-def test_label_mpn_that_digikey_contradicts_blocks_with_both_values(receive_page, clean_catalog):
+def test_label_mpn_that_digikey_contradicts_waits_for_a_confirmed_choice(receive_page, clean_catalog):
     clean_catalog.create_company(DIGIKEY_MANUFACTURER_NAME)
     scan(receive_page, RMCF_33R0_LABEL_PRINTING_ANOTHER_MPN)
     result = receive_page.wait_for_outcome(1, 'identity_conflict')
-    conflicts = result.locator('[data-identity-conflicts]').inner_text()
-    assert 'RMCF0805FT33R1' in conflicts and 'RMCF0805FT33R0' in conflicts
-    assert 'cannot be received' in result.inner_text()
-    assert result.get_by_role('button').count() == 0
+    row = result.locator('[data-conflict-row="manufacturer_part_number_differs"]')
+    assert 'RMCF0805FT33R1' in row.inner_text() and 'RMCF0805FT33R0' in row.inner_text()
+    assert 'may be a different component' in row.inner_text().lower()
+    assert 'cannot be received' not in result.inner_text()
+    submit = result.locator('button[data-conflict-resolution-submit]')
+    assert submit.is_disabled()
+    assert row.locator('input[type="radio"]:checked').count() == 0
+
+    row.locator('input[data-conflict-choice="label"]').check()
+    assert submit.is_disabled()
+    row.locator('input[data-conflict-bag-checked]').check()
+    assert 'I checked the bag and the part is RMCF0805FT33R1' in row.inner_text()
+    assert submit.is_enabled()
+
+    result.locator('button[data-enter-manually]').click()
+    assert receive_page.manual_sku_input.input_value() == 'RMCF0805FT33R0CT-ND'
+    assert 'quantity 100 is kept' in receive_page.page.locator('body').inner_text()
 
 
 @pytest.mark.usefixtures('no_digikey_credentials')

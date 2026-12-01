@@ -2,7 +2,8 @@
 
 Checks run in this order, the first that stops the scan deciding the outcome: garbled scan, non-DigiKey label,
 missing credentials, DigiKey lookup (errors become distinct outcomes, never exceptions), label-versus-DigiKey
-identity, then matching to InvenTree. Every follow-up answer the user sends is re-validated against a fresh lookup.
+identity (blocking until the user resolved every conflict explicitly), then matching to InvenTree. Every follow-up
+answer the user sends, conflict resolutions included, is re-validated against a fresh lookup.
 """
 
 import logging
@@ -21,6 +22,7 @@ from ..suppliers.digikey_api.errors import (
     DigiKeyServerError,
     DigiKeyTransportError,
 )
+from ..suppliers.digikey_api.conflict_resolution import RequestedConflictResolution
 from ..suppliers.digikey_api.identity_check import label_identity_claim_from_scanned_label
 from ..suppliers.digikey_api.label_lookup import (
     LabelLookupOutcome,
@@ -131,6 +133,7 @@ class IdentifyRequest:
     username: str | None = None
     digikey_variant_product_number: str | None = None
     parameter_template_choices: tuple[ParameterTemplateChoice, ...] = ()
+    conflict_resolutions: tuple[RequestedConflictResolution, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -156,12 +159,13 @@ class IdentifyResult:
 
 
 def verified_component_from_lookup(lookup: LabelLookupResult, label: ScannedLabel) -> VerifiedComponent:
+    """The manufacturer is always DigiKey's; the MPN is DigiKey's unless the user resolved an MPN conflict otherwise."""
     product = lookup.verified_product
     skus = tuple(dict.fromkeys(each for each in (label.supplier_sku, *product.digikey_product_numbers) if each))
     return VerifiedComponent(
         digikey_manufacturer_id=product.manufacturer.manufacturer_id,
         digikey_manufacturer_name=product.manufacturer.name,
-        manufacturer_part_number=product.manufacturer_product_number,
+        manufacturer_part_number=lookup.manufacturer_part_number_for_inventree,
         digikey_skus=skus,
     )
 
@@ -218,6 +222,7 @@ def look_up_label_for_identify(
         typed_manufacturer_part_number=request.typed_manufacturer_part_number,
         chosen_candidate_key=request.digikey_candidate_key,
         manufacturer_name_filter=request.narrow_by_manufacturer_name,
+        conflict_resolutions=request.conflict_resolutions,
     )
     try:
         lookup = look_up_label_with_digikey(lookup_request, client_provider.client_for(credentials))
@@ -253,7 +258,7 @@ def match_verified_lookup_to_inventree(
     logger.info(
         'bingoblin: %s %s identified as %s',
         label.supplier_sku or '',
-        lookup.verified_product.manufacturer_product_number,
+        lookup.manufacturer_part_number_for_inventree,
         match.outcome.value,
     )
     return IdentifyResult(
