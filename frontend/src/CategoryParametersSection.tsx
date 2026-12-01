@@ -75,7 +75,7 @@ function CategoryParameterInput({
   return (
     <TextInput
       {...common}
-      placeholder={kind === 'units' ? `value in ${template.units}, for example 4.7k` : 'value'}
+      placeholder={kind === 'units' ? 'for example 4.7k' : 'value'}
       rightSection={kind === 'units' ? <Text size='xs' c='dimmed'>{template.units}</Text> : undefined}
       rightSectionWidth={kind === 'units' ? 48 : undefined}
       value={shown}

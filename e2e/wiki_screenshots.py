@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw
+from playwright.sync_api import expect
 from receive_page_driver import ReceivePageDriver
 from test_receive_page_category_parameters import MLCC_MANUFACTURER_NAME, MLCC_MANUFACTURER_PART_NUMBER, MLCC_SCAN
 from test_receive_page_check_mode import check_panel, choose_scan_mode, press_check_apply, wait_for_check_answer
@@ -510,13 +511,13 @@ def lcsc_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
 
 
 def category_parameters_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
-    """The LCSC MLCC bag in Capacitors / MLCC: LCSC fills five of its seven templates, DigiKey fills Mounting as a
+    """The LCSC MLCC bag in Capacitors / MLCC, the category starter categories suggest for it: LCSC fills five of its seven templates, DigiKey fills Mounting as a
     fallback (through the mapping picked on the capacitor's card), and Receive waits for Operating Temperature; once it
     is typed in, the received card says where each value came from."""
     scan(receive_page, MLCC_SCAN)
-    receive_page.wait_for_outcome(8, 'new_part')
-    pick_category(receive_page, 8, catalog.mlcc_category)
     card = receive_page.wait_for_outcome(8, 'new_part')
+    card.locator('button[data-category-confirm-suggestion]').click()
+    expect(receive_page.scan_card(8)).to_have_attribute('data-lookup-busy', 'false', timeout=20_000)
     section = card.locator(f'[data-category-parameters="{catalog.mlcc_category["pk"]}"]')
     section.wait_for(state='visible', timeout=20_000)
     receive_page.scan_input.click()
