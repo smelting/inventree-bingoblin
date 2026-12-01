@@ -1,1 +1,2 @@
 recursive-include bingoblin/static *
+include bingoblin/starter_categories/*.json

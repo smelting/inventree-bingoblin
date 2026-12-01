@@ -3,7 +3,8 @@
 For each supplier: the InvenTree supplier company BinGoblin finds (by its plugin setting, else the only supplier
 company whose name, case-folded with everything but letters and digits removed, contains company_name_token) or
 creates (company_name, company_website); the receipt metadata field and receipt-key prefix that name its part number;
-and the PluginConfig.metadata keys of its remembered manufacturers, categories and parameter mappings.
+the PluginConfig.metadata keys of its remembered manufacturers, categories and parameter mappings; and
+starter_supplier_key, its key in the starter tree's aliases and supplier_categories (starter_categories/electronics.json).
 
 DigiKey keeps the keys it had before LCSC existed, so what a user remembered stays remembered. Every other supplier's
 stores are separate keys, because the ids in them are that supplier's own: LCSC's manufacturer 99 is not DigiKey's.
@@ -29,6 +30,7 @@ class SupplierProfile:
     remembered_manufacturers_metadata_key: str
     remembered_categories_metadata_key: str
     remembered_parameter_mappings_metadata_key: str
+    starter_supplier_key: str
 
     @property
     def name(self) -> str:
@@ -46,6 +48,7 @@ DIGIKEY_PROFILE = SupplierProfile(
     remembered_manufacturers_metadata_key='remembered_manufacturer_choices',
     remembered_categories_metadata_key='remembered_categories',
     remembered_parameter_mappings_metadata_key='remembered_parameter_mappings',
+    starter_supplier_key='digikey',
 )
 LCSC_PROFILE = SupplierProfile(
     supplier=Supplier.LCSC,
@@ -58,6 +61,7 @@ LCSC_PROFILE = SupplierProfile(
     remembered_manufacturers_metadata_key='remembered_manufacturer_choices_lcsc',
     remembered_categories_metadata_key='remembered_categories_lcsc',
     remembered_parameter_mappings_metadata_key='remembered_parameter_mappings_lcsc',
+    starter_supplier_key='lcsc',
 )
 SUPPLIER_PROFILES = {each.supplier: each for each in (DIGIKEY_PROFILE, LCSC_PROFILE)}
 IDENTIFIED_SUPPLIERS = tuple(SUPPLIER_PROFILES)

@@ -46,6 +46,7 @@ import {
 } from './ReceivePlanPanel';
 import { ParameterMappingTab } from './ParameterMappingTab';
 import { RememberedCategoriesTab } from './RememberedCategoriesTab';
+import { StarterCategoriesTab } from './StarterCategoriesTab';
 import { RememberedManufacturersTab } from './RememberedManufacturersTab';
 import { ScannerSetupTab } from './ScannerSetupTab';
 import { identifyRequestBodyForMode, parameterTemplateChoicesWithPick } from './identifyAnswers';
@@ -129,6 +130,7 @@ const SCANNER_SETUP_TAB = 'scanner-setup';
 const REMEMBERED_MANUFACTURERS_TAB = 'remembered-manufacturers';
 const REMEMBERED_CATEGORIES_TAB = 'remembered-categories';
 const PARAMETER_MAPPING_TAB = 'parameter-mapping';
+const STARTER_CATEGORIES_TAB = 'starter-categories';
 
 const BARCODE_FORMAT_DESCRIPTIONS: Record<string, string> = {
   iso15434: '2D label',
@@ -1000,6 +1002,7 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
           <Tabs.Tab value={REMEMBERED_MANUFACTURERS_TAB}>Remembered manufacturers</Tabs.Tab>
           <Tabs.Tab value={REMEMBERED_CATEGORIES_TAB}>Remembered categories</Tabs.Tab>
           <Tabs.Tab value={PARAMETER_MAPPING_TAB}>Parameter mapping</Tabs.Tab>
+          <Tabs.Tab value={STARTER_CATEGORIES_TAB}>Starter categories</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value={RECEIVE_TAB}>
           <ReceiveTab context={context} isActive={activeTab === RECEIVE_TAB} />
@@ -1019,6 +1022,9 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
         </Tabs.Panel>
         <Tabs.Panel value={PARAMETER_MAPPING_TAB}>
           <ParameterMappingTab context={context} isActive={activeTab === PARAMETER_MAPPING_TAB} />
+        </Tabs.Panel>
+        <Tabs.Panel value={STARTER_CATEGORIES_TAB}>
+          <StarterCategoriesTab context={context} isActive={activeTab === STARTER_CATEGORIES_TAB} />
         </Tabs.Panel>
       </Tabs>
     </Stack>

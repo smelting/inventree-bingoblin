@@ -4,11 +4,14 @@ Which template: only existing templates that are enabled and offered for parts (
 none is ever created. First rule that applies, per DigiKey parameter:
 1. name_match: a template whose name equals DigiKey's ParameterText, case-insensitive and trimmed.
 2. chosen / chosen_skip: the user's pick in this request's parameter_template_choices (a template, or null = skip).
-3. remembered / remembered_skip: the mapping remembered for DigiKey's ParameterId (remembered_parameter_mappings.py).
-4. unmatched: nothing; the card offers a template picker.
+3. starter_alias: the parameter's name is one of the starter tree's aliases for the label's supplier of a template the
+   user has (starter_supplier_names.py), e.g. DigiKey's "Current - Saturation" fills "Current - Saturation (Isat)",
+   LCSC's "Pd - Power Dissipation" fills "Power - Max".
+4. remembered / remembered_skip: the mapping remembered for DigiKey's ParameterId (remembered_parameter_mappings.py).
+5. unmatched: nothing; the card offers a template picker.
 A pick for a parameter that matches by name, that DigiKey did not send, or of a template that is not offered is
 ignored and reported in rejected_choices. A template is filled once: exact name matches claim their template first,
-then picks and mappings in DigiKey's order; a later parameter for a claimed template is skipped and says which one won.
+then picks, starter aliases and mappings in DigiKey's order; a later parameter for a claimed template is skipped and says which one won.
 
 Which value (stored_value_for_template; anything uncertain is skipped with a reason, never guessed):
 - "-", "", "Not Applicable", "N/A" are skipped for every template.
@@ -54,6 +57,7 @@ from InvenTree.conversion import convert_physical_value, get_unit_registry
 from part.models import Part
 
 from ..suppliers.digikey_api.products import DigiKeyProductParameter
+from ..suppliers.supplier_profiles import profile_of
 from .identify_label import ParameterTemplateChoice
 from .inventree_matching import MatchRejectedChoice
 from .remembered_parameter_mappings import (
@@ -61,6 +65,7 @@ from .remembered_parameter_mappings import (
     parameter_template_json,
     part_parameter_templates,
 )
+from .starter_supplier_names import starter_alias_template_for
 
 PARAMETER_TEMPLATE_CHOICES_ANSWER = 'parameter_template_choices'
 PARAMETER_DATA_MAXIMUM_LENGTH = 500
@@ -111,6 +116,7 @@ class ParameterResolution(StrEnum):
     NAME_MATCH = 'name_match'
     CHOSEN = 'chosen'
     CHOSEN_SKIP = 'chosen_skip'
+    STARTER_ALIAS = 'starter_alias'
     REMEMBERED = 'remembered'
     REMEMBERED_SKIP = 'remembered_skip'
     UNMATCHED = 'unmatched'
@@ -380,6 +386,7 @@ def _resolved_template(
     templates_by_name: dict[str, ParameterTemplate],
     accepted_choices: dict[int, ParameterTemplate | None],
     remembered: dict,
+    starter_supplier_key: str,
 ) -> tuple[ParameterResolution, ParameterTemplate | None, dict | None]:
     name_matched = templates_by_name.get(_comparable_name(parameter.parameter_text))
     if name_matched is not None:
@@ -387,6 +394,9 @@ def _resolved_template(
     if parameter.parameter_id in accepted_choices:
         template = accepted_choices[parameter.parameter_id]
         return (ParameterResolution.CHOSEN if template else ParameterResolution.CHOSEN_SKIP), template, None
+    alias_matched = starter_alias_template_for(starter_supplier_key, parameter.parameter_text, templates_by_name)
+    if alias_matched is not None:
+        return ParameterResolution.STARTER_ALIAS, alias_matched, None
     mapping = remembered.get(parameter.parameter_id)
     if mapping is not None:
         resolution = ParameterResolution.REMEMBERED_SKIP if mapping.skips else ParameterResolution.REMEMBERED
@@ -414,6 +424,7 @@ def part_parameter_plan_for(
     """One entry per supplier parameter, in the supplier's order (the supplier is remembered_mappings'). Reading never
     writes, except that remembered mappings of templates that are gone, disabled or no longer for parts are dropped."""
     supplier_name = remembered_mappings.supplier.value
+    starter_supplier_key = profile_of(remembered_mappings.supplier).starter_supplier_key
     offered_templates = part_parameter_templates().in_bulk()
     templates_by_name = {_comparable_name(each.name): each for each in offered_templates.values()}
     name_matched_ids = {
@@ -430,11 +441,12 @@ def part_parameter_plan_for(
         if each.parameter_id is not None
         and each.parameter_id not in name_matched_ids
         and each.parameter_id not in accepted_choices
+        and starter_alias_template_for(starter_supplier_key, each.parameter_text, templates_by_name) is None
     }
     remembered = remembered_mappings.usable_mappings_for(unresolved_ids) if unresolved_ids else {}
 
     resolved = [
-        (parameter, *_resolved_template(parameter, templates_by_name, accepted_choices, remembered))
+        (parameter, *_resolved_template(parameter, templates_by_name, accepted_choices, remembered, starter_supplier_key))
         for parameter in product_parameters
     ]
     claim_order = sorted(

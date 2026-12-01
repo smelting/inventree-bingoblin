@@ -35,6 +35,7 @@ It is built around one rule: **the component's identity must be right.** The man
 - **Part parameters.** A new part gets DigiKey's parameters (resistance, tolerance, package, ...) in the InvenTree parameter templates you made. A template with DigiKey's parameter name is filled; any other DigiKey parameter can be mapped to a template once, on the card. Numbers with units are stored only when certain, never guessed. A receive never changes an existing part; Part check can (below).
 - **Stock check mode.** Scan a bag you already have, type what you counted, and BinGoblin records it on the stock item that bag was received into, through InvenTree's own stock count (with a tracking entry). Before and after quantities are shown.
 - **Part check mode.** Scan a bag of an existing part to compare its parameters and photo with DigiKey. Missing values are ticked, values that differ are shown side by side and left unticked, and only what you tick is written. Use it to fix parts received before 0.4.1, whose values had doubled units.
+- **Starter categories.** One click creates a recommended electronics category tree: 17 families, 74 leaves and 174 parameter templates named after DigiKey's parameters, with the LCSC and Mouser names for the same parameters and categories. Only what is missing is created, and nothing is changed or deleted. A receive then fills a template from a supplier's differently named parameter (a "starter alias"), and suggests the starter leaf for a DigiKey or LCSC category nobody has picked yet. You confirm the suggestion before it is used.
 - **Remembered choices.** Your manufacturer, category and parameter-mapping picks are remembered and reused on later scans. You can list and forget them.
 - **Sticky stock location.** Choose a location once; each card can override it.
 - **Retry safety.** A retried Receive (after a lost network answer) returns the earlier result instead of saving the bag twice.
@@ -105,14 +106,40 @@ More: [DigiKey API Setup](https://github.com/smelting/inventree-bingoblin/wiki/D
 
 ## Parameters
 
-BinGoblin fills parameter templates you made; it never creates one. To set them up:
+A receive fills parameter templates you made; it never creates one. The **Starter categories** tab can create a set of templates for you, once. To set them up:
 
 1. Open **Admin Center > Parameters** and add a template per value you want on your parts, for example **Resistance**, **Tolerance**, **Package**.
 2. Set **Model Type** to **Part** (or leave it empty for every model). Templates for other models, and disabled ones, are not offered.
 3. Give numeric templates **units** (`ohm`, `F`, `H`, `A`, `V`, `W`) so InvenTree can sort and filter parts by value. InvenTree shows a value followed by the template's units, so BinGoblin stores the number with at most an SI prefix: "51 Ohms" from DigiKey is stored as `51` (shown "51 ohm"), "1500 pF" in an F template as `1500p` (shown "1500p F"). Leave units empty for text such as Tolerance or Package; the text is stored as DigiKey writes it.
 4. Receive a new part. Templates whose name matches DigiKey's parameter name fill on their own. Open "N DigiKey parameters not filled" on the card to see why the others were skipped, and map one to a template (or skip it always). The pick is remembered when you press Receive; list or forget picks on the **Parameter mapping** tab.
 
-Templates attached to the part's category (Admin Center > Part Categories, category parameters) are added too, as InvenTree does for a new part, and filled from DigiKey when they match. One that stays empty (no default value, nothing from DigiKey) is left off the new part, unless you turn on the plugin setting **Keep empty category parameters** (`KEEP_EMPTY_CATEGORY_PARAMETERS`, off by default). A starter set per part type: [Parameters](https://github.com/smelting/inventree-bingoblin/wiki/Parameters).
+Templates attached to the part's category (Admin Center > Part Categories, category parameters) are added too, as InvenTree does for a new part, and filled from DigiKey when they match. One that stays empty (no default value, nothing from DigiKey) is left off the new part, unless you turn on the plugin setting **Keep empty category parameters** (`KEEP_EMPTY_CATEGORY_PARAMETERS`, off by default). A starter set per part type: [Parameters](https://github.com/smelting/inventree-bingoblin/wiki/Parameters), or let the **Starter categories** tab create one for you ([below](#starter-categories)).
+
+## Starter categories
+
+No category tree yet? Open **Scan & Receive > Starter categories**.
+
+1. **Pick the leaves you stock.** Families are ticked as a whole, or one leaf at a time. Expand a leaf to see its parameter templates, each with its units and a badge: **new**, **exists** or **conflict**.
+2. **Choose where it goes.** Use **Under** to pick a parent category; the default is the top level.
+3. **Create.** Press **Create selected**, check the summary, and press **Create**.
+
+The tree has two levels, such as `Capacitors / MLCC`:
+
+- **Families are structural** and hold no parts.
+- **Templates sit on the leaves only.**
+- **Numeric templates have units** (`ohm`, `F`, `H`, `V`, `A`, `W`, `Hz`), so InvenTree can sort parts by value.
+
+Existing categories and templates are reused by name. Conflicts are reported and skipped, never changed:
+
+- a template with other units;
+- a template that is disabled or a checkbox;
+- a leaf that is structural.
+
+If an existing family, or the parent you picked, is not structural, it is flagged. It is changed only if you tick **Make structural**, and InvenTree allows that only when no part sits directly in it.
+
+Creating needs a staff account with the `part_category.add` role, or a superuser.
+
+More: [Starter Categories](https://github.com/smelting/inventree-bingoblin/wiki/Starter-Categories). API: [docs/api/starter-categories.md](docs/api/starter-categories.md).
 
 ## Quick start
 
@@ -158,6 +185,7 @@ More: [Scanner Setup](https://github.com/smelting/inventree-bingoblin/wiki/Scann
 | 3 | Receive: create records and stock atomically, remembered categories, duplicate detection | Done in 0.3.0 |
 | 4 | LCSC labels (done in 0.6.0); Mouser labels | In progress |
 | 5 | Stock check and part check modes on the scan page | Done in 0.5.0 |
+| 6 | Starter categories: a recommended category tree with parameter templates | Done in 0.7.0 |
 | Later | Part check button on the part page, bulk part check, check out stock from a rescan | Planned |
 
 ## Documentation

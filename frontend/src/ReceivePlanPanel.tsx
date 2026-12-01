@@ -32,6 +32,7 @@ import {
   planNeedsCategory,
   quantityTextShown,
   receiveBlockers,
+  starterCategorySuggestionAwaitingConfirmation,
 } from './receiveForm.ts';
 import {
   leftOutEmptyParametersLine,
@@ -334,11 +335,15 @@ type PickerOption = { value: string; label: string; disabled: boolean };
 
 function categoryOptions(categories: readonly PartCategory[] | null, plan: ReceivePlan): PickerOption[] {
   const listed = categories ?? [];
-  const preselected = plan.category.category;
-  const all =
-    preselected && !listed.some((category) => category.category_id === preselected.category_id)
-      ? [preselected, ...listed]
-      : listed;
+  const plannedCategories = [plan.category.category, plan.category.starter_suggestion?.category ?? null].filter(
+    (category): category is PartCategory => category !== null,
+  );
+  const missingFromListing = plannedCategories.filter(
+    (planned, index) =>
+      !listed.some((category) => category.category_id === planned.category_id) &&
+      plannedCategories.findIndex((other) => other.category_id === planned.category_id) === index,
+  );
+  const all = [...missingFromListing, ...listed];
   return all.map((category) => ({
     value: String(category.category_id),
     label: category.structural ? `${category.pathstring} (structural)` : category.pathstring,
@@ -373,13 +378,19 @@ function CategoryPicker({
   actions: ReceivePlanActions;
   afterPick: () => void;
 }) {
-  const categoryId = chosenCategoryId(form, plan);
+  const suggestion = starterCategorySuggestionAwaitingConfirmation(form, plan);
+  const categoryId = chosenCategoryId(form, plan) ?? suggestion?.category_id ?? null;
   const isTheEarlierChoice = chosenCategoryIsTheEarlierChoice(form, plan);
   const remembered = plan.category.remembered_choice;
   const digikeyCategory = plan.category.digikey_category;
   const supplierName = useSupplierName();
   return (
-    <Stack gap={2} data-category-picker='true' data-category-is-earlier-choice={isTheEarlierChoice ? 'true' : 'false'}>
+    <Stack
+      gap={2}
+      data-category-picker='true'
+      data-category-is-earlier-choice={isTheEarlierChoice ? 'true' : 'false'}
+      data-category-is-starter-suggestion={suggestion ? 'true' : 'false'}
+    >
       <Group gap='xs' align='end'>
         <Select
           label='InvenTree category for the new part'
@@ -405,6 +416,25 @@ function CategoryPicker({
             your earlier choice
           </Badge>
         )}
+        {suggestion && (
+          <Badge color='teal' variant='light' mb={6} data-category-starter-suggestion-badge='true'>
+            suggested by starter categories
+          </Badge>
+        )}
+        {suggestion && (
+          <Button
+            size='xs'
+            mb={4}
+            disabled={disabled}
+            onClick={() => {
+              actions.changeForm({ pickedCategoryId: suggestion.category_id });
+              afterPick();
+            }}
+            data-category-confirm-suggestion='true'
+          >
+            Use it
+          </Button>
+        )}
       </Group>
       <Text size='xs' c='dimmed'>
         {digikeyCategory ? `${supplierName} category: ${digikeyCategory.name}. ` : ''}
@@ -412,8 +442,10 @@ function CategoryPicker({
           ? `Picked earlier${remembered?.chosen_by_username ? ` by ${remembered.chosen_by_username}` : ''}${
               remembered?.chosen_at ? ` on ${remembered.chosen_at.slice(0, 10)}` : ''
             }; change it if this part belongs elsewhere.`
-          : digikeyCategory
-            ? `Your pick is remembered for this ${supplierName} category when the bag is received.`
+          : suggestion
+            ? `The starter leaf ${plan.category.starter_suggestion?.starter_leaf_path} lists this ${supplierName} category; press Use it or pick another. Your pick is remembered when the bag is received.`
+            : digikeyCategory
+              ? `Your pick is remembered for this ${supplierName} category when the bag is received.`
             : ''}
       </Text>
     </Stack>
