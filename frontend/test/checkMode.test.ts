@@ -24,6 +24,7 @@ import {
   attemptsWithCheckRequestFailed,
   attemptsWithCheckStarted,
   attemptsWithParameterTicked,
+  categoryParametersAsTicked,
   checkDecision,
   checkOfAttempt,
   checkPlanOfAttempt,
@@ -52,7 +53,7 @@ import {
 } from '../src/scanQueue.ts';
 import { attemptStanding } from '../src/sessionSummary.ts';
 import type { KeyValueStorage } from '../src/stockLocationMemory.ts';
-import { identifyResponse, stockItem } from './identifyTestSupport.ts';
+import { categoryParameterPlan, categoryParameterRow, identifyResponse, parameterTemplate, stockItem } from './identifyTestSupport.ts';
 
 const PART = {
   part_id: 77,
@@ -343,6 +344,66 @@ describe('a part check', () => {
     assert.equal(currentValueShown(rows[0]), '(none)');
     assert.equal(digikeyValueShown(rows[0]), '33 ohm');
     assert.equal(currentValueShown(rows[2]), '0.125W W');
+  });
+});
+
+describe('a part check of the category parameters', () => {
+  const fillRow = parameterRow();
+  const categoryParameters = categoryParameterPlan({
+    rows: [
+      categoryParameterRow({ template: OHM_TEMPLATE, source: 'supplier', value: '33', supplier_parameter_name: 'Resistance' }),
+      categoryParameterRow({
+        template: parameterTemplate({ parameter_template_id: 102, name: 'Package / Case' }),
+        source: 'category_default',
+        value: 'SMD',
+        proposed_value: 'SMD',
+        proposed_source: 'category_default',
+      }),
+      categoryParameterRow({ template: parameterTemplate({ parameter_template_id: 103, name: 'Power', units: 'W' }) }),
+    ],
+  });
+  const plan = checkPlan('part_check', {
+    part_check: partCheckPlan({ parameters: [fillRow], category_parameters: categoryParameters }),
+  });
+
+  it('waits for every blank template, then sends typed values and selects the kept proposal', () => {
+    let attempts = lookedUpScan('part_check', identifyWithCheckPlan(plan));
+    assert.equal(checkDecision(attempts[0]).reason, 'Fill in Power, or tick "leave the rest empty".');
+    attempts = attemptsWithCheckFormChanged(attempts, 1, { categoryParameterTexts: { 103: '125m' } });
+    const body = checkDecision(attempts[0]).body as any;
+    assert.deepEqual(body.parameter_selections, [
+      { parameter_template_id: 4, expected_current_value: null },
+      { parameter_template_id: 102, expected_current_value: null },
+    ]);
+    assert.deepEqual(body.category_parameter_values, [{ parameter_template_id: 103, value: '125m' }]);
+    assert.equal(body.leave_missing_parameters_empty, false);
+  });
+
+  it('a fill row the user unticks leaves its template to be filled another way', () => {
+    let attempts = lookedUpScan('part_check', identifyWithCheckPlan(plan));
+    attempts = attemptsWithCheckFormChanged(attempts, 1, { leaveMissingParametersEmpty: true });
+    attempts = attemptsWithParameterTicked(attempts, 1, 4, false);
+    const asTicked = categoryParametersAsTicked(plan.part_check!, checkOfAttempt(attempts[0]).form)!;
+    assert.equal(asTicked.rows[0].source, 'missing');
+    const body = checkDecision(attempts[0]).body as any;
+    assert.deepEqual(body.parameter_selections, [{ parameter_template_id: 102, expected_current_value: null }]);
+    assert.equal(body.leave_missing_parameters_empty, true);
+  });
+
+  it('a typed value alone is something to apply', () => {
+    const onlyCategory = checkPlan('part_check', {
+      part_check: partCheckPlan({
+        parameters: [],
+        category_parameters: categoryParameterPlan({ rows: [categoryParameters.rows[2]] }),
+      }),
+    });
+    let attempts = lookedUpScan('part_check', identifyWithCheckPlan(onlyCategory));
+    attempts = attemptsWithCheckFormChanged(attempts, 1, { leaveMissingParametersEmpty: true });
+    assert.match(checkDecision(attempts[0]).reason ?? '', /Nothing is ticked/);
+    attempts = attemptsWithCheckFormChanged(attempts, 1, { categoryParameterTexts: { 103: '0.25' } });
+    assert.deepEqual((checkDecision(attempts[0]).body as any).category_parameter_values, [
+      { parameter_template_id: 103, value: '0.25' },
+    ]);
   });
 });
 

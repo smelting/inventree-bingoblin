@@ -13,6 +13,12 @@ import type {
   InvenTreeSupplierPart,
   RecordedConflictResolution,
 } from './identifyEndpoint.ts';
+import type {
+  CategoryParameterError,
+  CategoryParameterPlan,
+  CategoryParameterValue,
+  RecordedCategoryParameter,
+} from './categoryParameterForm.ts';
 import type { ReceivePlanParameter, StockItem } from './receiveEndpoint.ts';
 
 export const STOCK_CHECK_ENDPOINT = '/plugin/bingoblin/stock-check/';
@@ -56,7 +62,12 @@ export type PartPhotoCheck = {
   reason: string | null;
 };
 
-export type PartCheckPlan = { parameters: ParameterCheck[]; photo: PartPhotoCheck };
+/** category_parameters: every template of the part's category it has no value for (null without a category). */
+export type PartCheckPlan = {
+  parameters: ParameterCheck[];
+  photo: PartPhotoCheck;
+  category_parameters?: CategoryParameterPlan | null;
+};
 
 export type CheckPlan = {
   mode: CheckMode;
@@ -80,6 +91,8 @@ export type ParameterSelection = { parameter_template_id: number; expected_curre
 export type PartCheckRequestBody = CheckRequestCommon & {
   parameter_selections: ParameterSelection[];
   photo_action: 'add' | 'replace' | null;
+  category_parameter_values?: CategoryParameterValue[];
+  leave_missing_parameters_empty?: boolean;
 };
 
 export type CheckRequestBody = StockCheckRequestBody | PartCheckRequestBody;
@@ -91,6 +104,8 @@ export type CheckOutcome =
   | 'stock_item_invalid'
   | 'quantity_invalid'
   | 'permission_denied'
+  | 'category_parameters_missing'
+  | 'category_parameter_values_invalid'
   | 'check_failed';
 
 export type StockCount = {
@@ -135,6 +150,9 @@ export type CheckResponse = {
   photo_attached?: boolean;
   /** part_checked: the label-versus-DigiKey overrides the check was made with. */
   identity_conflict_resolutions?: RecordedConflictResolution[];
+  /** checked: the source of each category template; refused: the rows that stop Apply. */
+  category_parameters?: RecordedCategoryParameter[] | null;
+  category_parameter_errors?: CategoryParameterError[];
 };
 
 export function checkEndpointOfMode(mode: CheckMode): string {

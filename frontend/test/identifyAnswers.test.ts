@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import {
   answersGivenBefore,
   answersWithNewAnswer,
+  answersWithPartCategory,
   answersWithoutRejectedChoices,
   identifyRequestBody,
 } from '../src/identifyAnswers.ts';
@@ -85,5 +86,16 @@ describe('identifyRequestBody', () => {
         digikey_candidate_key: ' k ',
       },
     );
+  });
+});
+
+describe('the part category picked on the card', () => {
+  it('is kept by every new answer and sent with the request, and can be set or dropped', () => {
+    const answers = answersWithPartCategory(EVERY_ANSWER, 7);
+    assert.equal(answersGivenBefore(answers, 'typed_manufacturer_part_number').part_category_id, 7);
+    assert.equal(answersWithNewAnswer(answers, { manufacturer_part_choice: 56 }).part_category_id, 7);
+    assert.equal(answersWithoutRejectedChoices(answers, ['manufacturer_choice']).part_category_id, 7);
+    assert.equal(identifyRequestBody({ barcode: 'X' }, answers).part_category_id, 7);
+    assert.equal('part_category_id' in answersWithPartCategory(answers, null), false);
   });
 });

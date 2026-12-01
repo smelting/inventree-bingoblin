@@ -14,6 +14,12 @@ The answer of GET https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=<C-nu
 - paramVOList: the parameters, paramNameEn and paramValueEn. A parameter's id is the number in its paramCode
   ("param_11205_n" is 11205), the same across LCSC's products; a code without that form, or one that two parameters
   of the same product share, gives no id, so nothing is ever remembered for it.
+- encapStandard: the package ("0402", "LQFP-48(7x7)"). LCSC keeps it beside paramVOList rather than in it, so it is
+  added as one more parameter named "Package" with the reserved id LCSC_PACKAGE_PARAMETER_ID (no paramCode is 0), which
+  fills a "Package" template by name and the starter tree's "Package / Case" by its LCSC alias, and can be mapped and
+  remembered like any other. A product whose paramVOList already names a "Package" keeps only that one.
+  minPacketNumber, minPacketUnit and productArrange describe how LCSC packs the part, not the part, so they are no
+  parameters.
 
 A field the identity check depends on (productCode, productModel, brandId, brandNameEn) that is missing or of another
 type, or any field of an unexpected type, makes the whole answer malformed: nothing is read from a partial answer.
@@ -34,6 +40,8 @@ from .errors import LcscMalformedResponseError, LcscProductNotFoundError
 LCSC_PRODUCT_PAGE_URL_TEMPLATE = 'https://www.lcsc.com/product-detail/{lcsc_part_number}.html'
 LCSC_PARAMETER_CODE_PATTERN = re.compile(r'param_(?P<parameter_id>\d+)(?:_[a-z]+)?')
 LCSC_SUCCESS_CODE = 200
+LCSC_PACKAGE_PARAMETER_ID = 0
+LCSC_PACKAGE_PARAMETER_NAME = 'Package'
 
 
 def _malformed(reason: str) -> LcscMalformedResponseError:
@@ -110,11 +118,19 @@ def _parameters(result: dict) -> tuple[DigiKeyProductParameter, ...]:
     ]
     ids = [lcsc_parameter_id_of(code) for _, _, code in named]
     shared_ids = {each for each in ids if each is not None and ids.count(each) > 1}
-    return tuple(
+    listed = tuple(
         DigiKeyProductParameter(name, value, None if parameter_id in shared_ids else parameter_id)
         for (name, value, _), parameter_id in zip(named, ids)
         if name and value
     )
+    package = _optional_text(result, 'encapStandard')
+    package_already_listed = any(
+        each.parameter_text.strip().casefold() == LCSC_PACKAGE_PARAMETER_NAME.casefold() for each in listed
+    )
+    if package is None or package_already_listed:
+        return listed
+    package_id = None if LCSC_PACKAGE_PARAMETER_ID in ids else LCSC_PACKAGE_PARAMETER_ID
+    return (*listed, DigiKeyProductParameter(LCSC_PACKAGE_PARAMETER_NAME, package, package_id))
 
 
 def _first_photo_url(result: dict) -> str | None:

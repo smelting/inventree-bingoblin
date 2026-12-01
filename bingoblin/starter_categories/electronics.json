@@ -206,7 +206,7 @@
     {"name": "Output", "units": "", "description": "Output type, e.g. CMOS, LVDS"},
     {"name": "Output Configuration", "units": "", "description": "Positive, Negative, Half Bridge..."},
     {"name": "Output Type", "units": "", "description": "Output type"},
-    {"name": "Package / Case", "units": "", "description": "Package or case, e.g. 0805 (2012 Metric), SOT-23-3, DO-41"},
+    {"name": "Package / Case", "units": "", "description": "Package or case, e.g. 0805 (2012 Metric), SOT-23-3, DO-41", "aliases": {"lcsc": ["Package"], "mouser": ["Case Code - in"]}},
     {"name": "Pitch", "units": "", "description": "Pitch, e.g. 0.197\" (5.00mm)"},
     {"name": "Pitch - Mating", "units": "", "description": "Mating pitch, e.g. 0.100\" (2.54mm)"},
     {"name": "Platform", "units": "", "description": "Platform, e.g. Arduino, Raspberry Pi"},

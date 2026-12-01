@@ -16,6 +16,11 @@ export const RECEIVE_PRESENTATION_BY_OUTCOME: Record<ReceiveOutcome, ReceiveOutc
   category_needed: { color: 'yellow', title: 'Not received: pick a category for the new part' },
   location_invalid: { color: 'yellow', title: 'Not received: choose another stock location' },
   quantity_invalid: { color: 'yellow', title: 'Not received: the quantity is not a whole number above zero' },
+  category_parameters_missing: {
+    color: 'yellow',
+    title: 'Not received: fill in the missing parameters, or tick "leave the rest empty"',
+  },
+  category_parameter_values_invalid: { color: 'yellow', title: 'Not received: a parameter value was refused' },
   duplicate_receipt: { color: 'orange', title: 'Not received: this bag was already received' },
   permission_denied: { color: 'red', title: 'Not received: you lack InvenTree permissions' },
   receive_failed: { color: 'red', title: 'Not received: InvenTree refused to save it' },

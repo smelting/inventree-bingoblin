@@ -1,0 +1,207 @@
+{
+  "_fixture_provenance": "synthetic: written by hand in the shape of a recorded Product Information v4 keyword search response, for the DigiKey fallback of an LCSC bag (server tests, browser tests and wiki screenshots); not a DigiKey recording. Two products of the one MPN, as DigiKey lists packagings apart; their parameters agree. No Operating Temperature, so that one is left to the user.",
+  "request": {
+    "method": "POST",
+    "path": "/products/v4/search/keyword",
+    "json_body": {
+      "Keywords": "CL05B104KO5NNNC",
+      "Limit": 50
+    }
+  },
+  "status_code": 200,
+  "rate_limit_headers": {
+    "x-ratelimit-limit": "1000",
+    "x-ratelimit-remaining": "950"
+  },
+  "body": {
+    "Products": [
+      {
+        "Description": {
+          "ProductDescription": "CAP CER 0.1UF 16V X7R 0402",
+          "DetailedDescription": "0.1 µF ±10% 16V Ceramic Capacitor X7R 0402 (1005 Metric)"
+        },
+        "Manufacturer": {
+          "Id": 1276,
+          "Name": "Samsung Electro-Mechanics"
+        },
+        "ManufacturerProductNumber": "CL05B104KO5NNNC",
+        "ProductUrl": "https://www.digikey.com/en/products/detail/samsung-electro-mechanics/CL05B104KO5NNNC/3886701",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "1276-1001-1-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            }
+          }
+        ],
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Parameters": [
+          {
+            "ParameterId": 2049,
+            "ParameterText": "Capacitance",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "0.1 µF"
+          },
+          {
+            "ParameterId": 3,
+            "ParameterText": "Tolerance",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "±10%"
+          },
+          {
+            "ParameterId": 14,
+            "ParameterText": "Voltage - Rated",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "16V"
+          },
+          {
+            "ParameterId": 17,
+            "ParameterText": "Temperature Coefficient",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "X7R"
+          },
+          {
+            "ParameterId": 69,
+            "ParameterText": "Mounting Type",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "Surface Mount, MLCC"
+          },
+          {
+            "ParameterId": 16,
+            "ParameterText": "Package / Case",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "0402 (1005 Metric)"
+          },
+          {
+            "ParameterId": 52,
+            "ParameterText": "Applications",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "General Purpose"
+          }
+        ],
+        "Category": {
+          "CategoryId": 3,
+          "ParentId": 0,
+          "Name": "Capacitors",
+          "ChildCategories": [
+            {
+              "CategoryId": 60,
+              "ParentId": 3,
+              "Name": "Ceramic Capacitors"
+            }
+          ]
+        }
+      },
+      {
+        "Description": {
+          "ProductDescription": "CAP CER 0.1UF 16V X7R 0402",
+          "DetailedDescription": "0.1 µF ±10% 16V Ceramic Capacitor X7R 0402 (1005 Metric)"
+        },
+        "Manufacturer": {
+          "Id": 1276,
+          "Name": "Samsung Electro-Mechanics"
+        },
+        "ManufacturerProductNumber": "CL05B104KO5NNNC",
+        "ProductUrl": "https://www.digikey.com/en/products/detail/samsung-electro-mechanics/CL05B104KO5NNNC/3886701",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "1276-1001-2-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            }
+          }
+        ],
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Parameters": [
+          {
+            "ParameterId": 2049,
+            "ParameterText": "Capacitance",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "0.1 µF"
+          },
+          {
+            "ParameterId": 3,
+            "ParameterText": "Tolerance",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "±10%"
+          },
+          {
+            "ParameterId": 14,
+            "ParameterText": "Voltage - Rated",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "16V"
+          },
+          {
+            "ParameterId": 17,
+            "ParameterText": "Temperature Coefficient",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "X7R"
+          },
+          {
+            "ParameterId": 69,
+            "ParameterText": "Mounting Type",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "Surface Mount, MLCC"
+          },
+          {
+            "ParameterId": 16,
+            "ParameterText": "Package / Case",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "0402 (1005 Metric)"
+          },
+          {
+            "ParameterId": 52,
+            "ParameterText": "Applications",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "General Purpose"
+          }
+        ],
+        "Category": {
+          "CategoryId": 3,
+          "ParentId": 0,
+          "Name": "Capacitors",
+          "ChildCategories": [
+            {
+              "CategoryId": 60,
+              "ParentId": 3,
+              "Name": "Ceramic Capacitors"
+            }
+          ]
+        }
+      }
+    ],
+    "ProductsCount": 2,
+    "ExactMatches": [],
+    "SearchLocaleUsed": {
+      "Site": "US",
+      "Language": "en",
+      "Currency": "USD"
+    }
+  }
+}

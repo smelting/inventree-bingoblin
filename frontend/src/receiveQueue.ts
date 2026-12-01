@@ -19,17 +19,22 @@
  * submission is settled, so the next click (for example a deliberate "receive again anyway") is a new submission with
  * a new id.
  */
-import { answersWithoutRejectedChoices } from './identifyAnswers.ts';
+import { answersWithPartCategory, answersWithoutRejectedChoices } from './identifyAnswers.ts';
 import type { PreviousReceipt, ReceiveRequestBody, ReceiveResponse } from './receiveEndpoint.ts';
-import type { ScanAttempt } from './scanQueue.ts';
+import { type ScanAttempt, attemptsWithLookupRequeued } from './scanQueue.ts';
 
 export type ScanReceiveStatus = 'editing' | 'queued' | 'receiving' | 'received';
 
-/** null means the user has not touched it: quantity from the label, the page's location, the plan's category. */
+/**
+ * null means the user has not touched it: quantity from the label, the page's location, the plan's category.
+ * categoryParameterTexts holds only the category parameter inputs the user typed or cleared (categoryParameterForm.ts).
+ */
 export type ReceiveForm = {
   quantityText: string | null;
   locationOverrideId: number | null;
   pickedCategoryId: number | null;
+  categoryParameterTexts: Record<number, string>;
+  leaveMissingParametersEmpty: boolean;
 };
 
 /** The submission whose request is queued, running, or failed without an answer; null once one was answered. */
@@ -50,6 +55,8 @@ export const UNTOUCHED_RECEIVE_FORM: ReceiveForm = {
   quantityText: null,
   locationOverrideId: null,
   pickedCategoryId: null,
+  categoryParameterTexts: {},
+  leaveMissingParametersEmpty: false,
 };
 
 export const NOTHING_RECEIVED_YET: ScanReceive = {
@@ -111,6 +118,23 @@ export function attemptsWithReceiveFormChanged(
   return withReceiveUpdated(attempts, attemptId, (attempt, receive) =>
     receive.status === 'editing' ? { ...attempt, receive: { ...receive, form: { ...receive.form, ...formChange } } } : null,
   );
+}
+
+/**
+ * A category picked on the card: the form keeps it and the bag is identified again with it (part_category_id), so
+ * the card asks for that category's parameter templates. A pick the lookup was already made with only changes the form.
+ */
+export function attemptsWithCategoryPicked(
+  attempts: readonly ScanAttempt[],
+  attemptId: number,
+  pickedCategoryId: number | null,
+): ScanAttempt[] {
+  const changed = attemptsWithReceiveFormChanged(attempts, attemptId, { pickedCategoryId });
+  const attempt = changed.find((each) => each.attemptId === attemptId);
+  const lookup = attempt?.lookup;
+  if (!attempt || !lookup || lookup.status !== 'settled' || receiveOfAttempt(attempt).status !== 'editing') return changed;
+  if ((lookup.settledAnswers.part_category_id ?? null) === pickedCategoryId) return changed;
+  return attemptsWithLookupRequeued(changed, attemptId, answersWithPartCategory(lookup.settledAnswers, pickedCategoryId));
 }
 
 /** The unanswered submission's id when this click retries it, else freshReceiveId. */

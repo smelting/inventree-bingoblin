@@ -28,6 +28,13 @@ plan names, inside the same transaction; parameters_filled and parameters_skippe
 part.change (as in InvenTree's API); a user without it still receives, with every parameter skipped for that reason.
 parameters_left_out_empty names the empty category parameters deleted again (setting KEEP_EMPTY_CATEGORY_PARAMETERS
 off, the default).
+
+Category parameters (receiving/category_parameters.py): every parameter template of the new part's category must be
+filled by the supplier, a category default, DigiKey (for a non-DigiKey bag, receiving/digikey_parameter_fallback.py) or
+the user, or be left empty on purpose (leave_missing_parameters_empty). Otherwise the receive answers
+category_parameters_missing, or category_parameter_values_invalid for a typed value the template cannot take, each with
+category_parameter_errors rows. The DigiKey search the plan needs is made before the lock (ask_digikey_fallback_before_lock)
+and answered from the client's cache under it.
 """
 
 import logging
@@ -44,10 +51,18 @@ from rest_framework.views import APIView
 from stock.models import StockLocation
 from users.permissions import check_user_permission, check_user_role
 
+from ..scanner.scanned_label import Supplier
+
 from ..receiving.identify_label import (
     IdentifyResult,
     look_up_label_for_identify,
     match_verified_lookup_to_inventree,
+)
+from ..receiving.category_parameters import (
+    CategoryParameterRefused,
+    category_parameter_errors_json,
+    positive_whole_number_or_none,
+    refusal_message_for,
 )
 from ..receiving.identify_response_json import company_json, manufacturer_part_json, part_json, supplier_part_json
 from ..receiving.django_catalog import company_record, manufacturer_part_record, part_record, supplier_part_record
@@ -65,8 +80,9 @@ from ..receiving.part_photo import attach_product_photo_to_part
 from ..receiving.receive_writer import (
     ReceivedRecords,
     created_record_ids_of,
-    recorded_part_parameters_of,
+    recorded_category_parameters_of,
     recorded_identity_conflict_resolutions_of,
+    recorded_part_parameters_of,
     write_received_bag,
 )
 from ..receiving.remembered_categories import RememberedCategoryChoices
@@ -88,7 +104,6 @@ class ReceiveRequestSerializer(IdentifyRequestSerializer):
     """The ids and quantity are taken as sent and checked by the view, so a bad value becomes its outcome, not a 400."""
 
     stock_location_id = serializers.JSONField(required=False, allow_null=True)
-    part_category_id = serializers.JSONField(required=False, allow_null=True)
     quantity = serializers.JSONField(required=False, allow_null=True)
     receive_duplicate_anyway = serializers.BooleanField(required=False, default=False)
     expected_receive_plan_kind = serializers.ChoiceField(
@@ -97,19 +112,6 @@ class ReceiveRequestSerializer(IdentifyRequestSerializer):
     receive_id = serializers.CharField(
         required=False, allow_null=True, allow_blank=True, max_length=RECEIVE_ID_MAXIMUM_LENGTH
     )
-
-
-def positive_whole_number_or_none(value: object) -> int | None:
-    """Whole numbers > 0, also as digit-only text; booleans, fractions and anything else are None."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value > 0 else None
-    if isinstance(value, float) and value.is_integer():
-        return int(value) if value > 0 else None
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip()) or None
-    return None
 
 
 def missing_permissions_for(user, plan: ReceivePlan) -> list[str]:
@@ -211,6 +213,7 @@ def records_written_by(stock_item) -> ReceivedRecords:
         parameters_skipped=recorded_parameters.skipped,
         parameters_left_out_empty=recorded_parameters.left_out_empty,
         identity_conflict_resolutions=recorded_identity_conflict_resolutions_of(stock_item),
+        category_parameters=recorded_category_parameters_of(stock_item),
     )
 
 
@@ -228,6 +231,7 @@ def received_response(records: ReceivedRecords, identify_json: dict | None, noti
             'parameters_skipped': records.parameters_skipped,
             'parameters_left_out_empty': records.parameters_left_out_empty,
             'identity_conflict_resolutions': records.identity_conflict_resolutions,
+            'category_parameters': records.category_parameters,
         }
     )
 
@@ -263,6 +267,7 @@ class ReceiveView(APIView):
             identify_json = identify_response_json_with_receive_plan(looked_up, None)
             return self.refused(identify_json, 'not_receivable', self.not_receivable_message(looked_up))
 
+        self.ask_digikey_fallback_before_lock(identify_request, looked_up, request.user)
         identify_json = None
         plan = None
         try:
@@ -292,6 +297,13 @@ class ReceiveView(APIView):
                 )
         except _ReceiveRefused as refusal:
             return self.refused(identify_json, refusal.outcome, refusal.message, **refusal.extra)
+        except CategoryParameterRefused as refusal:
+            return self.refused(
+                identify_json,
+                'category_parameter_values_invalid',
+                str(refusal),
+                category_parameter_errors=refusal.errors,
+            )
         except Exception as error:
             logger.exception('bingoblin: receiving %s failed; nothing was written', label.supplier_sku or '')
             return self.refused(
@@ -308,6 +320,18 @@ class ReceiveView(APIView):
             records.stock_item.pk,
         )
         return received_response(records, identify_json, records.notices)
+
+    def ask_digikey_fallback_before_lock(self, identify_request, looked_up, user) -> None:
+        """Plans once without the lock, only so that a DigiKey search the category parameters need is in the
+        client's cache before the lock is taken; nothing it finds is used, and any error is left to the real plan."""
+        if identify_request.label.supplier is Supplier.DIGIKEY or self.plugin.digikey_credentials() is None:
+            return
+        try:
+            catalog = inventree_catalog_for(self.plugin, identify_request.label.supplier)
+            result = match_verified_lookup_to_inventree(identify_request, looked_up, catalog, timezone.now().isoformat())
+            receive_plan_for_request(result, identify_request, self.plugin, user)
+        except Exception:
+            logger.debug('bingoblin: planning before the lock failed; the locked plan decides', exc_info=True)
 
     def attach_part_photo_after_commit(self, records: ReceivedRecords, plan: ReceivePlan) -> None:
         """Only for a part this receive created, and only when the plan has a photo source (setting on)."""
@@ -390,6 +414,16 @@ class ReceiveView(APIView):
                     'Pick the InvenTree category for the new part.'
                     if part_category is None
                     else f'Category "{part_category.pathstring}" is structural and cannot hold parts; pick another.',
+                )
+
+        if plan.creates_part and plan.category_parameters is not None:
+            refusal = refusal_message_for(plan.category_parameters)
+            if refusal is not None:
+                outcome, message = refusal
+                raise _ReceiveRefused(
+                    outcome,
+                    message,
+                    category_parameter_errors=category_parameter_errors_json(plan.category_parameters),
                 )
 
         location_id = positive_whole_number_or_none(attributes.get('stock_location_id'))

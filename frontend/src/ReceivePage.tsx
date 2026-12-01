@@ -87,6 +87,7 @@ import {
   attemptCanQueueReceive,
   attemptWithQuantityCarriedOver,
   attemptsWithReceiveAnswered,
+  attemptsWithCategoryPicked,
   attemptsWithReceiveFormChanged,
   attemptsWithReceiveQueued,
   attemptsWithReceiveRequestFailed,
@@ -810,7 +811,12 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
   });
 
   const receiveActionsForAttempt = (attemptId: number): ReceivePlanActions => ({
-    changeForm: (formChange) => setAttempts((previous) => attemptsWithReceiveFormChanged(previous, attemptId, formChange)),
+    changeForm: (formChange) =>
+      setAttempts((previous) => {
+        const { pickedCategoryId, ...otherChanges } = formChange;
+        const changed = attemptsWithReceiveFormChanged(previous, attemptId, otherChanges);
+        return pickedCategoryId === undefined ? changed : attemptsWithCategoryPicked(changed, attemptId, pickedCategoryId);
+      }),
     pickVariant: (digikeyProductNumber) => {
       setAttempts((previous) =>
         attemptsWithAnswerQueued(previous, attemptId, { digikey_variant_product_number: digikeyProductNumber }),

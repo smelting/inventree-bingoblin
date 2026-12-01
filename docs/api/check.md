@@ -206,6 +206,7 @@ Request: the identify request of the scan (with any `parameter_template_choices`
 |---|---|---|
 | `parameter_selections` | no | At most 200 `{parameter_template_id, expected_current_value}`: the ticked rows, with the `current_value` the user saw (null for none). |
 | `photo_action` | no | `"add"` or `"replace"` when the photo was ticked; must equal `photo.status`. |
+| `category_parameter_values`, `leave_missing_parameters_empty` | no | As for a receive: values typed for the category templates the part lacks, and "leave the rest empty". |
 | `check_id`, `expected_part_id` | recommended | As for a stock check. |
 
 Only ticked rows whose status is `fill`, `reformat` or `different` are written, and only while the part's value is still `expected_current_value`; otherwise the row is listed in `parameters_not_changed` with the reason "changed since it was shown". A selection for a template DigiKey does not fill is ignored with a notice. Each parameter is written in its own savepoint, so a value InvenTree refuses skips only that row. Template picks are remembered, as on a receive. The photo is downloaded after the commit with the same safety rules as a receive (https, allowed host, size limit, re-encoded), and only while the part's image state is still what was ticked; a photo problem is a notice and never undoes the parameters. The check is recorded in the part's metadata under `bingoblin_part_checks`, with the label-versus-DigiKey choices it was made with; the response's `identity_conflict_resolutions` lists them (`[]` when there were none).
@@ -228,6 +229,8 @@ Only ticked rows whose status is `fill`, `reformat` or `different` are written, 
 }
 ```
 
+**Category parameters.** `part_check.category_parameters` has the shape of a receive's (see [receive.md](receive.md), *Category parameters*), for every template of the part's category the part has no value for. A `fill` row fills its template only while ticked. A proposal (category default, or DigiKey's value for a part checked from a non-DigiKey label) is written only when its template id is in `parameter_selections` (with `expected_current_value: null`); the page selects every proposal its input still shows. While a template has no value and `leave_missing_parameters_empty` is not set, Apply answers `category_parameters_missing`; a value the template cannot take answers `category_parameter_values_invalid`; both carry `category_parameter_errors: [{parameter_template_id, name, error}]` and write nothing. A `checked` answer lists `category_parameters: [{parameter_template_id, name, source, value}]`, also recorded with the check.
+
 `parameters_not_changed[]` rows are `{digikey_parameter_id, digikey_name, template, current_value, value, reason}`.
 
 ## Outcomes and HTTP status
@@ -242,6 +245,8 @@ Both endpoints answer 200 with an `outcome`; 400 only for a malformed body or an
 | `stock_item_invalid` | No stock item sent, or not a candidate. |
 | `quantity_invalid` | The count is missing, not a whole number >= 0, or 0 on a `delete_on_deplete` item. Checked before DigiKey is asked. |
 | `permission_denied` | `missing_permissions` lists `stock.change` or `part.change`. Checked before DigiKey is asked. |
+| `category_parameters_missing` | Part check: a template of the part's category is still empty and "leave the rest empty" was not ticked. |
+| `category_parameter_values_invalid` | Part check: a typed value is not valid for its template. |
 | `check_failed` | InvenTree refused to save, or the `check_id` already checked another scan or belongs to another user. |
 
 ## Retries
