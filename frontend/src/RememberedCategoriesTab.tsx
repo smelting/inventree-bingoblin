@@ -1,7 +1,8 @@
 /**
- * The InvenTree categories the plugin remembered per DigiKey category (decision 2 of milestone 3): a new part's picked
- * category is remembered when the bag is received and preselected for the next new part of that DigiKey category.
- * Reloaded each time the tab opens; forgetting one makes the next new part of that DigiKey category ask again.
+ * The InvenTree categories the plugin remembered per supplier category (decision 2 of milestone 3; DigiKey's and
+ * LCSC's apart): a new part's picked category is remembered when the bag is received and preselected for the next new
+ * part of that supplier category. Reloaded each time the tab opens; forgetting one makes the next new part of that
+ * category ask again.
  */
 import { Alert, Badge, Button, Stack, Table, Text } from '@mantine/core';
 import type { InvenTreePluginContext } from '@inventreedb/ui';
@@ -32,9 +33,9 @@ export function RememberedCategoriesTab({ context, isActive }: { context: InvenT
     if (isActive) reload();
   }, [isActive, reload]);
 
-  const forget = (digikeyCategoryId: number) => {
+  const forget = (digikeyCategoryId: number, supplierName?: string) => {
     context.api
-      .delete(rememberedCategoryEndpoint(digikeyCategoryId))
+      .delete(rememberedCategoryEndpoint(digikeyCategoryId, supplierName))
       .catch((error: any) => {
         if (error?.response?.status !== 404) setErrorMessage(errorMessageFromFailedRequest(error));
       })
@@ -44,7 +45,7 @@ export function RememberedCategoriesTab({ context, isActive }: { context: InvenT
   return (
     <Stack gap='sm' pt='md' data-remembered-categories='true'>
       <Text size='sm' c='dimmed'>
-        When you receive a new part, the InvenTree category you picked is remembered for its DigiKey category and
+        When you receive a new part, the InvenTree category you picked is remembered for its supplier's category and
         preselected next time, labelled "your earlier choice". Forget one to be asked again.
       </Text>
       {errorMessage && (
@@ -59,7 +60,7 @@ export function RememberedCategoriesTab({ context, isActive }: { context: InvenT
         <Table>
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>DigiKey category</Table.Th>
+              <Table.Th>Supplier's category</Table.Th>
               <Table.Th>InvenTree category</Table.Th>
               <Table.Th>Picked</Table.Th>
               <Table.Th />
@@ -68,13 +69,14 @@ export function RememberedCategoriesTab({ context, isActive }: { context: InvenT
           <Table.Tbody>
             {rememberedCategories.map((remembered) => (
               <Table.Tr
-                key={remembered.digikey_category_id}
+                key={`${remembered.supplier}:${remembered.digikey_category_id}`}
                 data-remembered-category={remembered.digikey_category_id}
+                data-remembered-supplier={remembered.supplier}
               >
                 <Table.Td>
                   <Text>{remembered.digikey_category_name}</Text>
                   <Text size='xs' c='dimmed'>
-                    DigiKey id {remembered.digikey_category_id}
+                    {remembered.supplier ?? 'DigiKey'} id {remembered.digikey_category_id}
                   </Text>
                 </Table.Td>
                 <Table.Td>
@@ -99,7 +101,7 @@ export function RememberedCategoriesTab({ context, isActive }: { context: InvenT
                     size='xs'
                     variant='subtle'
                     color='red'
-                    onClick={() => forget(remembered.digikey_category_id)}
+                    onClick={() => forget(remembered.digikey_category_id, remembered.supplier)}
                     data-forget-remembered-category={remembered.digikey_category_id}
                   >
                     Forget

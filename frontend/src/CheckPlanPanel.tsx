@@ -1,6 +1,7 @@
 /**
  * The check part of a check mode card: which part the bag is (and by what it was identified), then for a stock check
- * the stock item to count and the count, for a part check every DigiKey parameter next to the part's current value
+ * the stock item to count and the count, for a part check every supplier (DigiKey or LCSC) parameter next to the
+ * part's current value
  * with a tick for each row Apply may write, and the photo. Nothing is written until Apply; the panel only reads the
  * card's state and hands every change to its actions.
  *
@@ -40,6 +41,7 @@ import {
 import type { ParameterTemplate } from './receiveEndpoint.ts';
 import { missingPermissionText } from './receiveOutcomePresentation.ts';
 import { PICKER_OPTIONS_SHOWN_AT_ONCE } from './ReceivePlanPanel';
+import { inSupplierWording, useSupplierName } from './supplierWording.ts';
 
 export type CheckPlanActions = {
   changeForm: (formChange: Partial<CheckForm>) => void;
@@ -56,6 +58,7 @@ const IDENTIFIED_BY_TEXT = {
 } as const;
 
 function IdentifiedPartLine({ plan }: { plan: CheckPlan }) {
+  const supplierName = useSupplierName();
   if (!plan.part) return null;
   return (
     <Text size='sm' data-check-part={plan.part.part_id}>
@@ -70,7 +73,7 @@ function IdentifiedPartLine({ plan }: { plan: CheckPlan }) {
       {plan.identified_by && (
         <Text component='span' size='xs' c='dimmed'>
           {' '}
-          (identified {IDENTIFIED_BY_TEXT[plan.identified_by]})
+          (identified {inSupplierWording(IDENTIFIED_BY_TEXT[plan.identified_by], supplierName)})
         </Text>
       )}
     </Text>
@@ -162,10 +165,11 @@ function ParameterTemplatePicker({
   disabled: boolean;
   actions: CheckPlanActions;
 }) {
+  const supplierName = useSupplierName();
   if (!parameterCanBeMapped(row)) return null;
   return (
     <Select
-      aria-label={`InvenTree parameter for DigiKey's ${row.digikey_name}`}
+      aria-label={`InvenTree parameter for ${supplierName}'s ${row.digikey_name}`}
       data={parameterPickerOptions(row, parameterTemplates)}
       value={parameterPickerValue(row)}
       onChange={(value) =>
@@ -186,12 +190,13 @@ function ParameterTemplatePicker({
 }
 
 function StatusBadge({ row }: { row: ParameterCheck }) {
+  const supplierName = useSupplierName();
   return (
     <Badge
       size='sm'
       variant='light'
       color={PARAMETER_CHECK_STATUS_COLORS[row.status]}
-      title={PARAMETER_CHECK_STATUS_EXPLANATIONS[row.status]}
+      title={inSupplierWording(PARAMETER_CHECK_STATUS_EXPLANATIONS[row.status], supplierName)}
     >
       {PARAMETER_CHECK_STATUS_TITLES[row.status]}
     </Badge>
@@ -211,10 +216,11 @@ function OfferedParameterRows({
   disabled: boolean;
   actions: CheckPlanActions;
 }) {
+  const supplierName = useSupplierName();
   if (rows.length === 0) {
     return (
       <Text size='xs' c='dimmed'>
-        No parameter of this part differs from DigiKey or is missing.
+        No parameter of this part differs from {supplierName} or is missing.
       </Text>
     );
   }
@@ -225,7 +231,7 @@ function OfferedParameterRows({
           <Table.Th w={32} />
           <Table.Th>Parameter</Table.Th>
           <Table.Th>Now in InvenTree</Table.Th>
-          <Table.Th>From DigiKey</Table.Th>
+          <Table.Th>From {supplierName}</Table.Th>
           <Table.Th />
         </Table.Tr>
       </Table.Thead>
@@ -256,7 +262,7 @@ function OfferedParameterRows({
                   <StatusBadge row={row} />
                 </Group>
                 <Text size='xs' c='dimmed'>
-                  from DigiKey's {row.digikey_name}
+                  from {supplierName}'s {row.digikey_name}
                   {note ? ` (${note})` : ''}
                 </Text>
               </Table.Td>
@@ -360,11 +366,12 @@ function PhotoRow({
   disabled: boolean;
   actions: CheckPlanActions;
 }) {
+  const supplierName = useSupplierName();
   const photo = plan.photo;
   if (photo.status === 'unavailable') {
     return (
       <Text size='xs' c='dimmed' data-check-photo='unavailable'>
-        Photo: {photo.reason ?? 'no DigiKey photo to offer.'}
+        Photo: {photo.reason ?? `no ${supplierName} photo to offer.`}
       </Text>
     );
   }
@@ -372,14 +379,18 @@ function PhotoRow({
   return (
     <Group gap='sm' align='center' data-check-photo={photo.status} data-check-photo-ticked={ticked ? 'true' : 'false'}>
       <Checkbox
-        label={photo.status === 'add' ? 'Add DigiKey\'s photo as the part image' : 'Replace the part image with DigiKey\'s photo'}
+        label={
+          photo.status === 'add'
+            ? `Add ${supplierName}'s photo as the part image`
+            : `Replace the part image with ${supplierName}'s photo`
+        }
         checked={ticked}
         disabled={disabled}
         onChange={(event) => actions.changeForm({ photoTicked: event.currentTarget.checked })}
         data-check-photo-tick='true'
       />
       {photo.current_image_url && <Image src={photo.current_image_url} alt='Current part image' h={48} w='auto' fit='contain' />}
-      {photo.digikey_photo_url && <Image src={photo.digikey_photo_url} alt="DigiKey's photo" h={48} w='auto' fit='contain' />}
+      {photo.digikey_photo_url && <Image src={photo.digikey_photo_url} alt={`${supplierName}'s photo`} h={48} w='auto' fit='contain' />}
     </Group>
   );
 }
@@ -397,11 +408,12 @@ function PartCheckSection({
   disabled: boolean;
   actions: CheckPlanActions;
 }) {
+  const supplierName = useSupplierName();
   const groups = partCheckRowGroups(plan.parameters);
   return (
     <Stack gap='xs' data-part-check='true'>
       <Text size='sm' fw={600}>
-        Part parameters compared with DigiKey
+        Part parameters compared with {supplierName}
       </Text>
       <OfferedParameterRows
         rows={groups.offered}
@@ -566,6 +578,7 @@ export function CheckAnswerNotice({
 
 /** What a written check changed: the count before and after, or each parameter and the photo. */
 export function CheckedDetails({ response }: { response: CheckResponse }) {
+  const supplierName = useSupplierName();
   const presentation = checkOutcomePresentation(response.outcome);
   const changed = response.parameters_changed ?? [];
   const notChanged = response.parameters_not_changed ?? [];
@@ -607,7 +620,9 @@ export function CheckedDetails({ response }: { response: CheckResponse }) {
         ))}
         {response.photo_attached && (
           <Text size='sm' data-check-photo-attached='true'>
-            {response.photo_action === 'replace' ? 'The part image was replaced with DigiKey\'s photo.' : 'DigiKey\'s photo was added as the part image.'}
+            {response.photo_action === 'replace'
+              ? `The part image was replaced with ${supplierName}'s photo.`
+              : `${supplierName}'s photo was added as the part image.`}
           </Text>
         )}
         {(response.notices ?? []).map((notice) => (

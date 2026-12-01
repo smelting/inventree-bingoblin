@@ -1,6 +1,7 @@
 /**
- * The manufacturer picks the plugin remembered under DigiKey manufacturer IDs (decision 12). Reloaded each time the
- * tab opens; forgetting one makes the next scan of that manufacturer ask again.
+ * The manufacturer picks the plugin remembered under each supplier's manufacturer IDs (decision 12): DigiKey's and
+ * LCSC's are kept apart, because their ids are their own. Reloaded each time the tab opens; forgetting one makes the
+ * next scan of that manufacturer ask again.
  */
 import { Alert, Anchor, Badge, Button, Stack, Table, Text } from '@mantine/core';
 import type { InvenTreePluginContext } from '@inventreedb/ui';
@@ -37,9 +38,9 @@ export function RememberedManufacturersTab({
     if (isActive) reload();
   }, [isActive, reload]);
 
-  const forget = (digikeyManufacturerId: number) => {
+  const forget = (digikeyManufacturerId: number, supplierName: string) => {
     context.api
-      .delete(rememberedManufacturerEndpoint(digikeyManufacturerId))
+      .delete(rememberedManufacturerEndpoint(digikeyManufacturerId, supplierName))
       .catch((error: any) => {
         if (error?.response?.status !== 404) setErrorMessage(errorMessageFromFailedRequest(error));
       })
@@ -49,7 +50,7 @@ export function RememberedManufacturersTab({
   return (
     <Stack gap='sm' pt='md' data-remembered-manufacturers='true'>
       <Text size='sm' c='dimmed'>
-        When you pick an InvenTree manufacturer for a DigiKey manufacturer whose name differs, the pick is remembered
+        When you pick an InvenTree manufacturer for a supplier's (DigiKey's or LCSC's) manufacturer whose name differs, the pick is remembered
         here and later scans use it without asking. Forget one to be asked again.
       </Text>
       {errorMessage && (
@@ -62,7 +63,7 @@ export function RememberedManufacturersTab({
         <Table>
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>DigiKey manufacturer</Table.Th>
+              <Table.Th>Supplier's manufacturer</Table.Th>
               <Table.Th>InvenTree manufacturer</Table.Th>
               <Table.Th>Picked</Table.Th>
               <Table.Th />
@@ -70,11 +71,15 @@ export function RememberedManufacturersTab({
           </Table.Thead>
           <Table.Tbody>
             {choices.map((choice) => (
-              <Table.Tr key={choice.digikey_manufacturer_id} data-remembered-choice={choice.digikey_manufacturer_id}>
+              <Table.Tr
+                key={`${choice.supplier}:${choice.digikey_manufacturer_id}`}
+                data-remembered-choice={choice.digikey_manufacturer_id}
+                data-remembered-supplier={choice.supplier}
+              >
                 <Table.Td>
                   <Text>{choice.digikey_manufacturer_name}</Text>
                   <Text size='xs' c='dimmed'>
-                    DigiKey id {choice.digikey_manufacturer_id}
+                    {choice.supplier} id {choice.digikey_manufacturer_id}
                   </Text>
                 </Table.Td>
                 <Table.Td>
@@ -101,7 +106,7 @@ export function RememberedManufacturersTab({
                   </Text>
                 </Table.Td>
                 <Table.Td>
-                  <Button size='xs' variant='subtle' color='red' onClick={() => forget(choice.digikey_manufacturer_id)}>
+                  <Button size='xs' variant='subtle' color='red' onClick={() => forget(choice.digikey_manufacturer_id, choice.supplier)}>
                     Forget
                   </Button>
                 </Table.Td>

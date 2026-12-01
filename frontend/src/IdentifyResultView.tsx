@@ -1,6 +1,6 @@
 /**
- * One scan's DigiKey identification: the outcome (final, a question, or blocking), the verified DigiKey identity,
- * the manufacturer as InvenTree knows it, and every notice the server sent. A question's answer is handed to
+ * One scan's identification by its supplier (DigiKey or LCSC, named on the card by SupplierNameContext): the outcome
+ * (final, a question, or blocking), the verified supplier identity, the manufacturer as InvenTree knows it, and every notice the server sent. A question's answer is handed to
  * onAnswer, which re-sends the scan with all answers so far; nothing is ever preselected. A final outcome with a
  * receive plan shows the receive panel the page passes in.
  */
@@ -23,6 +23,7 @@ import {
   identifyMessageInMode,
   presentationOfOutcomeInMode,
 } from './identifyOutcomePresentation.ts';
+import { SupplierNameContext, supplierNameOfLabel, useSupplierName } from './supplierWording.ts';
 
 export const MANUFACTURER_OPTIONS_SHOWN_BEFORE_FILTERING = 8;
 export const MANUFACTURER_OPTIONS_SHOWN_WHEN_FILTERED = 20;
@@ -39,7 +40,8 @@ const ANSWER_NAME_DESCRIPTIONS: Record<string, string> = {
 export type IdentifyResultActions = {
   answer: (newAnswer: IdentifyAnswers) => void;
   retry: () => void;
-  forgetRememberedManufacturer: (digikeyManufacturerId: number) => void;
+  /** Forgets the remembered choice for that supplier's manufacturer id (ids are per supplier). */
+  forgetRememberedManufacturer: (digikeyManufacturerId: number, supplierName: string) => void;
 };
 
 function InvenTreeLink({ webUrl, children }: { webUrl: string | null; children: React.ReactNode }) {
@@ -77,6 +79,7 @@ function digikeyPartNumbersText(product: DigiKeyProduct): string {
 }
 
 function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
+  const supplierName = useSupplierName();
   const digikey = response.digikey;
   if (!digikey) return null;
   const product = digikey.product;
@@ -84,7 +87,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
     <Stack gap={4} data-digikey-identity={digikey.verified ? 'verified' : 'unverified'}>
       <Group gap='xs'>
         <Badge color={digikey.verified ? 'green' : 'gray'} variant='light'>
-          {digikey.verified ? 'Verified by DigiKey' : 'Not verified'}
+          {digikey.verified ? `Verified by ${supplierName}` : 'Not verified'}
         </Badge>
         {digikey.explanation !== response.message && (
           <Text size='sm' c='dimmed'>
@@ -97,7 +100,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
           <Table.Tbody>
             <Table.Tr>
               <Table.Td w={220}>
-                <Text c='dimmed'>DigiKey manufacturer</Text>
+                <Text c='dimmed'>{supplierName} manufacturer</Text>
               </Table.Td>
               <Table.Td>
                 <Text fw={500}>{product.manufacturer_name}</Text>
@@ -123,7 +126,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
             )}
             <Table.Tr>
               <Table.Td>
-                <Text c='dimmed'>DigiKey part numbers</Text>
+                <Text c='dimmed'>{supplierName} part numbers</Text>
               </Table.Td>
               <Table.Td>
                 <Text>{digikeyPartNumbersText(product)}</Text>
@@ -132,7 +135,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
             {product.category_path && product.category_path.length > 0 && (
               <Table.Tr data-digikey-category-path='true'>
                 <Table.Td>
-                  <Text c='dimmed'>DigiKey category</Text>
+                  <Text c='dimmed'>{supplierName} category</Text>
                 </Table.Td>
                 <Table.Td>
                   <Text>{product.category_path.map((category) => category.name).join(' › ')}</Text>
@@ -155,7 +158,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
       {product?.photo_url && (
         <Image
           src={product.photo_url}
-          alt={`DigiKey photo of ${product.manufacturer_part_number}`}
+          alt={`${supplierName} photo of ${product.manufacturer_part_number}`}
           referrerPolicy='no-referrer'
           h={72}
           w='auto'
@@ -165,7 +168,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
       )}
       {product && (
         <Group gap='md'>
-          <ExternalLink url={product.product_url}>DigiKey page</ExternalLink>
+          <ExternalLink url={product.product_url}>{supplierName} page</ExternalLink>
           <ExternalLink url={product.datasheet_url}>Datasheet</ExternalLink>
         </Group>
       )}
@@ -174,13 +177,14 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
 }
 
 function IdentityConflictTable({ conflicts }: { conflicts: IdentityConflict[] }) {
+  const supplierName = useSupplierName();
   return (
     <Table withTableBorder data-identity-conflicts='true'>
       <Table.Thead>
         <Table.Tr>
           <Table.Th>What differs</Table.Th>
           <Table.Th>On the label</Table.Th>
-          <Table.Th>DigiKey says</Table.Th>
+          <Table.Th>{supplierName} says</Table.Th>
         </Table.Tr>
       </Table.Thead>
       <Table.Tbody>
@@ -201,13 +205,14 @@ function IdentityConflictTable({ conflicts }: { conflicts: IdentityConflict[] })
 }
 
 function InvenTreeConflictTable({ conflicts }: { conflicts: InvenTreeConflict[] }) {
+  const supplierName = useSupplierName();
   return (
     <Table withTableBorder data-inventree-conflicts='true'>
       <Table.Thead>
         <Table.Tr>
           <Table.Th>InvenTree supplier part</Table.Th>
           <Table.Th>InvenTree has</Table.Th>
-          <Table.Th>DigiKey says</Table.Th>
+          <Table.Th>{supplierName} says</Table.Th>
         </Table.Tr>
       </Table.Thead>
       <Table.Tbody>
@@ -258,16 +263,19 @@ function DigiKeyErrorDetails({ response }: { response: IdentifyResponse }) {
 }
 
 function UnclearDigiKeySuppliers({ suppliers }: { suppliers: InvenTreeCompany[] }) {
+  const supplierName = useSupplierName();
   if (!suppliers.length) return null;
   return (
     <Stack gap={2}>
-      <Text size='sm'>InvenTree suppliers that look like DigiKey:</Text>
+      <Text size='sm'>InvenTree suppliers that look like {supplierName}:</Text>
       {suppliers.map((supplier) => (
         <Text key={supplier.company_id} size='sm'>
           <InvenTreeLink webUrl={supplier.web_url}>{supplier.name}</InvenTreeLink>
         </Text>
       ))}
-      <Text size='sm'>An admin sets "DigiKey supplier company" in Admin Center &gt; Plugins &gt; Scan &amp; Import.</Text>
+      <Text size='sm'>
+        An admin sets "{supplierName} supplier company" in Admin Center &gt; Plugins &gt; BinGoblin.
+      </Text>
     </Stack>
   );
 }
@@ -446,7 +454,8 @@ function ManufacturerOptionButton({ option, actions }: { option: ManufacturerOpt
 
 function ManufacturerPicker({ response, actions }: { response: IdentifyResponse; actions: IdentifyResultActions }) {
   const manufacturer = response.manufacturer!;
-  const digikeyManufacturerName = response.digikey?.product?.manufacturer_name ?? 'this DigiKey manufacturer';
+  const supplierName = useSupplierName();
+  const digikeyManufacturerName = response.digikey?.product?.manufacturer_name ?? `this ${supplierName} manufacturer`;
   const [filterText, setFilterText] = useState('');
   const similarOptions = manufacturer.options.filter((option) => option.is_similar);
   const otherOptions = manufacturer.options.filter((option) => !option.is_similar);
@@ -505,7 +514,7 @@ function ManufacturerPicker({ response, actions }: { response: IdentifyResponse;
       )}
       <Text size='xs' c='dimmed' data-remembered-choice-note='true'>
         {manufacturer.new_manufacturer_allowed
-          ? `Picking an existing manufacturer is remembered for DigiKey's "${digikeyManufacturerName}", so later scans use it without asking; you can forget it in the Remembered manufacturers tab. A new manufacturer is created when the bag is received, and remembered then.`
+          ? `Picking an existing manufacturer is remembered for ${supplierName}'s "${digikeyManufacturerName}", so later scans use it without asking; you can forget it in the Remembered manufacturers tab. A new manufacturer is created when the bag is received, and remembered then.`
           : 'Several InvenTree manufacturers have exactly this name, so you pick every time and nothing is remembered.'}
       </Text>
     </Stack>
@@ -613,6 +622,7 @@ function ManufacturerResolutionLine({
   response: IdentifyResponse;
   actions: IdentifyResultActions;
 }) {
+  const supplierName = useSupplierName();
   const manufacturer = response.manufacturer;
   if (!manufacturer || manufacturer.resolution === 'unresolved') return null;
   if (manufacturer.resolution === 'new_manufacturer') {
@@ -648,7 +658,7 @@ function ManufacturerResolutionLine({
             matched by your earlier choice
           </Badge>
           <Text size='xs' c='dimmed'>
-            DigiKey's "{remembered.digikey_manufacturer_name}"
+            {supplierName}'s "{remembered.digikey_manufacturer_name}"
             {remembered.chosen_by_username ? `, picked by ${remembered.chosen_by_username}` : ''}
             {remembered.chosen_at ? ` on ${remembered.chosen_at.slice(0, 10)}` : ''}
           </Text>
@@ -656,7 +666,7 @@ function ManufacturerResolutionLine({
             size='compact-xs'
             variant='subtle'
             color='red'
-            onClick={() => actions.forgetRememberedManufacturer(remembered.digikey_manufacturer_id)}
+            onClick={() => actions.forgetRememberedManufacturer(remembered.digikey_manufacturer_id, supplierName)}
             data-forget-remembered-manufacturer={remembered.digikey_manufacturer_id}
           >
             Forget this choice
@@ -721,7 +731,7 @@ export function IdentifyResultView({
   if (!response) {
     return (
       <Stack gap='xs' data-identify-outcome={lookupInProgress ? 'looking_up' : 'request_failed'}>
-        {lookupInProgress && <Text c='dimmed'>Looking up on DigiKey…</Text>}
+        {lookupInProgress && <Text c='dimmed'>Looking up…</Text>}
         {requestErrorMessage && (
           <Alert color='red' title='The lookup request failed'>
             <Stack gap='xs'>
@@ -737,9 +747,11 @@ export function IdentifyResultView({
       </Stack>
     );
   }
-  const presentation = presentationOfOutcomeInMode(response.outcome, scanMode);
+  const supplierName = supplierNameOfLabel(response.label);
+  const presentation = presentationOfOutcomeInMode(response.outcome, scanMode, supplierName);
   const rateLimitText = digikeyRequestsLeftText(response.rate_limit);
   return (
+    <SupplierNameContext.Provider value={supplierName}>
     <Stack gap='sm' data-identify-outcome={response.outcome} data-identify-busy={lookupInProgress ? 'true' : 'false'}>
       {receiveNotice}
       <RejectedChoicesAlert response={response} />
@@ -799,5 +811,6 @@ export function IdentifyResultView({
         </Text>
       )}
     </Stack>
+    </SupplierNameContext.Provider>
   );
 }

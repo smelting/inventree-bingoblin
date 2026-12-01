@@ -13,6 +13,7 @@ import type {
   ReceivePlanParameter,
   ReceiveResponse,
 } from './receiveEndpoint.ts';
+import { DEFAULT_SUPPLIER_NAME } from './supplierWording.ts';
 
 export const NOT_MAPPED_PICKER_VALUE = 'not-mapped';
 export const SKIP_ALWAYS_PICKER_VALUE = 'skip-always';
@@ -27,8 +28,8 @@ export function planParameterGroups(plan: ReceivePlan): PlanParameterGroups {
   };
 }
 
-export function notFilledSummary(notFilledCount: number): string {
-  return `${notFilledCount} DigiKey parameter${notFilledCount === 1 ? '' : 's'} not filled`;
+export function notFilledSummary(notFilledCount: number, supplierName: string = DEFAULT_SUPPLIER_NAME): string {
+  return `${notFilledCount} ${supplierName} parameter${notFilledCount === 1 ? '' : 's'} not filled`;
 }
 
 /** A name match always wins, and a parameter without a ParameterId cannot be remembered, so neither gets a picker. */
@@ -97,11 +98,14 @@ export function plannedParameterResolutionNote(parameter: ReceivePlanParameter):
 }
 
 /** Null when the response carries no parameter rows (an add_stock receive, or an older server). */
-export function receivedParametersLine(response: ReceiveResponse): string | null {
+export function receivedParametersLine(
+  response: ReceiveResponse,
+  supplierName: string = DEFAULT_SUPPLIER_NAME,
+): string | null {
   const filled = response.parameters_filled ?? [];
   const skipped = response.parameters_skipped ?? [];
   if (filled.length === 0 && skipped.length === 0) return null;
-  const filledText = `${filled.length} part parameter${filled.length === 1 ? '' : 's'} filled from DigiKey`;
+  const filledText = `${filled.length} part parameter${filled.length === 1 ? '' : 's'} filled from ${supplierName}`;
   return skipped.length === 0 ? `${filledText}.` : `${filledText}, ${skipped.length} not filled.`;
 }
 
@@ -113,9 +117,12 @@ export function parameterValueAsInvenTreeShowsIt(parameter: ReceivePlanParameter
 }
 
 /** Null when no empty category parameter was left out (or the server is older and does not say). */
-export function leftOutEmptyParametersLine(response: ReceiveResponse): string | null {
+export function leftOutEmptyParametersLine(
+  response: ReceiveResponse,
+  supplierName: string = DEFAULT_SUPPLIER_NAME,
+): string | null {
   const leftOut = response.parameters_left_out_empty ?? [];
   if (leftOut.length === 0) return null;
   const names = leftOut.map((parameter) => parameter.name).join(', ');
-  return `Left out empty category parameter${leftOut.length === 1 ? '' : 's'} DigiKey has no value for: ${names}.`;
+  return `Left out empty category parameter${leftOut.length === 1 ? '' : 's'} ${supplierName} has no value for: ${names}.`;
 }

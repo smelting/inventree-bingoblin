@@ -118,6 +118,7 @@ import {
   usableStockLocationId,
   writeRememberedStockLocationId,
 } from './stockLocationMemory';
+import { SupplierNameContext, supplierNameOfLabel } from './supplierWording';
 
 const SUPPLIER_CHOICES = ['DigiKey', 'Mouser', 'LCSC'];
 const RECEIVE_TAB = 'receive';
@@ -364,6 +365,7 @@ function ScanAttemptCard({
         {links && <ReceivedLinks stockItemUrl={links.stockItemUrl} partUrl={links.partUrl} />}
       </Group>
       {isExpanded && (
+        <SupplierNameContext.Provider value={supplierNameOfLabel(lookup?.response?.label ?? attempt.label)}>
         <Stack gap='sm' mt='sm'>
           {receivedResponse && <ReceivedDetails response={receivedResponse} />}
           {checkedResponse && <CheckedDetails response={checkedResponse} />}
@@ -421,6 +423,7 @@ function ScanAttemptCard({
           )}
           <ScanDecodeView attempt={attempt} />
         </Stack>
+        </SupplierNameContext.Provider>
       )}
     </Paper>
   );
@@ -724,20 +727,20 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
       setAttempts((previous) => attemptsWithLookupRequeued(previous, attemptId));
       focusScanInput();
     },
-    forgetRememberedManufacturer: (digikeyManufacturerId: number) => {
+    forgetRememberedManufacturer: (digikeyManufacturerId: number, supplierName: string) => {
       const lookUpAgainEveryScanThatUsedIt = () =>
         setAttempts((previous) =>
           previous.reduce(
             (updated, attempt) =>
               attempt.lookup?.response?.manufacturer?.remembered_choice?.digikey_manufacturer_id ===
-              digikeyManufacturerId
+                digikeyManufacturerId && supplierNameOfLabel(attempt.lookup?.response?.label) === supplierName
                 ? attemptsWithLookupRequeued(updated, attempt.attemptId)
                 : updated,
             previous,
           ),
         );
       context.api
-        .delete(rememberedManufacturerEndpoint(digikeyManufacturerId))
+        .delete(rememberedManufacturerEndpoint(digikeyManufacturerId, supplierName))
         .catch(() => undefined)
         .finally(lookUpAgainEveryScanThatUsedIt);
       focusScanInput();
@@ -823,7 +826,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
           <Text size='xs' c='dimmed' data-scan-mode-explanation={scanMode}>
             {scanMode === 'stock_check'
               ? 'Stock check: scan a bag, count it, and record the count on its stock item. Nothing is received.'
-              : 'Part check: scan a bag to compare its part with DigiKey; only what you tick is written.'}
+              : 'Part check: scan a bag to compare its part with its supplier (DigiKey or LCSC); only what you tick is written.'}
           </Text>
         )}
       </Stack>
