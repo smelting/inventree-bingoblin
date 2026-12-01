@@ -159,7 +159,10 @@ class ParameterTemplateChoice:
 
 @dataclass(frozen=True)
 class IdentifyRequest:
-    """label is the server's own decode; everything else is the user's follow-up answers, all re-validated."""
+    """label is the server's own decode; everything else is the user's follow-up answers, all re-validated.
+    part_category_id is the category picked on the card, as sent; category_parameter_values are the values typed for
+    the category's parameter templates as (template id, text), '' clearing a proposed value
+    (receiving/category_parameters.py)."""
 
     label: ScannedLabel
     typed_manufacturer_part_number: str | None = None
@@ -171,6 +174,9 @@ class IdentifyRequest:
     digikey_variant_product_number: str | None = None
     parameter_template_choices: tuple[ParameterTemplateChoice, ...] = ()
     conflict_resolutions: tuple[RequestedConflictResolution, ...] = ()
+    part_category_id: object = None
+    category_parameter_values: tuple[tuple[int, str], ...] = ()
+    leave_missing_parameters_empty: bool = False
 
 
 @dataclass(frozen=True)

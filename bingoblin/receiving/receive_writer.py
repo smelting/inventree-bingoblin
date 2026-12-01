@@ -19,7 +19,11 @@ InvenTree's own part form does (only while the PART_CATEGORY_PARAMETERS setting 
 takes the templates of the category and of its parents, each once). Then the plan's DigiKey values are written
 (receiving/part_parameters.py), updating such a copied parameter rather than adding a second one. A copied parameter
 that is still empty (no category default, no DigiKey value) is then deleted, unless the plugin's
-KEEP_EMPTY_CATEGORY_PARAMETERS setting is on. What was filled, skipped and left out empty goes to the receipt metadata
+KEEP_EMPTY_CATEGORY_PARAMETERS setting is on. Before that, the plan's category parameters
+(receiving/category_parameters.py) are written: category defaults, values from DigiKey for a non-DigiKey bag and the
+user's typed values; InvenTree refusing any of them refuses the whole receive (CategoryParameterRefused), and their
+source per template goes to the receipt metadata as category_parameters. Values from DigiKey are named in the stock
+item's tracking note. A template left empty on purpose is treated as any empty one. What was filled, skipped and left out empty goes to the receipt metadata
 too, so a replayed receive can answer with it. The user's template picks are
 remembered only here, so only a receive that commits remembers them.
 
@@ -52,6 +56,11 @@ from .receive_plan import (
     RECEIPT_METADATA_KEY,
     ReceivePlan,
     prepack_license_plate_of,
+)
+from .category_parameters import (
+    digikey_fallback_note_text,
+    recorded_category_parameters_json,
+    write_category_parameters,
 )
 from .part_parameters import (
     PartParametersWritten,
@@ -122,6 +131,7 @@ def stock_tracking_note(plan: ReceivePlan, username: str) -> str:
         f'invoice {label.supplier_invoice}' if label.supplier_invoice else None,
         f'pick batch {lcsc_pick_batch_of(label)}' if lcsc_pick_batch_of(label) else None,
         f'bag id {lcsc_bag_id_of(label)}' if lcsc_bag_id_of(label) else None,
+        digikey_fallback_note_text(plan.category_parameters),
     ]
     note = f'Received by the BinGoblin plugin (bingoblin) for {username}: ' + ', '.join(
         each for each in (*details, conflict_resolutions_note_text(plan.identity_conflict_resolutions)) if each
@@ -187,6 +197,9 @@ def receipt_metadata(
             'skipped': parameters_written.skipped,
             'left_out_empty': parameters_written.left_out_empty,
         }
+        if parameters_written is not None
+        else None,
+        'category_parameters': recorded_category_parameters_json(plan.category_parameters)
         if parameters_written is not None
         else None,
         'receive_id': receive_id,
@@ -318,6 +331,8 @@ def write_received_bag(
         copy_category_parameters_like_inventree(part, part_category)
         empty_copied_parameter_ids = empty_parameter_ids_of(part)
         parameters_written = write_part_parameters(part, plan.part_parameters.entries, user, plan.label.supplier.value)
+        if plan.category_parameters is not None:
+            write_category_parameters(part, plan.category_parameters, user)
         if not plugin.keep_empty_category_parameters_setting():
             parameters_written.left_out_empty = left_out_empty_category_parameters(empty_copied_parameter_ids)
         notices.extend(parameters_written.notices)

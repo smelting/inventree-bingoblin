@@ -85,6 +85,7 @@ from .part_parameters import (
     part_parameter_plan_for,
     planned_part_parameter_json,
 )
+from .category_parameters import CategoryParameterPlan, category_parameter_plan_json
 from .remembered_categories import RememberedCategoryChoices, category_json
 from .starter_supplier_names import StarterCategorySuggestion, starter_category_suggestion_for
 from .remembered_parameter_mappings import RememberedParameterMappings
@@ -138,6 +139,7 @@ class ReceivePlan:
     part_parameters: PartParameterPlan = field(default_factory=PartParameterPlan)
     identity_conflict_resolutions: tuple[AppliedConflictResolution, ...] = ()
     starter_category_suggestion: StarterCategorySuggestion | None = None
+    category_parameters: CategoryParameterPlan | None = None
 
     @property
     def proposed_part_name(self) -> str:
@@ -573,6 +575,7 @@ def receive_plan_json(plan: ReceivePlan | None) -> dict | None:
         'blocked_reason': plan.blocked_reason,
         'photo_will_be_added': plan.photo_will_be_added,
         'parameters': [planned_part_parameter_json(each) for each in plan.part_parameters.entries],
+        'category_parameters': category_parameter_plan_json(plan.category_parameters),
     }
 
 

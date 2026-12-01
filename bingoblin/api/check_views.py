@@ -59,7 +59,12 @@ from .identify_views import (
     inventree_catalog_for,
     receive_plan_for_request,
 )
-from .receive_views import positive_whole_number_or_none
+from ..receiving.category_parameters import (
+    CategoryParameterRefused,
+    category_parameter_errors_json,
+    positive_whole_number_or_none,
+    refusal_message_for,
+)
 
 logger = logging.getLogger('bingoblin')
 
@@ -172,7 +177,14 @@ class _CheckView(APIView):
                     identify_request, looked_up, inventree_catalog_for(self.plugin, label.supplier), now_iso8601
                 )
                 receive_plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
-                check_plan = check_plan_for(result, identify_request, self.mode, self.plugin, request.user)
+                check_plan = check_plan_for(
+                    result,
+                    identify_request,
+                    self.mode,
+                    self.plugin,
+                    request.user,
+                    self.accepted_category_proposal_ids(attributes),
+                )
                 identify_json = add_check_plan_to_identify_json(
                     identify_response_json_with_receive_plan(result, receive_plan), check_plan
                 )
@@ -180,6 +192,10 @@ class _CheckView(APIView):
                 written = self.written_check(attributes, check_plan, label, request.user, check_id, now_iso8601)
         except _CheckRefused as refusal:
             return refused_response(identify_json, refusal.outcome, refusal.message, **refusal.extra)
+        except CategoryParameterRefused as refusal:
+            return refused_response(
+                identify_json, 'category_parameter_values_invalid', str(refusal), category_parameter_errors=refusal.errors
+            )
         except Exception as error:
             logger.exception('bingoblin: %s of %s failed; nothing was written', self.mode.value, label.supplier_sku or '')
             return refused_response(
@@ -204,6 +220,9 @@ class _CheckView(APIView):
             )
 
     def refusal_before_lookup(self, attributes: dict) -> _CheckRefused | None:
+        return None
+
+    def accepted_category_proposal_ids(self, attributes: dict) -> set[int] | None:
         return None
 
     def replayed_check_or_none(self, check_id: str | None, user, label) -> Response | None:
@@ -324,6 +343,9 @@ class PartCheckView(_CheckView):
     mode = CheckMode.PART_CHECK
     request_serializer_class = PartCheckRequestSerializer
 
+    def accepted_category_proposal_ids(self, attributes: dict) -> set[int] | None:
+        return {each['parameter_template_id'] for each in attributes.get('parameter_selections') or ()}
+
     def replayed_check_or_none(self, check_id: str | None, user, label) -> Response | None:
         part = part_checked_by_check_id(check_id)
         if part is None:
@@ -336,6 +358,13 @@ class PartCheckView(_CheckView):
         return self.response_for(part, recorded, None, [REPLAYED_CHECK_NOTICE])
 
     def written_check(self, attributes: dict, check_plan: CheckPlan, label, user, check_id, now_iso8601):
+        category_parameters = check_plan.part_check.category_parameters
+        refusal = refusal_message_for(category_parameters) if category_parameters is not None else None
+        if refusal is not None:
+            outcome, message = refusal
+            raise _CheckRefused(
+                outcome, message, category_parameter_errors=category_parameter_errors_json(category_parameters)
+            )
         selections = tuple(
             ParameterSelection(each['parameter_template_id'], each.get('expected_current_value'))
             for each in attributes.get('parameter_selections') or ()
@@ -356,6 +385,7 @@ class PartCheckView(_CheckView):
             'photo_action': applied.photo_action if applied.photo_to_attach is not None else None,
             'photo_attached': False,
             'notices': applied.notices,
+            'category_parameters': applied.category_parameters,
             'identity_conflict_resolutions': [
                 recorded_conflict_resolution_json(each, user.get_username(), now_iso8601)
                 for each in check_plan.identity_conflict_resolutions
@@ -403,5 +433,6 @@ class PartCheckView(_CheckView):
                 'photo_attached': bool(record.get('photo_attached')),
                 'notices': [*extra_notices, *(record.get('notices') or [])],
                 'identity_conflict_resolutions': record.get('identity_conflict_resolutions') or [],
+                'category_parameters': record.get('category_parameters'),
             }
         )

@@ -7,6 +7,8 @@ scan good. Every follow-up answer is checked against a fresh DigiKey lookup and 
 is 200 with an outcome for every DigiKey failure; 400 only for a request that is malformed or not a supported label.
 """
 
+from dataclasses import replace
+
 from django.utils import timezone
 
 from rest_framework import permissions, serializers
@@ -16,11 +18,18 @@ from users.permissions import check_user_role
 
 from ..checking.check_identification import CheckMode
 from ..checking.check_plan import add_check_plan_to_identify_json, check_plan_for
+from ..receiving.category_parameters import (
+    MAXIMUM_CATEGORY_PARAMETER_VALUES,
+    SupplierFilledValue,
+    category_parameter_plan_for,
+    usable_part_category_or_none,
+)
+from ..receiving.digikey_parameter_fallback import digikey_fallback_asker
 from ..receiving.django_catalog import DjangoInventreeCatalog, RememberedManufacturerChoices
 from ..receiving.identify_label import IdentifyRequest, IdentifyResult, ParameterTemplateChoice, identify_label
 from ..receiving.identify_response_json import company_json, remembered_choice_json
 from ..receiving.inventree_matching import ManufacturerChoice
-from ..receiving.receive_plan import identify_response_json_with_receive_plan, receive_plan_for
+from ..receiving.receive_plan import ReceivePlan, ReceivePlanKind, identify_response_json_with_receive_plan, receive_plan_for
 from ..receiving.remembered_categories import RememberedCategoryChoices
 from ..receiving.remembered_parameter_mappings import RememberedParameterMappings
 from ..scanner.garbled_scan_detection import MANUFACTURER_PART_NUMBER_RULE, ScanAudit
@@ -76,6 +85,14 @@ class ConflictResolutionSerializer(serializers.Serializer):
         return {**attributes, 'value': value}
 
 
+class CategoryParameterValueSerializer(serializers.Serializer):
+    """A value typed for one of the category's parameter templates; '' clears the value proposed for it. Only the
+    shape is checked here, so a value the template cannot take comes back as that row's error."""
+
+    parameter_template_id = serializers.IntegerField(min_value=1)
+    value = serializers.CharField(allow_blank=True, max_length=2000, trim_whitespace=False)
+
+
 class IdentifyRequestSerializer(ScanRequestSerializer):
     typed_manufacturer_part_number = serializers.CharField(required=False, allow_blank=True, max_length=100)
     digikey_candidate_key = serializers.CharField(required=False, allow_blank=True, max_length=2000)
@@ -92,6 +109,11 @@ class IdentifyRequestSerializer(ScanRequestSerializer):
     identity_conflict_resolutions = ConflictResolutionSerializer(
         many=True, required=False, allow_null=True, max_length=MAXIMUM_CONFLICT_RESOLUTIONS
     )
+    part_category_id = serializers.JSONField(required=False, allow_null=True)
+    category_parameter_values = CategoryParameterValueSerializer(
+        many=True, required=False, allow_null=True, max_length=MAXIMUM_CATEGORY_PARAMETER_VALUES
+    )
+    leave_missing_parameters_empty = serializers.BooleanField(required=False, default=False)
 
     def validate_typed_manufacturer_part_number(self, value):
         typed = value.strip()
@@ -145,20 +167,58 @@ def identify_request_from_attributes(attributes: dict, label: ScannedLabel, user
             )
             for each in attributes.get('identity_conflict_resolutions') or ()
         ),
+        part_category_id=attributes.get('part_category_id'),
+        category_parameter_values=tuple(
+            (each['parameter_template_id'], each['value']) for each in attributes.get('category_parameter_values') or ()
+        ),
+        leave_missing_parameters_empty=bool(attributes.get('leave_missing_parameters_empty')),
     )
 
 
+def with_category_parameters(plan: ReceivePlan | None, identify_request: IdentifyRequest, plugin, may_write: bool):
+    """The plan with its category_parameters: for a new part whose category is picked (part_category_id) or
+    remembered, while the user may write parameters; the DigiKey fallback is asked only for a non-DigiKey label."""
+    if plan is None or plan.kind is not ReceivePlanKind.NEW_PART or not may_write:
+        return plan
+    category = usable_part_category_or_none(identify_request.part_category_id) or plan.remembered_category
+    if category is None:
+        return plan
+    supplier_filled = {
+        each.template.pk: SupplierFilledValue(each.value, each.digikey_parameter.parameter_text)
+        for each in plan.part_parameters.entries
+        if each.will_fill
+    }
+    category_parameters = category_parameter_plan_for(
+        category,
+        supplier_filled,
+        set(),
+        dict(identify_request.category_parameter_values),
+        leave_missing_empty=identify_request.leave_missing_parameters_empty,
+        digikey_fallback_for=digikey_fallback_asker(
+            plugin,
+            supplier=plan.label.supplier,
+            manufacturer_part_number=plan.component.manufacturer_part_number,
+            supplier_manufacturer_name=plan.component.digikey_manufacturer_name,
+            inventree_manufacturer_company_id=plan.manufacturer.company_id if plan.manufacturer else None,
+        ),
+    )
+    return replace(plan, category_parameters=category_parameters)
+
+
 def receive_plan_for_request(result: IdentifyResult, identify_request: IdentifyRequest, plugin, user):
-    """The receive plan with the plugin's settings, its remembered choices and the user's part parameter rights."""
-    return receive_plan_for(
+    """The receive plan with the plugin's settings, its remembered choices, the user's part parameter rights and the
+    category's parameter templates (receiving/category_parameters.py)."""
+    may_write_part_parameters = check_user_role(user, 'part', 'change')
+    plan = receive_plan_for(
         result,
         RememberedCategoryChoices(plugin.SLUG, result.label.supplier),
         identify_request.digikey_variant_product_number,
         download_part_photos=plugin.download_part_photos_setting(),
         remembered_parameter_mappings=RememberedParameterMappings(plugin.SLUG, result.label.supplier),
         parameter_template_choices=identify_request.parameter_template_choices,
-        may_write_part_parameters=check_user_role(user, 'part', 'change'),
+        may_write_part_parameters=may_write_part_parameters,
     )
+    return with_category_parameters(plan, identify_request, plugin, may_write_part_parameters)
 
 
 def inventree_catalog_for(plugin, supplier: Supplier) -> DjangoInventreeCatalog:

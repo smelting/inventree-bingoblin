@@ -26,7 +26,13 @@ URL passes the same download rules as Receive (https, the supplier's host allowl
 Applying (apply_part_check) runs in the caller's locked transaction and changes only what the user ticked and what is
 still as the user saw it: a ticked row is written only while its current value equals the expected_current_value the
 client sent (else it is reported as not changed, "changed since it was shown"). Parameters are written by
-write_part_parameters, one savepoint each: a value InvenTree refuses skips only that row. The user's template picks
+write_part_parameters, one savepoint each: a value InvenTree refuses skips only that row.
+
+Category parameters (receiving/category_parameters.py, with_category_parameters_of_part): every template of the part's
+category that the part has no value for gets a row, filled by a ticked fill row, a ticked proposal (category default,
+or DigiKey's value for a part checked from a non-DigiKey label), a typed value, or left empty on purpose; Apply is
+refused while one is missing or a typed value is invalid, and the source of each is recorded with the check. Nothing
+is deleted for a template left empty. The user's template picks
 are remembered. The photo is downloaded by the caller after the commit (attach_product_photo_to_part), only while the
 part's image state is still what was ticked ("add" needs no image, "replace" an image). The result is recorded in the
 part's metadata under PART_CHECKS_METADATA_KEY {check_id: {...}} (the newest MAXIMUM_RECORDED_PART_CHECKS), so a
@@ -34,7 +40,7 @@ retried submission with the same check id is answered from there and never write
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from django.contrib.contenttypes.models import ContentType
@@ -44,6 +50,14 @@ from InvenTree.helpers import str2bool
 from part.models import Part
 
 from .. import PLUGIN_VERSION
+from ..receiving.category_parameters import (
+    CategoryParameterPlan,
+    SupplierFilledValue,
+    category_parameter_plan_for,
+    category_parameter_plan_json,
+    recorded_category_parameters_json,
+    write_category_parameters,
+)
 from ..receiving.identify_label import ParameterTemplateChoice
 from ..receiving.inventree_matching import MatchRejectedChoice
 from ..receiving.part_parameters import (
@@ -123,6 +137,7 @@ class PartCheckPlan:
     parameters: tuple[ParameterCheck, ...]
     photo: PartPhotoCheck
     rejected_choices: tuple[MatchRejectedChoice, ...] = ()
+    category_parameters: CategoryParameterPlan | None = None
 
     def parameter_for_template(self, template_id: int) -> ParameterCheck | None:
         return next((each for each in self.parameters if each.template_id == template_id), None)
@@ -194,6 +209,38 @@ def part_photo_check_for(part: Part, supplier: Supplier, photo_url: str | None, 
     return PartPhotoCheck(status, source, current_image_url)
 
 
+def with_category_parameters_of_part(
+    plan: PartCheckPlan,
+    typed_values: dict[int, str],
+    *,
+    leave_missing_empty: bool,
+    digikey_fallback_for,
+    accepted_proposal_template_ids: set[int] | None,
+) -> PartCheckPlan:
+    """The plan with a row for every template of the part's category the part has no value for: filled by a fill row
+    of the supplier, else proposed (category default, DigiKey for a non-DigiKey label), typed or missing. A proposal is
+    written only while ticked: accepted_proposal_template_ids, None while only showing the plan (all ticked)."""
+    if plan.part.category is None:
+        return plan
+    current = current_parameters_by_template_id(plan.part)
+    already_set = {template_id for template_id, each in current.items() if (each.data or '').strip()}
+    supplier_filled = {
+        each.template_id: SupplierFilledValue(each.planned.value, each.planned.digikey_parameter.parameter_text)
+        for each in plan.parameters
+        if each.status is ParameterCheckStatus.FILL
+    }
+    category_parameters = category_parameter_plan_for(
+        plan.part.category,
+        supplier_filled,
+        already_set,
+        typed_values,
+        leave_missing_empty=leave_missing_empty,
+        digikey_fallback_for=digikey_fallback_for,
+        accepted_proposal_template_ids=accepted_proposal_template_ids,
+    )
+    return replace(plan, category_parameters=category_parameters)
+
+
 def part_check_plan_for(
     part: Part,
     product: DigiKeyProduct,
@@ -245,6 +292,7 @@ class PartCheckApplied:
     photo_action: str | None = None
     photo_to_attach: ProductPhotoSource | None = None
     photo_attached: bool = False
+    category_parameters: list[dict] | None = None
 
 
 def _template_reference(check: ParameterCheck) -> dict:
@@ -278,8 +326,13 @@ def apply_part_check(
     supplier_name = remembered_mappings.supplier.value
     applied = PartCheckApplied(parameters_changed=[], parameters_not_changed=[])
     to_write: list[ParameterCheck] = []
+    category_template_ids = (
+        {each.template.pk for each in plan.category_parameters.rows} if plan.category_parameters is not None else set()
+    )
     for selection in parameter_selections:
         check = plan.parameter_for_template(selection.parameter_template_id)
+        if check is None and selection.parameter_template_id in category_template_ids:
+            continue
         if check is None:
             applied.notices.append(
                 f'Parameter template {selection.parameter_template_id} is not filled from {supplier_name} for this part, so '
@@ -310,6 +363,9 @@ def apply_part_check(
         applied.parameters_not_changed.append(_not_changed_row(check, row['reason']))
     applied.notices.extend(written.notices)
     remember_parameter_picks(tuple(each.planned for each in plan.parameters), remembered_mappings, user)
+    if plan.category_parameters is not None:
+        write_category_parameters(plan.part, plan.category_parameters, user)
+        applied.category_parameters = recorded_category_parameters_json(plan.category_parameters)
 
     if photo_action is not None:
         applied.photo_action = photo_action
@@ -371,4 +427,5 @@ def part_check_plan_json(plan: PartCheckPlan) -> dict:
     return {
         'parameters': [parameter_check_json(each) for each in plan.parameters],
         'photo': part_photo_check_json(plan.photo),
+        'category_parameters': category_parameter_plan_json(plan.category_parameters),
     }
