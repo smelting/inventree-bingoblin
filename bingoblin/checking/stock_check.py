@@ -22,7 +22,7 @@ the newest MAXIMUM_RECORDED_STOCK_CHECKS, so a retried submission with the same 
 (stock_item_counted_by_check_id) and never counted twice.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from django.db.models import Q
@@ -32,6 +32,11 @@ from stock.models import StockItem
 from .. import PLUGIN_VERSION
 from ..receiving.receive_plan import RECEIPT_METADATA_KEY, previous_receipts_for, stock_item_json
 from ..scanner.scanned_label import ScannedLabel
+from ..suppliers.digikey_api.conflict_resolution import (
+    AppliedConflictResolution,
+    conflict_resolutions_note_text,
+    recorded_conflict_resolution_json,
+)
 
 STOCK_CHECKS_METADATA_KEY = 'bingoblin_stock_checks'
 MAXIMUM_RECORDED_STOCK_CHECKS = 20
@@ -134,12 +139,18 @@ def count_would_delete_stock_item(stock_item: StockItem, count: int) -> bool:
     return count == 0 and bool(stock_item.delete_on_deplete)
 
 
-def stock_count_tracking_note(label: ScannedLabel, username: str, quantity_before) -> str:
+def stock_count_tracking_note(
+    label: ScannedLabel,
+    username: str,
+    quantity_before,
+    identity_conflict_resolutions: tuple[AppliedConflictResolution, ...] = (),
+) -> str:
     details = [
         f'DigiKey {label.supplier_sku}' if label.supplier_sku else None,
         f'lot {label.lot_code}' if label.lot_code else None,
         f'label quantity {label.quantity}' if label.quantity else None,
         f'quantity before {quantity_number(quantity_before)}',
+        conflict_resolutions_note_text(identity_conflict_resolutions),
     ]
     note = f'Counted by the BinGoblin plugin (bingoblin) for {username}: ' + ', '.join(each for each in details if each)
     return note[:TRACKING_NOTE_MAXIMUM_LENGTH]
@@ -154,6 +165,7 @@ class StockCount:
     quantity_after: int | float
     checked_at: str | None = None
     checked_by_username: str | None = None
+    identity_conflict_resolutions: list[dict] = field(default_factory=list)
 
 
 def recorded_stock_checks_of(stock_item: StockItem) -> dict:
@@ -161,15 +173,27 @@ def recorded_stock_checks_of(stock_item: StockItem) -> dict:
 
 
 def apply_stock_count(
-    stock_item: StockItem, count: int, label: ScannedLabel, user, check_id: str | None, now_iso8601: str
+    stock_item: StockItem,
+    count: int,
+    label: ScannedLabel,
+    user,
+    check_id: str | None,
+    now_iso8601: str,
+    identity_conflict_resolutions: tuple[AppliedConflictResolution, ...] = (),
 ) -> StockCount:
-    """Inside the caller's transaction. Raises RuntimeError when InvenTree's stocktake refuses (the row is gone)."""
+    """Inside the caller's transaction. Raises RuntimeError when InvenTree's stocktake refuses (the row is gone).
+    identity_conflict_resolutions, the user's label-versus-DigiKey overrides, go to the tracking note and the record."""
     if not stock_item.lock_quantity():
         raise RuntimeError(f'Stock item {stock_item.pk} no longer exists.')
     quantity_before = stock_item.quantity
     username = user.get_username()
+    recorded_resolutions = [
+        recorded_conflict_resolution_json(each, username, now_iso8601) for each in identity_conflict_resolutions
+    ]
     refused = stock_item.stocktake(
-        Decimal(count), user, notes=stock_count_tracking_note(label, username, quantity_before)
+        Decimal(count),
+        user,
+        notes=stock_count_tracking_note(label, username, quantity_before, identity_conflict_resolutions),
     )
     if refused is False:
         raise RuntimeError(f'InvenTree refused to count stock item {stock_item.pk}.')
@@ -183,6 +207,7 @@ def apply_stock_count(
             'quantity_after': quantity_number(stock_item.quantity),
             'raw_barcode': label.raw_barcode,
             'plugin_version': PLUGIN_VERSION,
+            'identity_conflict_resolutions': recorded_resolutions,
         }
         newest = dict(
             sorted(recorded.items(), key=lambda each: each[1].get('checked_at') or '')[-MAXIMUM_RECORDED_STOCK_CHECKS:]
@@ -197,6 +222,7 @@ def apply_stock_count(
         quantity_after=quantity_number(stock_item.quantity),
         checked_at=now_iso8601,
         checked_by_username=username,
+        identity_conflict_resolutions=recorded_resolutions,
     )
 
 
@@ -220,6 +246,7 @@ def recorded_stock_count(stock_item: StockItem, check_id: str) -> StockCount:
         quantity_after=recorded.get('quantity_after'),
         checked_at=recorded.get('checked_at'),
         checked_by_username=recorded.get('checked_by_username'),
+        identity_conflict_resolutions=list(recorded.get('identity_conflict_resolutions') or []),
     )
 
 
@@ -250,4 +277,5 @@ def stock_count_json(count: StockCount) -> dict:
         'quantity_after': count.quantity_after,
         'checked_at': count.checked_at,
         'checked_by_username': count.checked_by_username,
+        'identity_conflict_resolutions': count.identity_conflict_resolutions,
     }

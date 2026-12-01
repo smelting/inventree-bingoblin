@@ -51,6 +51,7 @@ from ..receiving.django_catalog import part_record
 from ..receiving.part_photo import attach_product_photo_to_part
 from ..receiving.receive_plan import identify_response_json_with_receive_plan
 from ..receiving.remembered_parameter_mappings import RememberedParameterMappings
+from ..suppliers.digikey_api.conflict_resolution import recorded_conflict_resolution_json
 from .identify_views import (
     IdentifyRequestSerializer,
     decoded_label_or_error_response,
@@ -271,7 +272,15 @@ class StockCheckView(_CheckView):
                 f'Counting stock item {candidate.stock_item.pk} to 0 would delete it in InvenTree, which BinGoblin '
                 'leaves to InvenTree itself. Remove the stock item there.',
             )
-        stock_count = apply_stock_count(candidate.stock_item, count, label, user, check_id, now_iso8601)
+        stock_count = apply_stock_count(
+            candidate.stock_item,
+            count,
+            label,
+            user,
+            check_id,
+            now_iso8601,
+            check_plan.identity_conflict_resolutions,
+        )
         logger.info(
             'bingoblin: %s counted stock item %s from %s to %s',
             user.get_username(),
@@ -344,6 +353,10 @@ class PartCheckView(_CheckView):
             'photo_action': applied.photo_action if applied.photo_to_attach is not None else None,
             'photo_attached': False,
             'notices': applied.notices,
+            'identity_conflict_resolutions': [
+                recorded_conflict_resolution_json(each, user.get_username(), now_iso8601)
+                for each in check_plan.identity_conflict_resolutions
+            ],
         }
         if check_id:
             record_part_check(check_plan.part.pk, check_id, record)
@@ -386,5 +399,6 @@ class PartCheckView(_CheckView):
                 'photo_action': record.get('photo_action'),
                 'photo_attached': bool(record.get('photo_attached')),
                 'notices': [*extra_notices, *(record.get('notices') or [])],
+                'identity_conflict_resolutions': record.get('identity_conflict_resolutions') or [],
             }
         )

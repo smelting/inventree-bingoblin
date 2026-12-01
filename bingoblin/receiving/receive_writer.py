@@ -36,6 +36,7 @@ from part.models import Part, PartCategory
 from stock.models import StockItem, StockLocation
 
 from .. import PLUGIN_VERSION
+from ..suppliers.digikey_api.conflict_resolution import conflict_resolutions_note_text, recorded_conflict_resolution_json
 from .django_catalog import DjangoInventreeCatalog
 from .inventree_matching import remember_choice_for_created_manufacturer
 from .receive_plan import (
@@ -80,6 +81,7 @@ class ReceivedRecords:
     parameters_filled: list[dict] = field(default_factory=list)
     parameters_skipped: list[dict] = field(default_factory=list)
     parameters_left_out_empty: list[dict] = field(default_factory=list)
+    identity_conflict_resolutions: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -114,7 +116,7 @@ def stock_tracking_note(plan: ReceivePlan, username: str) -> str:
         f'invoice {label.supplier_invoice}' if label.supplier_invoice else None,
     ]
     note = f'Received by the BinGoblin plugin (bingoblin) for {username}: ' + ', '.join(
-        each for each in details if each
+        each for each in (*details, conflict_resolutions_note_text(plan.identity_conflict_resolutions)) if each
     )
     return note[:TRACKING_NOTE_MAXIMUM_LENGTH]
 
@@ -143,6 +145,12 @@ def recorded_part_parameters_of(stock_item: StockItem) -> RecordedPartParameters
     return RecordedPartParameters(
         filled=recorded_rows('filled'), skipped=recorded_rows('skipped'), left_out_empty=recorded_rows('left_out_empty')
     )
+
+
+def recorded_identity_conflict_resolutions_of(stock_item: StockItem) -> list[dict]:
+    """The label-versus-DigiKey overrides the receive that wrote stock_item recorded; empty when there were none."""
+    recorded = ((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get('identity_conflict_resolutions')
+    return [each for each in recorded if isinstance(each, dict)] if isinstance(recorded, list) else []
 
 
 def receipt_metadata(
@@ -184,6 +192,10 @@ def receipt_metadata(
         'customer_purchase_order': label.customer_purchase_order,
         'prepack_license_plate': license_plate,
         'raw_barcode': label.raw_barcode,
+        'identity_conflict_resolutions': [
+            recorded_conflict_resolution_json(each, username, received_at_iso8601)
+            for each in plan.identity_conflict_resolutions
+        ],
     }
 
 
@@ -352,4 +364,5 @@ def write_received_bag(
         parameters_filled=parameters_written.filled if parameters_written is not None else [],
         parameters_skipped=parameters_written.skipped if parameters_written is not None else [],
         parameters_left_out_empty=parameters_written.left_out_empty if parameters_written is not None else [],
+        identity_conflict_resolutions=recorded_identity_conflict_resolutions_of(stock_item),
     )

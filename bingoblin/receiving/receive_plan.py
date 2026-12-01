@@ -5,6 +5,9 @@ it never writes, except that a remembered category whose InvenTree category was 
 dropped (RememberedCategoryChoices.usable_category_for).
 
 Supplier part (decision 9), first rule that applies:
+0. When the user resolved a label-versus-DigiKey part number conflict, the chosen number is used: the label's (what
+   was bought; its packaging named only when it is a known packaging variant) or DigiKey's listed one (with DigiKey's
+   packaging), reused when a supplier part has it, otherwise created.
 1. A DigiKey supplier part whose SKU is exactly the label's DigiKey part number is reused (also an old number DigiKey
    no longer knows).
 2. When DigiKey confirmed the label's number as one of the product's variants, that SKU is used: reused when a
@@ -41,6 +44,7 @@ from part.models import PartCategory
 from stock.models import StockItem
 
 from ..scanner.scanned_label import ScannedLabel
+from ..suppliers.digikey_api.conflict_resolution import AppliedConflictResolution
 from ..suppliers.digikey_api.products import DigiKeyCategory, DigiKeyProduct, DigiKeyProductVariation
 from ..suppliers.product_photos import ProductPhotoSource, photo_url_is_downloadable, product_photo_source_for
 from .identify_label import (
@@ -116,6 +120,7 @@ class ReceivePlan:
     rejected_choices: tuple[MatchRejectedChoice, ...] = field(default_factory=tuple)
     part_photo_source: ProductPhotoSource | None = None
     part_parameters: PartParameterPlan = field(default_factory=PartParameterPlan)
+    identity_conflict_resolutions: tuple[AppliedConflictResolution, ...] = ()
 
     @property
     def proposed_part_name(self) -> str:
@@ -268,9 +273,12 @@ def _supplier_part_decision(
     verified_identity = result.lookup.identity_check.verified_identity
     matched_variation = verified_identity.matched_variation if verified_identity else None
     answer = _trimmed(variant_answer)
+    sku_resolution = result.lookup.digikey_part_number_resolution
 
     decided_sku = None
-    if label_sku and any(_trimmed(each.sku) == label_sku for each in match.digikey_supplier_parts):
+    if sku_resolution is not None:
+        decided_sku = sku_resolution.chosen_value
+    elif label_sku and any(_trimmed(each.sku) == label_sku for each in match.digikey_supplier_parts):
         decided_sku = label_sku
     elif matched_variation is not None:
         decided_sku = _trimmed(matched_variation.digikey_product_number)
@@ -281,10 +289,15 @@ def _supplier_part_decision(
                 MatchRejectedChoice(
                     VARIANT_CHOICE_ANSWER,
                     answer,
-                    f'The label\'s DigiKey part number "{decided_sku}" already names the variant.',
+                    f'The label\'s DigiKey part number "{decided_sku}" already names the variant.'
+                    if sku_resolution is None
+                    else f'You already chose DigiKey part number "{decided_sku}" for the difference with DigiKey.',
                 ),
             )
         packaging = matched_variation.package_type_name if matched_variation is not None else None
+        packaging_variant = sku_resolution.conflict.packaging_variant if sku_resolution is not None else None
+        if packaging is None and packaging_variant is not None and decided_sku == sku_resolution.conflict.label_value:
+            packaging = packaging_variant.label_packaging.package_type_name
         return _supplier_part_for_sku(decided_sku, match, packaging, rejected)
 
     chosen_variation = next(
@@ -379,6 +392,7 @@ def receive_plan_for(
         blocked_reason=supplier_part.blocked_reason,
         rejected_choices=supplier_part.rejected_choices + part_parameters.rejected_choices,
         part_parameters=part_parameters,
+        identity_conflict_resolutions=result.lookup.applied_conflict_resolutions,
         part_photo_source=product_photo_source_for(result.label.supplier, product.photo_url)
         if kind is ReceivePlanKind.NEW_PART and download_part_photos
         else None,

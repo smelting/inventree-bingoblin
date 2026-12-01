@@ -9,8 +9,8 @@ import type { ScanMode } from './checkEndpoint.ts';
 import type { ScanRequestBody } from './scanEndpoint.ts';
 
 /**
- * The order the questions come in: a typed MPN leads to the DigiKey search, its narrowing and the candidate pick, which
- * lead to the manufacturer, which leads to the InvenTree part, whose receive plan may ask which DigiKey variant the bag
+ * The order the questions come in: a typed MPN leads to the DigiKey search, its narrowing and the candidate pick, whose
+ * product may disagree with the label (resolved per row), which lead to the manufacturer, which leads to the InvenTree part, whose receive plan may ask which DigiKey variant the bag
  * is, and whose new-part plan may ask which template each unmatched DigiKey parameter fills. Each answer was given to a
  * question its predecessors produced.
  */
@@ -18,6 +18,7 @@ export const IDENTIFY_ANSWER_NAMES_IN_QUESTION_ORDER: readonly IdentifyAnswerNam
   'typed_manufacturer_part_number',
   'narrow_by_manufacturer_name',
   'digikey_candidate_key',
+  'identity_conflict_resolutions',
   'manufacturer_choice',
   'manufacturer_part_choice',
   'digikey_variant_product_number',

@@ -1,0 +1,139 @@
+{
+  "_fixture_provenance": "synthetic: written by hand for the obsolete cut-tape case (label 296-15799-1-ND, DigiKey listing only 296-15799-2-ND) in the shape of a recorded Product Information v4 product details response; not a DigiKey recording, its stock and prices are made up",
+  "request": {
+    "method": "GET",
+    "path": "/products/v4/search/296-15799-1-ND/productdetails"
+  },
+  "status_code": 200,
+  "rate_limit_headers": {
+    "x-ratelimit-limit": "1000",
+    "x-ratelimit-remaining": "961"
+  },
+  "body": {
+    "SearchLocaleUsed": {
+      "Site": "US",
+      "Language": "en",
+      "Currency": "USD"
+    },
+    "Product": {
+      "Description": {
+        "ProductDescription": "IC REG LINEAR 2.5V 150MA SOT23-5",
+        "DetailedDescription": "Linear Voltage Regulator IC Positive Fixed 1 Output 150mA SOT-23-5"
+      },
+      "Manufacturer": {
+        "Id": 296,
+        "Name": "Texas Instruments"
+      },
+      "ManufacturerProductNumber": "TPS72325DBVT",
+      "UnitPrice": 0.0,
+      "ProductUrl": "https://www.digikey.com/en/products/detail/texas-instruments/TPS72325DBVT/0",
+      "DatasheetUrl": "https://example.invalid/tps723.pdf",
+      "PhotoUrl": "https://mm.digikey.com/Volume0/opasdata/synthetic/sot-23-5.jpg",
+      "ProductVariations": [
+        {
+          "DigiKeyProductNumber": "296-15799-2-ND",
+          "PackageType": {
+            "Id": 1,
+            "Name": "Tape & Reel (TR)"
+          },
+          "StandardPricing": [],
+          "MarketPlace": false,
+          "TariffActive": false,
+          "Supplier": {
+            "Id": 296,
+            "Name": "Texas Instruments"
+          },
+          "QuantityAvailableforPackageType": 0,
+          "MaxQuantityForDistribution": 0,
+          "MinimumOrderQuantity": 250,
+          "StandardPackage": 250,
+          "DigiReelFee": 0.0
+        }
+      ],
+      "QuantityAvailable": 0,
+      "ProductStatus": {
+        "Id": 4,
+        "Status": "Obsolete"
+      },
+      "BackOrderNotAllowed": true,
+      "NormallyStocking": false,
+      "Discontinued": false,
+      "EndOfLife": true,
+      "Ncnr": false,
+      "PrimaryVideoUrl": "",
+      "Parameters": [
+        {
+          "ParameterId": 2088,
+          "ParameterText": "Output Configuration",
+          "ParameterType": "String",
+          "ValueId": "Positive",
+          "ValueText": "Positive"
+        },
+        {
+          "ParameterId": 2089,
+          "ParameterText": "Output Type",
+          "ParameterType": "String",
+          "ValueId": "Fixed",
+          "ValueText": "Fixed"
+        },
+        {
+          "ParameterId": 2090,
+          "ParameterText": "Voltage - Output (Min/Fixed)",
+          "ParameterType": "String",
+          "ValueId": "2.5V",
+          "ValueText": "2.5V"
+        },
+        {
+          "ParameterId": 2092,
+          "ParameterText": "Current - Output",
+          "ParameterType": "String",
+          "ValueId": "150mA",
+          "ValueText": "150mA"
+        },
+        {
+          "ParameterId": 16,
+          "ParameterText": "Package / Case",
+          "ParameterType": "String",
+          "ValueId": "SC-74A, SOT-753",
+          "ValueText": "SC-74A, SOT-753"
+        },
+        {
+          "ParameterId": 1291,
+          "ParameterText": "Supplier Device Package",
+          "ParameterType": "String",
+          "ValueId": "SOT-23-5",
+          "ValueText": "SOT-23-5"
+        }
+      ],
+      "BaseProductNumber": {
+        "Id": 1,
+        "Name": "TPS72325"
+      },
+      "Category": {
+        "CategoryId": 32,
+        "ParentId": 0,
+        "Name": "Integrated Circuits (ICs)",
+        "ProductCount": 0,
+        "NewProductCount": 0,
+        "ImageUrl": "",
+        "SeoDescription": ""
+      },
+      "ManufacturerLeadWeeks": "",
+      "ManufacturerPublicQuantity": 0,
+      "Series": {
+        "Id": 0,
+        "Name": "-"
+      },
+      "Classifications": {
+        "ReachStatus": "REACH Unaffected",
+        "RohsStatus": "ROHS3 Compliant",
+        "MoistureSensitivityLevel": "2  (1 Year)",
+        "ExportControlClassNumber": "EAR99",
+        "HtsusCode": "8542.39.0001"
+      },
+      "OtherNames": [
+        "TPS72325DBVT-ND"
+      ]
+    }
+  }
+}
