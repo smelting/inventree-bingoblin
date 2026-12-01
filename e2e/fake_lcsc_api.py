@@ -7,8 +7,7 @@ only by scripts/run_inventree_server_with_fake_digikey.py, never by the plugin.
 
 Routes:
 - GET /ftps/wm/product/detail?productCode=<C-number>: product_detail_<C-number>.json, else LCSC's own answer for a part
-  it does not know (HTTP 200 with a null result). Besides the recordings, e2e/wiki_screenshot_lcsc_responses/ holds
-  hand-written products that only the wiki screenshots scan.
+  it does not know (HTTP 200 with a null result).
 - LCSC_PART_ANSWERED_WITH_SERVER_ERROR answers 503 and LCSC_PART_ANSWERED_WITH_NO_RESPONSE raises a connection error.
 - GET on LCSC's photo host (LCSC_PRODUCT_PHOTO_HOSTS): the same small generated JPEG the fake DigiKey photo host gives.
 """
@@ -23,8 +22,6 @@ from fake_digikey_api import fake_product_photo_response, fake_response
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 RECORDED_LCSC_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'bingoblin' / 'tests' / 'lcsc_api_responses'
-WIKI_SCREENSHOT_LCSC_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'e2e' / 'wiki_screenshot_lcsc_responses'
-LCSC_RESPONSE_DIRECTORIES = (RECORDED_LCSC_RESPONSES_DIRECTORY, WIKI_SCREENSHOT_LCSC_RESPONSES_DIRECTORY)
 LCSC_API_HOSTS = frozenset({'wmsc.lcsc.com'})
 LCSC_PRODUCT_PHOTO_HOSTS = frozenset({'assets.lcsc.com'})
 PRODUCT_DETAIL_PATH = '/ftps/wm/product/detail'
@@ -38,11 +35,10 @@ def lcsc_product_detail_response(lcsc_part_number: str, url: str) -> requests.Re
         return fake_response(503, {'code': 503, 'msg': 'Service Unavailable', 'ok': False}, url)
     if lcsc_part_number == LCSC_PART_ANSWERED_WITH_NO_RESPONSE:
         raise requests.ConnectionError('fake LCSC: no response')
-    for responses_directory in LCSC_RESPONSE_DIRECTORIES:
-        fixture_path = responses_directory / f'product_detail_{lcsc_part_number}.json'
-        if fixture_path.is_file():
-            fixture = json.loads(fixture_path.read_text(encoding='utf-8'))
-            return fake_response(fixture['status_code'], fixture['body'], url)
+    fixture_path = RECORDED_LCSC_RESPONSES_DIRECTORY / f'product_detail_{lcsc_part_number}.json'
+    if fixture_path.is_file():
+        fixture = json.loads(fixture_path.read_text(encoding='utf-8'))
+        return fake_response(fixture['status_code'], fixture['body'], url)
     return fake_response(200, UNKNOWN_PART_BODY, url)
 
 

@@ -696,12 +696,12 @@ export function ReceivePlanPanel({
   );
 }
 
-const CREATED_RECORD_TITLES: [keyof NonNullable<ReceiveResponse['created']>, string][] = [
-  ['manufacturer', 'Manufacturer'],
-  ['part', 'Part'],
-  ['manufacturer_part', 'Manufacturer part'],
+const CREATED_RECORD_NAMES_IN_A_SENTENCE: [keyof NonNullable<ReceiveResponse['created']>, string][] = [
+  ['manufacturer', 'manufacturer'],
+  ['part', 'part'],
+  ['manufacturer_part', 'manufacturer part'],
   ['supplier_part', 'DigiKey supplier part'],
-  ['digikey_supplier', 'Supplier company'],
+  ['digikey_supplier', 'supplier company'],
 ];
 
 function createdRecordName(record: any): string {
@@ -729,7 +729,7 @@ export function ReceivedLinks({ stockItemUrl, partUrl }: { stockItemUrl: string 
 /** What the receive created; everything not listed already existed and was reused. */
 export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
   const supplierName = useSupplierName();
-  const created = CREATED_RECORD_TITLES.filter(([key]) => response.created?.[key]);
+  const created = CREATED_RECORD_NAMES_IN_A_SENTENCE.filter(([key]) => response.created?.[key]);
   const parametersLine = receivedParametersLine(response, supplierName);
   const leftOutLine = leftOutEmptyParametersLine(response, supplierName);
   return (
@@ -762,11 +762,11 @@ export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
             </Text>
           ),
         )}
-        {created.map(([key, title]) => {
+        {created.map(([key, recordName]) => {
           const record: any = response.created![key];
           return (
             <Text key={key} size='sm' data-created-record={key}>
-              Created {inSupplierWording(title, supplierName).toLowerCase()}:{' '}
+              Created {inSupplierWording(recordName, supplierName)}:{' '}
               <NewTabLink url={record?.web_url}>{createdRecordName(record)}</NewTabLink>
             </Text>
           );
