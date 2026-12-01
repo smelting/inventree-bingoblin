@@ -1,4 +1,5 @@
-"""What the starter tree's supplier names (starter_categories/electronics.json) do in a receive.
+"""What the starter tree's supplier names (starter_categories/electronics.json) do in a receive. supplier is the starter
+tree's key for the label's supplier (SupplierProfile.starter_supplier_key): 'digikey' or 'lcsc'.
 
 Starter alias (starter_alias_template_for): a supplier parameter whose name is not a template's name, is not picked on
 the card, but equals (trimmed, case-insensitive) one of that supplier's aliases of a starter template fills the
@@ -22,10 +23,6 @@ from common.models import ParameterTemplate
 from part.models import PartCategory
 
 from ..starter_categories.starter_tree import comparable_supplier_name, electronics_starter_tree
-
-STARTER_SUPPLIER_DIGIKEY = 'digikey'
-STARTER_SUPPLIER_LCSC = 'lcsc'
-
 
 def starter_alias_template_for(
     supplier: str, parameter_name: str, offered_templates_by_comparable_name: dict[str, ParameterTemplate]

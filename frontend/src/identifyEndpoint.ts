@@ -8,12 +8,13 @@
 import type { CheckMode, CheckPlan } from './checkEndpoint.ts';
 import type { DigiKeyCategory, ReceivePlan } from './receiveEndpoint.ts';
 import type { ScanRequestBody, ScannedLabel } from './scanEndpoint.ts';
+import { supplierQueryOf } from './supplierWording.ts';
 
 export const IDENTIFY_ENDPOINT = '/plugin/bingoblin/identify/';
 export const REMEMBERED_MANUFACTURERS_ENDPOINT = '/plugin/bingoblin/remembered-manufacturers/';
 
-export function rememberedManufacturerEndpoint(digikeyManufacturerId: number): string {
-  return `${REMEMBERED_MANUFACTURERS_ENDPOINT}${digikeyManufacturerId}/`;
+export function rememberedManufacturerEndpoint(digikeyManufacturerId: number, supplierName?: string): string {
+  return `${REMEMBERED_MANUFACTURERS_ENDPOINT}${digikeyManufacturerId}/${supplierQueryOf(supplierName)}`;
 }
 
 export type IdentifyOutcome =
@@ -28,6 +29,12 @@ export type IdentifyOutcome =
   | 'digikey_request_rejected'
   | 'digikey_malformed_response'
   | 'digikey_not_found'
+  | 'lcsc_lookups_off'
+  | 'lcsc_rate_limited'
+  | 'lcsc_unreachable'
+  | 'lcsc_server_error'
+  | 'lcsc_malformed_response'
+  | 'lcsc_not_found'
   | 'choose_digikey_candidate'
   | 'too_many_matches'
   | 'identity_conflict'
@@ -285,6 +292,8 @@ export type ParameterTemplateChoice = { digikey_parameter_id: number; parameter_
 export type IdentifyRequestBody = ScanRequestBody & IdentifyAnswers & { check_mode?: CheckMode };
 
 export type RememberedManufacturerChoiceListing = RememberedManufacturerChoice & {
+  /** The supplier whose manufacturer id this is; the listing has every supplier's choices. */
+  supplier: string;
   company: InvenTreeCompany | null;
   company_is_usable_manufacturer: boolean;
 };

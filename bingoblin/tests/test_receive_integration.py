@@ -171,6 +171,7 @@ class ReceiveNewPartTest(ReceiveTestCase):
                 'category': None,
                 'remembered_choice': None,
                 'digikey_category': {'digikey_category_id': CHIP_RESISTOR_DIGIKEY_CATEGORY_ID, 'name': CHIP_RESISTOR_DIGIKEY_CATEGORY_NAME},
+                'starter_suggestion': None,
             },
         )
         self.assertEqual(plan['quantity_from_label'], 100)

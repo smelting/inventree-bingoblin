@@ -22,6 +22,16 @@ receipt metadata on each stock item: the same J license plate for a prepack labe
 part number, lot and label quantity, and the same sales order unless one scan lacks it (separator-less scans lose it).
 receipt_key names the bag ("digikey:prepack:<J>" or "digikey:picked:<DigiKey part number>|<sales order>|<lot>|
 <quantity>") and is null when the label lacks part number, lot or quantity; then no duplicate can be detected.
+An LCSC bag has no lot but a bag id (pdi) of its own: its key is "lcsc:bag:<pdi>" and a previous receipt is one whose
+recorded bag id is the same, whatever else the labels say (one order and pick batch hold many bags, so on and pbn
+alone cannot tell two bags of the same part apart). A label without pdi falls back to "lcsc:picked:<LCSC part number>|
+<sales order on>|<pick batch pbn>|<quantity>", null unless the label has part number, quantity and at least one of on
+and pbn; a previous receipt then has the same LCSC part number and label quantity, differs in neither on nor pbn where
+both scans have it, and shares at least one of them, so two such bags of one order may be flagged as one: a warning
+the user overrides, never a missed duplicate.
+
+Every message names the label's supplier (supplier_profiles.py), whose supplier company and supplier parts the match
+already holds; DigiKey's wording is unchanged.
 
 Receive idempotency: every receive may carry the client's receive_id (one per card submission, kept across retries of
 it). It is stored in the stock item's receipt metadata, and stock_item_written_by_receive_id finds the stock item an
@@ -36,8 +46,8 @@ Part parameters: when the plan creates a part, part_parameters says, per DigiKey
 it fills and with what value, or why it is skipped (receiving/part_parameters.py). An add_stock plan has none: an
 existing part's parameters are never touched.
 
-Starter category suggestion: a new part whose DigiKey category has no remembered InvenTree category gets
-starter_category_suggestion when exactly one existing starter-categories leaf lists that DigiKey category
+Starter category suggestion: a new part whose supplier category has no remembered InvenTree category gets
+starter_category_suggestion when exactly one existing starter-categories leaf lists that supplier category
 (receiving/starter_supplier_names.py). The category resolution stays unresolved: the receive never files the part there
 unless the user sends that category as their pick.
 """
@@ -48,10 +58,12 @@ from enum import StrEnum
 from part.models import PartCategory
 from stock.models import StockItem
 
-from ..scanner.scanned_label import ScannedLabel
+from ..scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
+from ..scanner.scanned_label import ScannedLabel, Supplier
 from ..suppliers.digikey_api.conflict_resolution import AppliedConflictResolution
 from ..suppliers.digikey_api.products import DigiKeyCategory, DigiKeyProduct, DigiKeyProductVariation
 from ..suppliers.product_photos import ProductPhotoSource, photo_url_is_downloadable, product_photo_source_for
+from ..suppliers.supplier_profiles import profile_of
 from .identify_label import (
     IdentifyOutcome,
     IdentifyResult,
@@ -74,12 +86,10 @@ from .part_parameters import (
     planned_part_parameter_json,
 )
 from .remembered_categories import RememberedCategoryChoices, category_json
-from .starter_supplier_names import STARTER_SUPPLIER_DIGIKEY, StarterCategorySuggestion, starter_category_suggestion_for
+from .starter_supplier_names import StarterCategorySuggestion, starter_category_suggestion_for
 from .remembered_parameter_mappings import RememberedParameterMappings
 
 RECEIPT_METADATA_KEY = 'bingoblin'
-DIGIKEY_SUPPLIER_COMPANY_NAME = 'DigiKey'
-DIGIKEY_SUPPLIER_COMPANY_WEBSITE = 'https://www.digikey.com'
 PART_DESCRIPTION_MAXIMUM_LENGTH = 250
 SUPPLIER_PART_PACKAGING_MAXIMUM_LENGTH = 50
 PREPACK_LICENSE_PLATE_IDENTIFIER = 'J'
@@ -173,7 +183,19 @@ def prepack_license_plate_of(label: ScannedLabel) -> str | None:
     )
 
 
+def _lcsc_receipt_key_for_label(label: ScannedLabel) -> str | None:
+    bag_id = _trimmed(lcsc_bag_id_of(label))
+    if bag_id:
+        return f'lcsc:bag:{bag_id}'
+    sales_order, pick_batch = _trimmed(label.supplier_sales_order), _trimmed(lcsc_pick_batch_of(label))
+    if not (_trimmed(label.supplier_sku) and label.quantity and (sales_order or pick_batch)):
+        return None
+    return 'lcsc:picked:' + '|'.join((_trimmed(label.supplier_sku), sales_order, pick_batch, str(label.quantity)))
+
+
 def receipt_key_for_label(label: ScannedLabel) -> str | None:
+    if label.supplier is Supplier.LCSC:
+        return _lcsc_receipt_key_for_label(label)
     license_plate = prepack_license_plate_of(label)
     if license_plate:
         return f'digikey:prepack:{license_plate}'
@@ -188,9 +210,44 @@ def _receipt_metadata_lookup(field_name: str) -> str:
     return f'metadata__{RECEIPT_METADATA_KEY}__{field_name}'
 
 
+def _recorded_receipt_field(stock_item: StockItem, field_name: str) -> str:
+    return _trimmed(str(((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get(field_name) or ''))
+
+
+def _previous_lcsc_receipts_for(label: ScannedLabel) -> tuple[StockItem, ...]:
+    if _lcsc_receipt_key_for_label(label) is None:
+        return ()
+    bag_id = _trimmed(lcsc_bag_id_of(label))
+    if bag_id:
+        return tuple(
+            StockItem.objects.filter(**{_receipt_metadata_lookup('lcsc_bag_id'): bag_id})
+            .select_related('location')
+            .order_by('pk')
+        )
+    rows = StockItem.objects.filter(
+        **{
+            _receipt_metadata_lookup('lcsc_product_number'): _trimmed(label.supplier_sku),
+            _receipt_metadata_lookup('label_quantity'): label.quantity,
+        }
+    )
+    scanned = {'sales_order': _trimmed(label.supplier_sales_order), 'pick_batch': _trimmed(lcsc_pick_batch_of(label))}
+
+    def same_bag(stock_item: StockItem) -> bool:
+        compared = [
+            (value, _recorded_receipt_field(stock_item, field_name))
+            for field_name, value in scanned.items()
+            if value and _recorded_receipt_field(stock_item, field_name)
+        ]
+        return bool(compared) and all(value == recorded for value, recorded in compared)
+
+    return tuple(each for each in rows.select_related('location').order_by('pk') if same_bag(each))
+
+
 def previous_receipts_for(label: ScannedLabel) -> tuple[StockItem, ...]:
-    """Prepack: the same J license plate. Picked: the same DigiKey part number, lot and label quantity, and the same
+    """LCSC: see the module docstring. Prepack: the same J license plate. Picked: the same DigiKey part number, lot and label quantity, and the same
     sales order unless one of the two scans lacks it (a scan whose separators were lost has no sales order)."""
+    if label.supplier is Supplier.LCSC:
+        return _previous_lcsc_receipts_for(label)
     license_plate = prepack_license_plate_of(label)
     if license_plate:
         rows = StockItem.objects.filter(**{_receipt_metadata_lookup('prepack_license_plate'): license_plate})
@@ -242,7 +299,11 @@ class _SupplierPartDecision:
 
 
 def _supplier_part_for_sku(
-    sku: str, match: InventreeMatch, packaging: str | None, rejected: tuple[MatchRejectedChoice, ...] = ()
+    sku: str,
+    match: InventreeMatch,
+    packaging: str | None,
+    rejected: tuple[MatchRejectedChoice, ...] = (),
+    supplier_name: str = 'DigiKey',
 ) -> _SupplierPartDecision:
     with_sku = [each for each in match.digikey_supplier_parts if _trimmed(each.sku) == sku]
     chosen = match.chosen_part
@@ -265,7 +326,7 @@ def _supplier_part_for_sku(
             packaging=packaging,
             rejected_choices=rejected,
             blocked_reason=(
-                f'DigiKey supplier part "{other.sku}" belongs to InvenTree part "{other.part.full_name}", not to the '
+                f'{supplier_name} supplier part "{other.sku}" belongs to InvenTree part "{other.part.full_name}", not to the '
                 'part this bag would be received into. Pick that part, or correct the supplier part, then scan again.'
             ),
         )
@@ -276,6 +337,7 @@ def _supplier_part_decision(
     result: IdentifyResult, product: DigiKeyProduct, variant_answer: str | None
 ) -> _SupplierPartDecision:
     label_sku = _trimmed(result.label.supplier_sku)
+    supplier_name = result.label.supplier.value
     match = result.match
     verified_identity = result.lookup.identity_check.verified_identity
     matched_variation = verified_identity.matched_variation if verified_identity else None
@@ -296,16 +358,17 @@ def _supplier_part_decision(
                 MatchRejectedChoice(
                     VARIANT_CHOICE_ANSWER,
                     answer,
-                    f'The label\'s DigiKey part number "{decided_sku}" already names the variant.'
+                    f'The label\'s {supplier_name} part number "{decided_sku}" already names the variant.'
                     if sku_resolution is None
-                    else f'You already chose DigiKey part number "{decided_sku}" for the difference with DigiKey.',
+                    else f'You already chose {supplier_name} part number "{decided_sku}" for the difference with '
+                    f'{supplier_name}.',
                 ),
             )
         packaging = matched_variation.package_type_name if matched_variation is not None else None
         packaging_variant = sku_resolution.conflict.packaging_variant if sku_resolution is not None else None
         if packaging is None and packaging_variant is not None and decided_sku == sku_resolution.conflict.label_value:
             packaging = packaging_variant.label_packaging.package_type_name
-        return _supplier_part_for_sku(decided_sku, match, packaging, rejected)
+        return _supplier_part_for_sku(decided_sku, match, packaging, rejected, supplier_name)
 
     chosen_variation = next(
         (each for each in product.variations if answer and _trimmed(each.digikey_product_number) == answer), None
@@ -317,12 +380,12 @@ def _supplier_part_decision(
                 MatchRejectedChoice(
                     VARIANT_CHOICE_ANSWER,
                     answer,
-                    f'"{answer}" is not one of DigiKey\'s part numbers for {product.manufacturer_product_number}; '
+                    f'"{answer}" is not one of {supplier_name}\'s part numbers for {product.manufacturer_product_number}; '
                     'pick again.',
                 ),
             )
         return _SupplierPartDecision(variant_choice_needed=True, rejected_choices=rejected)
-    return _supplier_part_for_sku(answer, match, chosen_variation.package_type_name)
+    return _supplier_part_for_sku(answer, match, chosen_variation.package_type_name, (), supplier_name)
 
 
 def _remembered_category(
@@ -368,7 +431,7 @@ def receive_plan_for(
     else:
         remembered_category, remembered_entry = None, None
     starter_category_suggestion = (
-        starter_category_suggestion_for(STARTER_SUPPLIER_DIGIKEY, digikey_category.name)
+        starter_category_suggestion_for(profile_of(result.label.supplier).starter_supplier_key, digikey_category.name)
         if kind is ReceivePlanKind.NEW_PART and remembered_category is None and digikey_category is not None
         else None
     )
@@ -495,7 +558,7 @@ def receive_plan_json(plan: ReceivePlan | None) -> dict | None:
         'digikey_supplier': {
             'company': company_json(plan.digikey_supplier),
             'will_create': plan.digikey_supplier is None,
-            'name': plan.digikey_supplier.name if plan.digikey_supplier else DIGIKEY_SUPPLIER_COMPANY_NAME,
+            'name': plan.digikey_supplier.name if plan.digikey_supplier else profile_of(plan.label.supplier).company_name,
         },
         'variant_choice_needed': plan.variant_choice_needed,
         'variant_options': [

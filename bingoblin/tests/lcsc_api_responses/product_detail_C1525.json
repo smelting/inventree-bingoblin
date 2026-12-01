@@ -1,0 +1,66 @@
+{
+  "_fixture_provenance": "Live https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=C1525 answer recorded 2026-11-30, trimmed to the product data BinGoblin reads: prices, stock, FAQs, alternates, compliance lists and every other field dropped; parameters keep paramCode, paramNameEn and paramValueEn only.",
+  "status_code": 200,
+  "body": {
+    "code": 200,
+    "msg": null,
+    "result": {
+      "productCode": "C1525",
+      "productModel": "CL05B104KO5NNNC",
+      "brandId": 254,
+      "brandNameEn": "Samsung Electro-Mechanics",
+      "productNameEn": "CAP CER 100nF 16V X7R 0402",
+      "productDescEn": "100nF ±10% 16V Ceramic Capacitor X7R 0402",
+      "productIntroEn": "100nF ±10% 16V Ceramic Capacitor X7R 0402",
+      "pdfUrl": "https://datasheet.lcsc.com/datasheet/pdf/02336ea48ea44ca18c72517dd3cb7b47.pdf?productCode=C1525",
+      "productImages": [
+        "https://assets.lcsc.com/images/lcsc/900x900/20221227_Samsung-Electro-Mechanics-CL05B104KO5NNNC_C1525_front.jpg",
+        "https://assets.lcsc.com/images/lcsc/900x900/20221227_Samsung-Electro-Mechanics-CL05B104KO5NNNC_C1525_back.jpg",
+        "https://assets.lcsc.com/images/lcsc/900x900/20221227_Samsung-Electro-Mechanics-CL05B104KO5NNNC_C1525_blank.jpg"
+      ],
+      "catalogId": 1142,
+      "catalogName": "Ceramic Capacitors",
+      "parentCatalogId": 312,
+      "parentCatalogName": "Capacitors",
+      "parentCatalogList": [
+        {
+          "catalogId": 30,
+          "catalogNameEn": "Passives"
+        },
+        {
+          "catalogId": 495,
+          "catalogNameEn": "Capacitors"
+        }
+      ],
+      "wmCatalogId": 1142,
+      "productArrange": "Tape & Reel (TR)",
+      "minPacketUnit": "Reel",
+      "minPacketNumber": 10000,
+      "productCycle": "normal",
+      "encapStandard": "0402",
+      "paramVOList": [
+        {
+          "paramCode": "param_10951_n",
+          "paramNameEn": "Capacitance",
+          "paramValueEn": "100nF"
+        },
+        {
+          "paramCode": "param_10927",
+          "paramNameEn": "Temperature Coefficient",
+          "paramValueEn": "X7R"
+        },
+        {
+          "paramCode": "param_10923_s",
+          "paramNameEn": "Tolerance",
+          "paramValueEn": "±10%"
+        },
+        {
+          "paramCode": "param_10924_n",
+          "paramNameEn": "Voltage Rating",
+          "paramValueEn": "16V"
+        }
+      ]
+    },
+    "ok": true
+  }
+}

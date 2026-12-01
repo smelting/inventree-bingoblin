@@ -7,6 +7,9 @@ text). The mappings live in this plugin's PluginConfig.metadata under REMEMBERED
 chosen_at}}. Every write is a read-modify-write of that one key inside a transaction holding a select_for_update lock
 on the PluginConfig row, and updates only the metadata column (as receiving/remembered_categories.py does).
 
+LCSC mappings are a separate store under their own key (suppliers/supplier_profiles.py), keyed by LCSC's parameter
+id (the number in its paramCode); the "digikey_" field names stand for the supplier whose parameter it is.
+
 A mapping to a template is usable only while that template exists, is enabled and is offered for parts (its model
 type is Part, or none); usable_mappings_for drops every other one when it is next needed.
 """
@@ -21,6 +24,9 @@ from django.utils import timezone
 from common.models import ParameterTemplate
 from part.models import Part
 from plugin.models import PluginConfig
+
+from ..scanner.scanned_label import Supplier
+from ..suppliers.supplier_profiles import profile_of
 
 REMEMBERED_PARAMETER_MAPPINGS_METADATA_KEY = 'remembered_parameter_mappings'
 
@@ -62,14 +68,16 @@ class RememberedParameterMapping:
 class RememberedParameterMappings:
     """DigiKey ParameterId -> InvenTree ParameterTemplate (or skip) stored on the PluginConfig row of plugin_slug."""
 
-    def __init__(self, plugin_slug: str):
+    def __init__(self, plugin_slug: str, supplier: Supplier = Supplier.DIGIKEY):
+        """supplier picks the store: its ids are that supplier's (supplier_profiles.py names each one's key)."""
         self.plugin_slug = plugin_slug
+        self.supplier = supplier
+        self.metadata_key = profile_of(supplier).remembered_parameter_mappings_metadata_key
 
-    @staticmethod
-    def _stored_from(plugin_config: PluginConfig | None) -> dict:
+    def _stored_from(self, plugin_config: PluginConfig | None) -> dict:
         if plugin_config is None:
             return {}
-        stored = (plugin_config.metadata or {}).get(REMEMBERED_PARAMETER_MAPPINGS_METADATA_KEY, {})
+        stored = (plugin_config.metadata or {}).get(self.metadata_key, {})
         return stored if isinstance(stored, dict) else {}
 
     @staticmethod
@@ -86,7 +94,7 @@ class RememberedParameterMappings:
 
     def _write_stored(self, plugin_config: PluginConfig, stored: dict) -> None:
         metadata = dict(plugin_config.metadata or {})
-        metadata[REMEMBERED_PARAMETER_MAPPINGS_METADATA_KEY] = stored
+        metadata[self.metadata_key] = stored
         PluginConfig.objects.filter(pk=plugin_config.pk).update(metadata=metadata)
 
     def _read_stored(self) -> dict:

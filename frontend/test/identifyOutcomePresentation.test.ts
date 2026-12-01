@@ -33,8 +33,8 @@ const STACKPOLE: InvenTreeCompany = {
 };
 
 describe('presentationOfOutcome', () => {
-  it('covers all 20 outcomes of the contract', () => {
-    assert.equal(EVERY_OUTCOME.length, 20);
+  it('covers all 26 outcomes of the contract', () => {
+    assert.equal(EVERY_OUTCOME.length, 26);
   });
 
   it('makes only add stock and new part final', () => {
@@ -48,9 +48,16 @@ describe('presentationOfOutcome', () => {
     }
   });
 
-  it('offers a retry exactly for the transient DigiKey errors', () => {
+  it('offers a retry exactly for the transient DigiKey and LCSC errors', () => {
     const retried = EVERY_OUTCOME.filter((outcome) => presentationOfOutcome(outcome).retryOffered);
-    assert.deepEqual(retried.sort(), ['digikey_rate_limited', 'digikey_server_error', 'digikey_unreachable']);
+    assert.deepEqual(retried.sort(), [
+      'digikey_rate_limited',
+      'digikey_server_error',
+      'digikey_unreachable',
+      'lcsc_rate_limited',
+      'lcsc_server_error',
+      'lcsc_unreachable',
+    ]);
   });
 
   it('blocks on an outcome it does not know', () => {

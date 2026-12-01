@@ -28,14 +28,22 @@ class HttpTransport(Protocol):
 
 
 class RequestsHttpTransport:
-    """requests-backed transport; network failures become DigiKeyTransportError naming only the exception type."""
+    """requests-backed transport; network failures become transport_error_class (DigiKeyTransportError unless the
+    LCSC client passes its own) naming only the service and the exception type."""
 
-    def __init__(self, timeout_seconds: float = 20.0):
+    def __init__(
+        self,
+        timeout_seconds: float = 20.0,
+        service_name: str = 'DigiKey',
+        transport_error_class: type[Exception] = DigiKeyTransportError,
+    ):
         import requests
 
         self._session = requests.Session()
         self._requests_exception = requests.RequestException
         self.timeout_seconds = timeout_seconds
+        self.service_name = service_name
+        self.transport_error_class = transport_error_class
 
     def send(self, method, url, headers, form_fields=None, json_body=None) -> HttpResponse:
         try:
@@ -49,8 +57,8 @@ class RequestsHttpTransport:
                 allow_redirects=False,
             )
         except self._requests_exception as error:
-            raise DigiKeyTransportError(
-                f'No response from DigiKey for {method} {url.split("?")[0]} ({type(error).__name__}).'
+            raise self.transport_error_class(
+                f'No response from {self.service_name} for {method} {url.split("?")[0]} ({type(error).__name__}).'
             ) from None
         return HttpResponse(
             status_code=response.status_code,

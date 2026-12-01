@@ -81,8 +81,19 @@ class ScanEndpointTest(BinGoblinPluginTestCase):
         response = self.post(
             self.scan_url(), {'barcode': payloads.SITE_MOUSER_PART_NUMBER_ONLY}, expected_code=400
         )
-        self.assertIn('enter the supplier part number by hand', response.data['error'])
+        self.assertIn('This barcode is not a supplier label; type the part number', response.data['error'])
         self.assertEqual(response.data['raw_barcode'], payloads.SITE_MOUSER_PART_NUMBER_ONLY)
+        self.assertTrue(response.data['not_a_supplier_label'])
+        self.assertIsNone(response.data['suggested_manual_supplier'])
+
+    def test_lcsc_reel_code_suggests_typing_an_lcsc_part_number(self):
+        response = self.post(self.scan_url(), {'barcode': payloads.LCSC_REEL_X_CODE + '\r\n'}, expected_code=400)
+        self.assertIn('not a supplier label', response.data['error'])
+        self.assertEqual(response.data['suggested_manual_supplier'], 'LCSC')
+
+    def test_a_garbled_qr_is_not_called_a_one_dimensional_code(self):
+        response = self.post(self.scan_url(), {'barcode': 'pc:C17168,qty:10'}, expected_code=400)
+        self.assertNotIn('not_a_supplier_label', response.data)
 
     def test_manual_entry(self):
         response = self.post(

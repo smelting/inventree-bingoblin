@@ -1,0 +1,91 @@
+{
+  "_fixture_provenance": "Live https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=C2040 answer recorded 2026-11-30, trimmed to the product data BinGoblin reads: prices, stock, FAQs, alternates, compliance lists and every other field dropped; parameters keep paramCode, paramNameEn and paramValueEn only.",
+  "status_code": 200,
+  "body": {
+    "code": 200,
+    "msg": null,
+    "result": {
+      "productCode": "C2040",
+      "productModel": "RP2040",
+      "brandId": 1213,
+      "brandNameEn": "Raspberry Pi",
+      "productNameEn": "A microcontroller",
+      "productDescEn": null,
+      "productIntroEn": "ARM Cortex-M0+ 32 Bit 133MHz LQFN-56(7x7) Microcontrollers ",
+      "pdfUrl": "https://datasheet.lcsc.com/datasheet/pdf/3dad1d8f987a4e00bfc677055df1f959.pdf?productCode=C2040",
+      "productImages": [
+        "https://assets.lcsc.com/images/lcsc/900x900/20230217_Raspberry-Pi-RP2040_C2040_front.jpg",
+        "https://assets.lcsc.com/images/lcsc/900x900/20230217_Raspberry-Pi-RP2040_C2040_back.jpg",
+        "https://assets.lcsc.com/images/lcsc/900x900/20230217_Raspberry-Pi-RP2040_C2040_blank.jpg"
+      ],
+      "catalogId": 941,
+      "catalogName": "Microcontrollers",
+      "parentCatalogId": 470,
+      "parentCatalogName": "Embedded Processors & Controllers",
+      "parentCatalogList": [
+        {
+          "catalogId": 17,
+          "catalogNameEn": "Integrated Circuits (ICs)"
+        },
+        {
+          "catalogId": 258,
+          "catalogNameEn": "Embedded"
+        }
+      ],
+      "wmCatalogId": 941,
+      "productArrange": "Tape & Reel (TR)",
+      "minPacketUnit": "Reel",
+      "minPacketNumber": 3400,
+      "productCycle": "normal",
+      "encapStandard": "LQFN-56(7x7)",
+      "paramVOList": [
+        {
+          "paramCode": "param_31018_n",
+          "paramNameEn": "ADC (Bit)",
+          "paramValueEn": "12bit"
+        },
+        {
+          "paramCode": "param_31017_n",
+          "paramNameEn": "Number of I/O",
+          "paramValueEn": "30"
+        },
+        {
+          "paramCode": "param_31030_st",
+          "paramNameEn": "Operating Temperature",
+          "paramValueEn": "-20℃~+85℃"
+        },
+        {
+          "paramCode": "param_14378_s",
+          "paramNameEn": "Voltage - Supply",
+          "paramValueEn": "1.8V~3.3V"
+        },
+        {
+          "paramCode": "param_31014",
+          "paramNameEn": "Program Memory Type",
+          "paramValueEn": "External"
+        },
+        {
+          "paramCode": "param_13056",
+          "paramNameEn": "CPU Core",
+          "paramValueEn": "ARM Cortex-M0+"
+        },
+        {
+          "paramCode": "param_31012",
+          "paramNameEn": "Core Size",
+          "paramValueEn": "32 Bit"
+        },
+        {
+          "paramCode": "param_31011_n",
+          "paramNameEn": "CPU Maximum Speed",
+          "paramValueEn": "133MHz"
+        },
+        {
+          "paramCode": "param_33087",
+          "paramNameEn": "Oscillator Type",
+          "paramValueEn": "Built-in+External"
+        }
+      ]
+    },
+    "ok": true
+  }
+}

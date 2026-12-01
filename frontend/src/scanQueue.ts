@@ -12,7 +12,7 @@ import type { ScanCheck } from './checkQueue.ts';
 import type { ScanMode } from './checkEndpoint.ts';
 import type { IdentifyAnswers, IdentifyResponse } from './identifyEndpoint.ts';
 import type { ScanReceive } from './receiveQueue.ts';
-import type { ScanRequestBody, ScannedLabel } from './scanEndpoint.ts';
+import type { ManualEntryHint, ScanRequestBody, ScannedLabel } from './scanEndpoint.ts';
 
 export type ScanLookupStatus = 'queued' | 'looking_up' | 'settled';
 
@@ -37,6 +37,7 @@ export type ScanAttempt = {
   state: 'waiting' | 'decoded' | 'failed';
   label?: ScannedLabel;
   errorMessage?: string;
+  manualEntryHint?: ManualEntryHint | null;
   lookup: ScanLookup | null;
   receive: ScanReceive | null;
   mode: ScanMode;
@@ -113,8 +114,14 @@ export function attemptsWithDecodeFailed(
   attempts: readonly ScanAttempt[],
   attemptId: number,
   errorMessage: string,
+  manualEntryHint: ManualEntryHint | null = null,
 ): ScanAttempt[] {
-  return withAttemptUpdated(attempts, attemptId, (attempt) => ({ ...attempt, state: 'failed', errorMessage }));
+  return withAttemptUpdated(attempts, attemptId, (attempt) => ({
+    ...attempt,
+    state: 'failed',
+    errorMessage,
+    manualEntryHint,
+  }));
 }
 
 function withLookupUpdated(

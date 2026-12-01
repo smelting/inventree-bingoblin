@@ -14,11 +14,32 @@ class BarcodeFormat(StrEnum):
     ISO15434_WITH_SEPARATORS = 'iso15434'
     ISO15434_SEPARATORS_LOST = 'iso15434_separators_lost'
     SUPPLIER_SKU_ONLY = 'supplier_sku_only'
+    LCSC_QR_CODE = 'lcsc_qr_code'
     MANUAL_ENTRY = 'manual_entry'
 
 
 class UnrecognizedBarcodeError(ValueError):
-    """The scan matches no supported supplier label; the message tells the operator what to do."""
+    """The scan matches no supported supplier label; the message tells the operator what to do.
+
+    not_a_supplier_label marks a short one-dimensional code (a reel or warehouse code, say) that no supplier label
+    has the shape of, and suggested_manual_supplier the supplier whose part number the user most likely has to type
+    instead (the page preselects it for manual entry), or None. Neither is ever used to identify anything."""
+
+    def __init__(
+        self, message: str, not_a_supplier_label: bool = False, suggested_manual_supplier: 'Supplier | None' = None
+    ):
+        super().__init__(message)
+        self.not_a_supplier_label = not_a_supplier_label
+        self.suggested_manual_supplier = suggested_manual_supplier
+
+    def response_body(self, raw_barcode: str) -> dict:
+        body = {'error': str(self), 'raw_barcode': raw_barcode}
+        if self.not_a_supplier_label:
+            body['not_a_supplier_label'] = True
+            body['suggested_manual_supplier'] = (
+                self.suggested_manual_supplier.value if self.suggested_manual_supplier else None
+            )
+        return body
 
 
 @dataclass(frozen=True)

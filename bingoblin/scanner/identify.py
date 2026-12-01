@@ -1,9 +1,24 @@
-"""Entry point: turn one scanner line (or a hand-typed supplier SKU) into a ScannedLabel."""
+"""Entry point: turn one scanner line (or a hand-typed supplier SKU) into a ScannedLabel.
 
-from . import digikey
+A short code of letters, digits and hyphens that no supplier label has the shape of (the one-dimensional barcodes on
+a reel, such as LCSC reels' X plus 8 digits and AL plus 6 digits) is refused as not a supplier label, never read as a
+part number: the user types the supplier part number instead. For those two LCSC reel shapes the page preselects
+LCSC for that.
+"""
+
+import re
+
+from . import digikey, lcsc
 from .iso15434 import looks_like_iso15434_envelope, parse_iso15434_envelope
 from .keyboard_wedge_normalization import normalize_keyboard_wedge_scan
 from .scanned_label import BarcodeFormat, ScannedLabel, Supplier, UnrecognizedBarcodeError
+
+SHORT_ONE_DIMENSIONAL_CODE = re.compile(r'[A-Za-z0-9\-]{1,40}')
+LCSC_REEL_CODE = re.compile(r'X\d{8}|AL\d{6}')
+NOT_A_SUPPLIER_LABEL_MESSAGE = (
+    'This barcode is not a supplier label; type the part number (e.g. LCSC C-number) instead. '
+    'A short one-dimensional code such as "{code}" (a reel or warehouse code, say) is never read as a part number.'
+)
 
 
 def decode_scanned_barcode(typed_text: str) -> ScannedLabel:
@@ -17,12 +32,22 @@ def decode_scanned_barcode(typed_text: str) -> ScannedLabel:
         if digikey.envelope_is_digikey(envelope):
             return digikey.parse_digikey_envelope(normalized_scan, envelope)
         raise UnrecognizedBarcodeError(
-            'This ISO/IEC 15434 label is not a DigiKey label. Mouser and LCSC labels are not supported yet; '
+            'This ISO/IEC 15434 label is not a DigiKey label. Mouser labels are not supported yet; '
             'enter the supplier part number by hand.'
         )
 
     if digikey.is_digikey_part_number(normalized_scan):
         return digikey.parse_digikey_part_number_barcode(normalized_scan)
+
+    if lcsc.looks_like_lcsc_qr_code(normalized_scan):
+        return lcsc.parse_lcsc_qr_code(normalized_scan)
+
+    if SHORT_ONE_DIMENSIONAL_CODE.fullmatch(normalized_scan):
+        raise UnrecognizedBarcodeError(
+            NOT_A_SUPPLIER_LABEL_MESSAGE.format(code=normalized_scan),
+            not_a_supplier_label=True,
+            suggested_manual_supplier=Supplier.LCSC if LCSC_REEL_CODE.fullmatch(normalized_scan) else None,
+        )
 
     raise UnrecognizedBarcodeError(
         f'"{normalized_scan[:60]}" is not a recognized supplier label. Scan the 2D code on the bag, '
@@ -31,9 +56,17 @@ def decode_scanned_barcode(typed_text: str) -> ScannedLabel:
 
 
 def label_from_manually_entered_sku(supplier: Supplier, supplier_sku: str) -> ScannedLabel:
+    """An LCSC part number must be C followed by digits (a typed lower-case c is read as C); anything else is refused,
+    since only a valid one is looked up."""
     cleaned_sku = supplier_sku.strip()
     if not cleaned_sku:
         raise UnrecognizedBarcodeError('Enter a supplier part number.')
+    if supplier is Supplier.LCSC:
+        cleaned_sku = cleaned_sku[0].upper() + cleaned_sku[1:]
+        if not lcsc.LCSC_PART_NUMBER_PATTERN.fullmatch(cleaned_sku):
+            raise UnrecognizedBarcodeError(
+                f'"{supplier_sku.strip()}" is not an LCSC part number: those are C followed by digits, like C17168.'
+            )
     warnings = ()
     if supplier is Supplier.DIGIKEY and not digikey.is_digikey_part_number(cleaned_sku):
         warnings = (f'"{cleaned_sku}" does not end in -ND, the form every DigiKey part number has.',)

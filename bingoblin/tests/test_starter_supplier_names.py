@@ -2,7 +2,8 @@
 existing template, and a starter leaf that lists the DigiKey category is suggested but never applied unconfirmed).
 
 The starter tree is replaced by a small one, so these tests do not depend on the shipped data; DigiKey answers are the
-recorded RMCF0805FT33R0 product (category "Chip Resistor - Surface Mount"); nothing reaches DigiKey.
+recorded RMCF0805FT33R0 product (category "Chip Resistor - Surface Mount"), LCSC's the recorded C17168 with the shipped
+tree; nothing reaches DigiKey or LCSC.
 """
 
 from unittest import mock
@@ -11,6 +12,8 @@ from common.models import ParameterTemplate
 from part.models import Part, PartCategory
 
 from bingoblin.starter_categories.starter_tree import starter_tree_from_json
+from bingoblin.tests.lcsc_api_test_support import recorded_lcsc_response
+from bingoblin.tests.test_lcsc_integration import LcscTestCase
 from bingoblin.tests.test_part_parameters import POWER_PARAMETER_ID, PartParameterTestCase
 from bingoblin.tests.test_receive_integration import product_33r0_with_category_chain
 
@@ -164,3 +167,29 @@ class StarterCategorySuggestionTest(StarterSupplierNamesTestCase):
         )
         with mock.patch('bingoblin.receiving.starter_supplier_names.electronics_starter_tree', return_value=other_tree):
             self.assertIsNone(self.planned_category()['starter_suggestion'])
+
+
+class LcscStarterSupplierNamesTest(LcscTestCase):
+    """The shipped starter tree with the recorded C17168 (LCSC "Chip Resistor - Surface Mount", parameter
+    "Power(Watts)")."""
+
+    def setUp(self):
+        super().setUp()
+        self.power_watts = ParameterTemplate.objects.create(name='Power (Watts)', units='W')
+
+    def test_an_lcsc_alias_fills_the_starter_template(self):
+        self.lcsc_answers(recorded_lcsc_response('C17168'))
+        planned = {each['digikey_name']: each for each in self.identify_lcsc()['receive_plan']['parameters']}
+        power = planned['Power(Watts)']
+        self.assertEqual(power['resolution'], 'starter_alias')
+        self.assertEqual((power['template']['parameter_template_id'], power['value']), (self.power_watts.pk, '62.5m'))
+
+    def test_the_starter_leaf_listing_the_lcsc_category_is_suggested_but_not_applied(self):
+        smd = PartCategory.objects.create(name='SMD', parent=self.resistors)
+        self.lcsc_answers(recorded_lcsc_response('C17168'), recorded_lcsc_response('C17168'))
+        category = self.identify_lcsc()['receive_plan']['category']
+        self.assertEqual((category['resolution'], category['category']), ('unresolved', None))
+        self.assertEqual(category['starter_suggestion']['category']['category_id'], smd.pk)
+        self.assertEqual(category['starter_suggestion']['starter_leaf_path'], 'Resistors/SMD')
+        self.assertEqual(self.receive_lcsc(part_category_id=None)['outcome'], 'category_needed')
+        self.assertFalse(Part.objects.exists())

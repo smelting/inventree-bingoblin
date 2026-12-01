@@ -162,7 +162,12 @@ def received_message(records: ReceivedRecords) -> str:
             ('part', records.created_part),
             ('manufacturer part', records.created_manufacturer_part),
             ('supplier part', records.created_supplier_part),
-            ('DigiKey supplier company', records.created_digikey_supplier),
+            (
+                f'{records.created_digikey_supplier.name} supplier company'
+                if records.created_digikey_supplier is not None
+                else '',
+                records.created_digikey_supplier,
+            ),
         )
         if created is not None
     ]
@@ -248,7 +253,10 @@ class ReceiveView(APIView):
             return replayed
 
         looked_up = look_up_label_for_identify(
-            identify_request, self.plugin.digikey_credentials(), self.plugin.digikey_client_provider()
+            identify_request,
+            self.plugin.digikey_credentials(),
+            self.plugin.digikey_client_provider(),
+            self.plugin.lcsc_client(),
         )
         if isinstance(looked_up, IdentifyResult):
             identify_json = identify_response_json_with_receive_plan(looked_up, None)
@@ -263,7 +271,7 @@ class ReceiveView(APIView):
                 if replayed is not None:
                     return replayed
                 now_iso8601 = timezone.now().isoformat()
-                catalog = inventree_catalog_for(self.plugin)
+                catalog = inventree_catalog_for(self.plugin, label.supplier)
                 result = match_verified_lookup_to_inventree(identify_request, looked_up, catalog, now_iso8601)
                 plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
                 identify_json = identify_response_json_with_receive_plan(result, plan)
@@ -276,8 +284,8 @@ class ReceiveView(APIView):
                     user=request.user,
                     plugin=self.plugin,
                     catalog=catalog,
-                    remembered_categories=RememberedCategoryChoices(self.plugin.SLUG),
-                    remembered_parameter_mappings=RememberedParameterMappings(self.plugin.SLUG),
+                    remembered_categories=RememberedCategoryChoices(self.plugin.SLUG, label.supplier),
+                    remembered_parameter_mappings=RememberedParameterMappings(self.plugin.SLUG, label.supplier),
                     now_iso8601=now_iso8601,
                     receive_id=receive_id,
                 )
@@ -367,7 +375,8 @@ class ReceiveView(APIView):
         if plan.variant_choice_needed:
             raise _ReceiveRefused(
                 'variant_choice_needed',
-                'Pick which DigiKey part number (packaging) this bag is: the label\'s own number is unknown to DigiKey.',
+                f'Pick which {result.label.supplier.value} part number (packaging) this bag is: the label\'s own '
+                f'number is unknown to {result.label.supplier.value}.',
             )
 
         part_category = None

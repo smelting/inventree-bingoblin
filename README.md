@@ -24,17 +24,18 @@ It is built around one rule: **the component's identity must be right.** The man
 |---|---|---|---|
 | DigiKey | Yes: picked and prepacked bags (2D DataMatrix), and the 1D part number barcode | Yes, via the DigiKey API | Yes |
 | Mouser | Planned | Planned | Planned |
-| LCSC | Planned | Planned | Planned |
+| LCSC | Yes: the QR code on LCSC bags | Yes, via LCSC's public product data (no key needed) | Yes |
 
 - **Scan & Receive page** in the InvenTree web UI. Scans queue in order and none are dropped, even if you scan faster than the server answers.
 - **DigiKey lookup.** Every good scan is checked against DigiKey's Product Information API. A label that disagrees with DigiKey waits until you choose, per difference, the label's value, DigiKey's or (for the MPN, after confirming you checked the bag) a typed one; the choices are recorded with the stock item or check. A cut-tape number DigiKey no longer lists is recognised as the same part in other packaging.
+- **LCSC lookup.** An LCSC bag is looked up by its LCSC part number (C17168) on LCSC's public product data; no account or key is needed. A label whose MPN or part number LCSC does not confirm waits for the same per-difference choice. Manufacturer, category, parameters and photo come from LCSC, and LCSC is its own supplier company with its own remembered choices.
 - **Matching to your InvenTree data.** Existing manufacturers, parts and DigiKey supplier parts are found by exact values. Similar manufacturer names are suggested, never picked for you.
 - **One-click receive.** Creates whatever is missing (manufacturer, part, manufacturer part, supplier part) plus a new stock item for the bag, in one all-or-nothing transaction. Or adds a stock item to an existing part.
 - **Product photos.** A new part gets DigiKey's product photo as its part image, checked and re-encoded first. A photo problem never stops a receive; the card says why it was skipped. A receive never changes an existing part; Part check can (below).
 - **Part parameters.** A new part gets DigiKey's parameters (resistance, tolerance, package, ...) in the InvenTree parameter templates you made. A template with DigiKey's parameter name is filled; any other DigiKey parameter can be mapped to a template once, on the card. Numbers with units are stored only when certain, never guessed. A receive never changes an existing part; Part check can (below).
 - **Stock check mode.** Scan a bag you already have, type what you counted, and BinGoblin records it on the stock item that bag was received into, through InvenTree's own stock count (with a tracking entry). Before and after quantities are shown.
 - **Part check mode.** Scan a bag of an existing part to compare its parameters and photo with DigiKey. Missing values are ticked, values that differ are shown side by side and left unticked, and only what you tick is written. Use it to fix parts received before 0.4.1, whose values had doubled units.
-- **Starter categories.** One click creates a recommended electronics category tree: 17 families, 74 leaves and 174 parameter templates named after DigiKey's parameters, with the LCSC and Mouser names for the same parameters and categories. Only what is missing is created, and nothing is changed or deleted. A receive then fills a template from a supplier's differently named parameter (a "starter alias"), and suggests the starter leaf for a DigiKey category nobody has picked yet. You confirm the suggestion before it is used.
+- **Starter categories.** One click creates a recommended electronics category tree: 17 families, 74 leaves and 174 parameter templates named after DigiKey's parameters, with the LCSC and Mouser names for the same parameters and categories. Only what is missing is created, and nothing is changed or deleted. A receive then fills a template from a supplier's differently named parameter (a "starter alias"), and suggests the starter leaf for a DigiKey or LCSC category nobody has picked yet. You confirm the suggestion before it is used.
 - **Remembered choices.** Your manufacturer, category and parameter-mapping picks are remembered and reused on later scans. You can list and forget them.
 - **Sticky stock location.** Choose a location once; each card can override it.
 - **Retry safety.** A retried Receive (after a lost network answer) returns the earlier result instead of saving the bag twice.
@@ -46,7 +47,7 @@ It is built around one rule: **the component's identity must be right.** The man
 ## Requirements
 
 - InvenTree **1.7.0 or later**, with plugins enabled.
-- A DigiKey API app (free) for lookups. See [DigiKey API setup](#digikey-api-setup).
+- For DigiKey bags: a DigiKey API app (free). See [DigiKey API setup](#digikey-api-setup). LCSC bags need nothing.
 - A USB 2D barcode scanner in keyboard (HID keyboard-wedge) mode that can read DataMatrix codes.
 - A desktop browser for the Scan & Receive page.
 
@@ -98,6 +99,8 @@ Both are protected settings: InvenTree shows them as `***` and never sends them 
 Optional: turn off **Add product photos to parts** (`DOWNLOAD_PART_PHOTOS`, on by default) if new parts should not get DigiKey's product photo as their image, and Part check should not offer it. Photos are downloaded only over https from `mm.digikey.com`.
 
 Optional: set **DigiKey supplier company** to the supplier in InvenTree that is DigiKey. If it is empty, the plugin uses the only supplier named like "DigiKey", or creates one called "DigiKey" on the first receive.
+
+LCSC needs no setup. **Look up LCSC parts** (`LCSC_LOOKUPS`, on by default) can switch LCSC lookups off; an LCSC bag then stops with "LCSC lookups are switched off". **LCSC supplier company** (`LCSC_SUPPLIER_COMPANY`) works like the DigiKey one, with "LCSC". LCSC photos are downloaded only over https from `assets.lcsc.com`. BinGoblin asks LCSC at most 30 times a minute and remembers each answer for 15 minutes. More: [LCSC](https://github.com/smelting/inventree-bingoblin/wiki/LCSC).
 
 More: [DigiKey API Setup](https://github.com/smelting/inventree-bingoblin/wiki/DigiKey-API-Setup).
 
@@ -180,7 +183,7 @@ More: [Scanner Setup](https://github.com/smelting/inventree-bingoblin/wiki/Scann
 | 1 | Scan page, DigiKey label decoding, scanner setup | Done |
 | 2 | DigiKey API lookup, matching to InvenTree, remembered manufacturers | Done |
 | 3 | Receive: create records and stock atomically, remembered categories, duplicate detection | Done in 0.3.0 |
-| 4 | Mouser and LCSC labels | Planned |
+| 4 | LCSC labels (done in 0.6.0); Mouser labels | In progress |
 | 5 | Stock check and part check modes on the scan page | Done in 0.5.0 |
 | 6 | Starter categories: a recommended category tree with parameter templates | Done in 0.7.0 |
 | Later | Part check button on the part page, bulk part check, check out stock from a rescan | Planned |

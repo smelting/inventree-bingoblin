@@ -48,9 +48,9 @@ export function ParameterMappingTab({ context, isActive }: { context: InvenTreeP
     if (isActive) reload();
   }, [isActive, reload]);
 
-  const forget = (digikeyParameterId: number) => {
+  const forget = (digikeyParameterId: number, supplierName?: string) => {
     context.api
-      .delete(rememberedParameterMappingEndpoint(digikeyParameterId))
+      .delete(rememberedParameterMappingEndpoint(digikeyParameterId, supplierName))
       .catch((error: any) => {
         if (error?.response?.status !== 404) setErrorMessage(errorMessageFromFailedRequest(error));
       })
@@ -60,9 +60,9 @@ export function ParameterMappingTab({ context, isActive }: { context: InvenTreeP
   return (
     <Stack gap='sm' pt='md' data-remembered-parameter-mappings='true'>
       <Text size='sm' c='dimmed'>
-        A DigiKey parameter fills the InvenTree parameter template of the same name. One with no such template can be
+        A supplier's (DigiKey's or LCSC's) parameter fills the InvenTree parameter template of the same name. One with no such template can be
         mapped on a new part's card, under "not filled"; the pick is remembered here when the bag is received. Forget
-        one to leave that DigiKey parameter unmapped again.
+        one to leave that parameter unmapped again.
       </Text>
       {errorMessage && (
         <Alert color='red' title='Could not load or change the parameter mappings'>
@@ -74,7 +74,7 @@ export function ParameterMappingTab({ context, isActive }: { context: InvenTreeP
         <Table>
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>DigiKey parameter</Table.Th>
+              <Table.Th>Supplier's parameter</Table.Th>
               <Table.Th>InvenTree parameter</Table.Th>
               <Table.Th>Picked</Table.Th>
               <Table.Th />
@@ -83,15 +83,16 @@ export function ParameterMappingTab({ context, isActive }: { context: InvenTreeP
           <Table.Tbody>
             {mappings.map((mapping) => (
               <Table.Tr
-                key={mapping.digikey_parameter_id}
+                key={`${mapping.supplier}:${mapping.digikey_parameter_id}`}
                 data-remembered-parameter-mapping={mapping.digikey_parameter_id}
+                data-remembered-supplier={mapping.supplier}
                 data-mapped-template={mapping.template?.name ?? ''}
                 data-mapping-skips={mapping.skip ? 'true' : 'false'}
               >
                 <Table.Td>
                   <Text>{mapping.digikey_parameter_name}</Text>
                   <Text size='xs' c='dimmed'>
-                    DigiKey id {mapping.digikey_parameter_id}
+                    {mapping.supplier ?? 'DigiKey'} id {mapping.digikey_parameter_id}
                   </Text>
                 </Table.Td>
                 <Table.Td>
@@ -107,7 +108,7 @@ export function ParameterMappingTab({ context, isActive }: { context: InvenTreeP
                     size='xs'
                     variant='subtle'
                     color='red'
-                    onClick={() => forget(mapping.digikey_parameter_id)}
+                    onClick={() => forget(mapping.digikey_parameter_id, mapping.supplier)}
                     data-forget-remembered-parameter-mapping={mapping.digikey_parameter_id}
                   >
                     Forget
