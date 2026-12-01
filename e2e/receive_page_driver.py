@@ -1,4 +1,4 @@
-"""Drives the Scan & Receive page inside the real InvenTree web UI and captures every decode and identify request it
+"""Drives the BinGoblin page inside the real InvenTree web UI and captures every decode and identify request it
 makes."""
 
 import dataclasses
@@ -62,6 +62,15 @@ class ScanExchange:
         return self.response_body.get('outcome')
 
 
+SETTINGS_SUB_TAB_NAMES = (
+    'Scanner setup',
+    'Remembered manufacturers',
+    'Remembered categories',
+    'Parameter mapping',
+    'Starter categories',
+)
+
+
 class ReceivePageDriver:
     """The page, its scan input, and every scan exchange so far, in the order the responses arrived.
 
@@ -97,7 +106,12 @@ class ReceivePageDriver:
         return self.page.get_by_role('textbox', name=MANUAL_SKU_INPUT_ACCESSIBLE_NAME).first
 
     def open_tab(self, tab_name: str, tab_focuses_an_input: bool = True) -> None:
-        self.page.get_by_role('tab', name=tab_name, exact=True).click()
+        """Opens the Scan tab (also by its old name Receive) or a settings sub-tab, going through Settings first."""
+        if tab_name in SETTINGS_SUB_TAB_NAMES:
+            self.page.get_by_role('tab', name='Settings', exact=True).click()
+        tab = self.page.get_by_role('tab', name='Scan' if tab_name == 'Receive' else tab_name, exact=True)
+        if tab.get_attribute('aria-selected') != 'true':
+            tab.click()
         if tab_focuses_an_input:
             self.page.wait_for_function('document.activeElement && document.activeElement.tagName === "INPUT"', timeout=10_000)
 

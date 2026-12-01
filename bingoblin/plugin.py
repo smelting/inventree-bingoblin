@@ -245,7 +245,7 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
         return [
             {
                 'key': 'bingoblin-receive',
-                'title': 'Scan & Receive',
+                'title': 'BinGoblin',
                 'source': self.plugin_static_file('ReceivePage.js:renderReceivePage'),
                 'options': {'path': RECEIVE_PAGE_ROUTE_PATH},
             }
@@ -255,7 +255,7 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
         return [
             {
                 'key': 'bingoblin-receive',
-                'title': 'Scan & Receive',
+                'title': 'BinGoblin',
                 'icon': 'ti:barcode:outline',
                 'options': {'url': f'plugin/{self.SLUG}/{RECEIVE_PAGE_ROUTE_PATH}'},
             }
