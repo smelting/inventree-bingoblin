@@ -14,6 +14,7 @@ import re
 
 import pytest
 from keystroke_scripts import SeparatorMode, keystrokes_typing_barcode
+from playwright.sync_api import expect
 from receive_page_driver import ReceivePageDriver, log_in_through_web_ui
 
 from bingoblin.tests import barcode_payloads
@@ -407,9 +408,9 @@ def test_second_bag_of_a_stocked_part_shows_where_it_is_and_receives_into_that_l
     assert rest_api.stock_items_of_part(part['pk'])[0]['location'] == first_location['pk']
 
     hint.locator(f'button[data-existing-stock-receive-into="{first_location["pk"]}"]').click()
-    assert card.locator('input[data-receive-location-override-input]').input_value() == first_location['pathstring']
-    assert hint.locator('[data-existing-stock-differs]').count() == 0
-    assert hint.locator('button[data-existing-stock-receive-into]').count() == 0
+    expect(card.locator('input[data-receive-location-override-input]')).to_have_value(first_location['pathstring'])
+    expect(hint.locator('[data-existing-stock-differs]')).to_have_count(0)
+    expect(hint.locator('button[data-existing-stock-receive-into]')).to_have_count(0)
     assert receive_page.page.locator('[data-page-location-bar]').get_attribute('data-page-location-id') == str(
         receiving_catalog.other_location['pk']
     )
