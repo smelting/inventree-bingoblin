@@ -1,0 +1,66 @@
+{
+  "_fixture_provenance": "Live https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=C1592 answer recorded 2026-11-30, trimmed to the product data BinGoblin reads: prices, stock, FAQs, alternates, compliance lists and every other field dropped; parameters keep paramCode, paramNameEn and paramValueEn only.",
+  "status_code": 200,
+  "body": {
+    "code": 200,
+    "msg": null,
+    "result": {
+      "productCode": "C1592",
+      "productModel": "CL10A105KO8NNNC",
+      "brandId": 254,
+      "brandNameEn": "Samsung Electro-Mechanics",
+      "productNameEn": "CAP CER 1uF 16V X5R 0603",
+      "productDescEn": "1uF ±10% 16V Ceramic Capacitor X5R 0603",
+      "productIntroEn": "1uF ±10% 16V Ceramic Capacitor X5R 0603",
+      "pdfUrl": "https://datasheet.lcsc.com/datasheet/pdf/38efca1d3b6dfb0dc8842eab70f4a316.pdf?productCode=C1592",
+      "productImages": [
+        "https://assets.lcsc.com/images/lcsc/900x900/20240318_Samsung-Electro-Mechanics-CL10A105KO8NNNC_C1592_front.jpg",
+        "https://assets.lcsc.com/images/lcsc/900x900/20240318_Samsung-Electro-Mechanics-CL10A105KO8NNNC_C1592_back.jpg",
+        "https://assets.lcsc.com/images/lcsc/900x900/20240318_Samsung-Electro-Mechanics-CL10A105KO8NNNC_C1592_blank.jpg"
+      ],
+      "catalogId": 1142,
+      "catalogName": "Ceramic Capacitors",
+      "parentCatalogId": 312,
+      "parentCatalogName": "Capacitors",
+      "parentCatalogList": [
+        {
+          "catalogId": 30,
+          "catalogNameEn": "Passives"
+        },
+        {
+          "catalogId": 495,
+          "catalogNameEn": "Capacitors"
+        }
+      ],
+      "wmCatalogId": 1142,
+      "productArrange": "Tape & Reel (TR)",
+      "minPacketUnit": "Reel",
+      "minPacketNumber": 4000,
+      "productCycle": "normal",
+      "encapStandard": "0603",
+      "paramVOList": [
+        {
+          "paramCode": "param_10951_n",
+          "paramNameEn": "Capacitance",
+          "paramValueEn": "1uF"
+        },
+        {
+          "paramCode": "param_10927",
+          "paramNameEn": "Temperature Coefficient",
+          "paramValueEn": "X5R"
+        },
+        {
+          "paramCode": "param_10923_s",
+          "paramNameEn": "Tolerance",
+          "paramValueEn": "±10%"
+        },
+        {
+          "paramCode": "param_10924_n",
+          "paramNameEn": "Voltage Rating",
+          "paramValueEn": "16V"
+        }
+      ]
+    },
+    "ok": true
+  }
+}

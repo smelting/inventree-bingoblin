@@ -7,7 +7,7 @@
  * A bag already received leads with its earlier stock items (to adjust or check out there); receiving it again is the
  * secondary "Receive again anyway" button. A plan the server blocked shows why, and Receive stays disabled.
  *
- * A new part's DigiKey parameters are listed as the InvenTree parameters they fill, then a collapsed list of the ones
+ * A new part's supplier (DigiKey or LCSC) parameters are listed as the InvenTree parameters they fill, then a collapsed list of the ones
  * that will not be filled, with why and a template picker for each one that can be mapped. A pick re-identifies the
  * card and is remembered only when the bag is received.
  */
@@ -15,6 +15,7 @@ import { Alert, Anchor, Badge, Button, Group, Image, Select, Stack, Table, Text,
 import React, { useState } from 'react';
 
 import type { IdentifyResponse } from './identifyEndpoint.ts';
+import { inSupplierWording, useSupplierName } from './supplierWording.ts';
 import type {
   ParameterTemplate,
   PartCategory,
@@ -31,6 +32,7 @@ import {
   planNeedsCategory,
   quantityTextShown,
   receiveBlockers,
+  starterCategorySuggestionAwaitingConfirmation,
 } from './receiveForm.ts';
 import {
   leftOutEmptyParametersLine,
@@ -106,6 +108,7 @@ function PlanRow({
 }
 
 function CreatedAndReusedTable({ plan }: { plan: ReceivePlan }) {
+  const supplierName = useSupplierName();
   const existingSupplierPart = plan.supplier_part.existing;
   return (
     <Table withRowBorders={false} verticalSpacing={2} data-receive-plan={plan.kind}>
@@ -140,7 +143,7 @@ function CreatedAndReusedTable({ plan }: { plan: ReceivePlan }) {
             <Text size='sm'>{plan.manufacturer_part.manufacturer_part_number}</Text>
           </NewTabLink>
         </PlanRow>
-        <PlanRow rowName='supplier_part' title='DigiKey supplier part' willCreate={plan.supplier_part.will_create}>
+        <PlanRow rowName='supplier_part' title={`${supplierName} supplier part`} willCreate={plan.supplier_part.will_create}>
           <NewTabLink url={existingSupplierPart?.web_url}>
             <Text size='sm'>
               {plan.variant_choice_needed
@@ -220,17 +223,18 @@ function PlanParametersSection({
   disabled: boolean;
   actions: ReceivePlanActions;
 }) {
+  const supplierName = useSupplierName();
   const [notFilledShown, setNotFilledShown] = useState(false);
   const { filled, notFilled } = planParameterGroups(plan);
   if (filled.length === 0 && notFilled.length === 0) return null;
   return (
     <Stack gap={4} data-plan-parameters='true'>
       <Text size='sm' fw={600}>
-        Part parameters from DigiKey
+        Part parameters from {supplierName}
       </Text>
       {filled.length === 0 && (
         <Text size='xs' c='dimmed'>
-          None of DigiKey's parameters fill an InvenTree parameter yet.
+          None of {supplierName}'s parameters fill an InvenTree parameter yet.
         </Text>
       )}
       {filled.length > 0 && (
@@ -254,7 +258,7 @@ function PlanParametersSection({
                 </Table.Td>
                 <Table.Td>
                   <Text size='xs' c='dimmed'>
-                    from DigiKey's {parameter.digikey_name}
+                    from {supplierName}'s {parameter.digikey_name}
                     {plannedParameterResolutionNote(parameter) ? ` (${plannedParameterResolutionNote(parameter)})` : ''}
                   </Text>
                 </Table.Td>
@@ -272,7 +276,7 @@ function PlanParametersSection({
             style={{ alignSelf: 'flex-start' }}
             data-plan-parameters-not-filled-toggle={notFilled.length}
           >
-            {notFilledShown ? '▾' : '▸'} {notFilledSummary(notFilled.length)}
+            {notFilledShown ? '▾' : '▸'} {notFilledSummary(notFilled.length, supplierName)}
           </Button>
           {notFilledShown && (
             <Stack gap={6} data-plan-parameters-not-filled='true'>
@@ -296,7 +300,7 @@ function PlanParametersSection({
                   </Stack>
                   {parameterCanBeMapped(parameter) && (
                     <Select
-                      aria-label={`InvenTree parameter for DigiKey's ${parameter.digikey_name}`}
+                      aria-label={`InvenTree parameter for ${supplierName}'s ${parameter.digikey_name}`}
                       data={parameterPickerOptions(parameter, parameterTemplates)}
                       value={parameterPickerValue(parameter)}
                       onChange={(value) =>
@@ -331,11 +335,15 @@ type PickerOption = { value: string; label: string; disabled: boolean };
 
 function categoryOptions(categories: readonly PartCategory[] | null, plan: ReceivePlan): PickerOption[] {
   const listed = categories ?? [];
-  const preselected = plan.category.category;
-  const all =
-    preselected && !listed.some((category) => category.category_id === preselected.category_id)
-      ? [preselected, ...listed]
-      : listed;
+  const plannedCategories = [plan.category.category, plan.category.starter_suggestion?.category ?? null].filter(
+    (category): category is PartCategory => category !== null,
+  );
+  const missingFromListing = plannedCategories.filter(
+    (planned, index) =>
+      !listed.some((category) => category.category_id === planned.category_id) &&
+      plannedCategories.findIndex((other) => other.category_id === planned.category_id) === index,
+  );
+  const all = [...missingFromListing, ...listed];
   return all.map((category) => ({
     value: String(category.category_id),
     label: category.structural ? `${category.pathstring} (structural)` : category.pathstring,
@@ -370,12 +378,19 @@ function CategoryPicker({
   actions: ReceivePlanActions;
   afterPick: () => void;
 }) {
-  const categoryId = chosenCategoryId(form, plan);
+  const suggestion = starterCategorySuggestionAwaitingConfirmation(form, plan);
+  const categoryId = chosenCategoryId(form, plan) ?? suggestion?.category_id ?? null;
   const isTheEarlierChoice = chosenCategoryIsTheEarlierChoice(form, plan);
   const remembered = plan.category.remembered_choice;
   const digikeyCategory = plan.category.digikey_category;
+  const supplierName = useSupplierName();
   return (
-    <Stack gap={2} data-category-picker='true' data-category-is-earlier-choice={isTheEarlierChoice ? 'true' : 'false'}>
+    <Stack
+      gap={2}
+      data-category-picker='true'
+      data-category-is-earlier-choice={isTheEarlierChoice ? 'true' : 'false'}
+      data-category-is-starter-suggestion={suggestion ? 'true' : 'false'}
+    >
       <Group gap='xs' align='end'>
         <Select
           label='InvenTree category for the new part'
@@ -401,15 +416,36 @@ function CategoryPicker({
             your earlier choice
           </Badge>
         )}
+        {suggestion && (
+          <Badge color='teal' variant='light' mb={6} data-category-starter-suggestion-badge='true'>
+            suggested by starter categories
+          </Badge>
+        )}
+        {suggestion && (
+          <Button
+            size='xs'
+            mb={4}
+            disabled={disabled}
+            onClick={() => {
+              actions.changeForm({ pickedCategoryId: suggestion.category_id });
+              afterPick();
+            }}
+            data-category-confirm-suggestion='true'
+          >
+            Use it
+          </Button>
+        )}
       </Group>
       <Text size='xs' c='dimmed'>
-        {digikeyCategory ? `DigiKey category: ${digikeyCategory.name}. ` : ''}
+        {digikeyCategory ? `${supplierName} category: ${digikeyCategory.name}. ` : ''}
         {isTheEarlierChoice
           ? `Picked earlier${remembered?.chosen_by_username ? ` by ${remembered.chosen_by_username}` : ''}${
               remembered?.chosen_at ? ` on ${remembered.chosen_at.slice(0, 10)}` : ''
             }; change it if this part belongs elsewhere.`
-          : digikeyCategory
-            ? 'Your pick is remembered for this DigiKey category when the bag is received.'
+          : suggestion
+            ? `The starter leaf ${plan.category.starter_suggestion?.starter_leaf_path} lists this ${supplierName} category; press Use it or pick another. Your pick is remembered when the bag is received.`
+            : digikeyCategory
+              ? `Your pick is remembered for this ${supplierName} category when the bag is received.`
             : ''}
       </Text>
     </Stack>
@@ -692,12 +728,12 @@ export function ReceivePlanPanel({
   );
 }
 
-const CREATED_RECORD_TITLES: [keyof NonNullable<ReceiveResponse['created']>, string][] = [
-  ['manufacturer', 'Manufacturer'],
-  ['part', 'Part'],
-  ['manufacturer_part', 'Manufacturer part'],
+const CREATED_RECORD_NAMES_IN_A_SENTENCE: [keyof NonNullable<ReceiveResponse['created']>, string][] = [
+  ['manufacturer', 'manufacturer'],
+  ['part', 'part'],
+  ['manufacturer_part', 'manufacturer part'],
   ['supplier_part', 'DigiKey supplier part'],
-  ['digikey_supplier', 'Supplier company'],
+  ['digikey_supplier', 'supplier company'],
 ];
 
 function createdRecordName(record: any): string {
@@ -724,24 +760,27 @@ export function ReceivedLinks({ stockItemUrl, partUrl }: { stockItemUrl: string 
 
 /** What the receive created; everything not listed already existed and was reused. */
 export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
-  const created = CREATED_RECORD_TITLES.filter(([key]) => response.created?.[key]);
+  const supplierName = useSupplierName();
+  const created = CREATED_RECORD_NAMES_IN_A_SENTENCE.filter(([key]) => response.created?.[key]);
+  const parametersLine = receivedParametersLine(response, supplierName);
+  const leftOutLine = leftOutEmptyParametersLine(response, supplierName);
   return (
     <Alert color='green' variant='light' title='Received' data-received-details='true'>
       <Stack gap={2}>
         <Text size='sm'>{response.message}</Text>
         {created.length === 0 && <Text size='sm'>Only the stock item was created; everything else was reused.</Text>}
-        {receivedParametersLine(response) && (
+        {parametersLine && (
           <Text
             size='sm'
             data-received-parameters-filled={(response.parameters_filled ?? []).length}
             data-received-parameters-skipped={(response.parameters_skipped ?? []).length}
           >
-            {receivedParametersLine(response)}
+            {parametersLine}
           </Text>
         )}
-        {leftOutEmptyParametersLine(response) && (
+        {leftOutLine && (
           <Text size='xs' c='dimmed' data-received-parameters-left-out-empty={(response.parameters_left_out_empty ?? []).length}>
-            {leftOutEmptyParametersLine(response)}
+            {leftOutLine}
           </Text>
         )}
         {receivedDetailLines(response).map((line) =>
@@ -755,11 +794,11 @@ export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
             </Text>
           ),
         )}
-        {created.map(([key, title]) => {
+        {created.map(([key, recordName]) => {
           const record: any = response.created![key];
           return (
             <Text key={key} size='sm' data-created-record={key}>
-              Created {title.toLowerCase()}:{' '}
+              Created {inSupplierWording(recordName, supplierName)}:{' '}
               <NewTabLink url={record?.web_url}>{createdRecordName(record)}</NewTabLink>
             </Text>
           );

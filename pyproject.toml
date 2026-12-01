@@ -30,7 +30,7 @@ BinGoblin = "bingoblin.plugin:BinGoblinPlugin"
 include = ["bingoblin*"]
 
 [tool.setuptools.package-data]
-bingoblin = ["static/**/*"]
+bingoblin = ["static/**/*", "starter_categories/*.json"]
 
 [tool.setuptools.dynamic]
 version = { attr = "bingoblin.PLUGIN_VERSION" }

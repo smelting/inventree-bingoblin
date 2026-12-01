@@ -62,6 +62,23 @@ SITE_MOUSER_PART_NUMBER_ONLY = '595-TCAN332DR'
 
 SITE_LCSC = '{pbn:PICK0000000001,on:SO00000000001,pc:C17168,pm:0402WGF0000TCE,qty:10000,mc:,cc:1,pdi:10000001}'
 
+# Real LCSC labels scanned on the bench (Windows Chrome, the usual scanner profile): pc, pm and qty as printed, every
+# on, pbn and pdi replaced by a dummy. Bags 2 and 4 share an order and pick batch, as bags 6 and 7 do.
+SITE_LCSC_BAGS = (
+    '{pbn:PICK0000000011,on:GB0000000011,pc:C25105,pm:0402WGF330JTCE,qty:10000,mc:,cc:1,pdi:100000011,hp:0,wc:ZH}',
+    '{pbn:PICK0000000012,on:SO00000000012,pc:C17168,pm:0402WGF0000TCE,qty:10000,mc:,cc:1,pdi:100000012}',
+    '{pbn:PICK0000000013,on:SO0000000013,pc:C1592,pm:CL10A105KO8NNNC,qty:1000,mc:,cc:1,pdi:100000013}',
+    '{pbn:PICK0000000012,on:SO00000000012,pc:C15195,pm:CL05B103KB5NNNC,qty:2000,mc:,cc:1,pdi:100000014}',
+    '{pbn:PICK0000000015,on:SO0000000015,pc:C307331,pm:CL05B104KB54PNC,qty:1500,mc:,cc:1,pdi:100000015}',
+    '{pbn:PICK0000000016,on:GB0000000016,pc:C307342,pm:CL05C220JB51PNC,qty:500,mc:,cc:1,pdi:100000016,hp:null,wc:ZH}',
+    '{pbn:PICK0000000016,on:GB0000000016,pc:C307339,pm:CL05B473KB5VPNC,qty:1000,mc:,cc:1,pdi:100000017,hp:12,wc:ZH}',
+    '{pbn:PICK0000000016,on:GB0000000017,pc:C17819,pm:0805W8F7502T5E,qty:1000,mc:,cc:1,pdi:100000018,hp:11,wc:ZH}',
+)
+
+# The two one-dimensional barcodes on an LCSC reel that had no QR code (shapes as seen, values dummies).
+LCSC_REEL_X_CODE = 'X10000001'
+LCSC_REEL_AL_CODE = 'AL100001'
+
 SITE_ROHM_ESR10_FIELDS = (
     'P846-ESR10EZPF1R20CT-ND',
     '1PESR10EZPF1R20',
@@ -201,6 +218,38 @@ SITE_DIGIKEY_SAMSUNG_CL21C102_FIELDS = digikey_picked_label_fields(
 )
 """Modelled on three picked labels whose 9D is a six-digit YYMMDD; order, invoice and pick numbers are dummies."""
 
+OBSOLETE_CUT_TAPE_TPS72325DBVT_FIELDS = tuple(
+    'Q1' if each == 'Q100' else each
+    for each in digikey_picked_label_fields('296-15799-1-ND', 'TPS72325DBVT', '2320', 'LOT0000001', 'MY', '1000014')
+)
+"""A picked label of one TPS72325DBVT in cut tape (296-15799-1-ND) with no manufacturer, as bought before DigiKey made
+it obsolete and kept only the tape-and-reel 296-15799-2-ND; lot, order, invoice and pick numbers are dummies."""
+
+TI_PLUS_SUFFIX_DATE_CODE_TCAN332DR_FIELDS = tuple(
+    'Q10' if each == 'Q100' else each
+    for each in digikey_picked_label_fields('296-43711-1-ND', 'TCAN332DR', '2325+5', 'LOT0000003', 'MX', '10000009')
+)
+"""Modelled on a picked TI label whose 9D date code is YYWW followed by +5, once refused as garbled; lot, order,
+invoice and pick numbers are dummies."""
+
+PANJIT_UNDERSCORE_SKU_WITHOUT_DATE_AND_LOT_FIELDS = (
+    'P3757-P4SMAJ70A_R1_00001CT-ND',
+    '1PP4SMAJ70A_R1_00001',
+    '30P3757-P4SMAJ70A_R1_00001CT-ND',
+    'K',
+    '1K10000001',
+    '10K200000002',
+    '11K1',
+    '4LCN',
+    'Q5',
+    '11ZPICK',
+    '12Z10000010',
+    '13Z999999',
+    '20Z' + '0' * 60,
+)
+"""Modelled on a picked Panjit label whose DigiKey part number has underscores like its MPN, and which carries no 9D
+date code and no 1T lot; once refused as garbled. Order, invoice and pick numbers are dummies."""
+
 
 def as_backtick_separated(fields: tuple[str, ...]) -> str:
     return '[)>06`' + '`'.join(fields)
@@ -208,3 +257,6 @@ def as_backtick_separated(fields: tuple[str, ...]) -> str:
 
 def as_group_separated(fields: tuple[str, ...]) -> str:
     return '[)>' + RS + '06' + GS + GS.join(fields) + RS + EOT
+
+
+OBSOLETE_CUT_TAPE_TPS72325DBVT = as_backtick_separated(OBSOLETE_CUT_TAPE_TPS72325DBVT_FIELDS)

@@ -8,9 +8,16 @@ e2e/wiki_screenshot_digikey_responses/. The browser never reaches DigiKey's phot
 are answered with a drawing of a chip capacitor. Order numbers 1K10000001 and 10K200000002 and the 12Z values are
 dummies; the user is the throwaway test admin. Everything arranged or written is deleted again afterwards.
 
-One scene follows the next, as on a shop floor: receive the capacitor bag (plan, then received card), a garbled scan,
-a stock check of the same bag, a part check after its parameters were aged by hand, a part check of a bag whose part
-does not exist, then the page's other tabs and the plugin's settings in InvenTree's admin center.
+test_take_label_digikey_conflict_screenshots takes the label-versus-DigiKey scenes on their own page (select it
+with -k label_digikey_conflict). In the main test one scene follows the next, as on a shop floor: receive the
+capacitor bag (plan, then received card), a garbled scan, a stock check of the same bag, a part check after its parameters were aged by hand, a part check of a bag whose part
+does not exist, an LCSC bag (received, then a label whose MPN LCSC does not confirm), then the page's other tabs and
+the plugin's settings in InvenTree's admin center. The Starter categories tab has its own scene on a database without
+the capacitor catalog: a hand-made non-structural Capacitors and a Resistance template in kohm, then the tree created
+at the top level; what it created is deleted again.
+
+LCSC is the recorded fake too (e2e/fake_lcsc_api.py, answering the recorded C17168); its photo host is answered in the
+browser with a drawing of a chip resistor. The LCSC label's sales order and pick batch are the dummies of SITE_LCSC.
 """
 
 import dataclasses
@@ -71,7 +78,20 @@ GARBLED_SCAN = barcode_payloads.SITE_DIGIKEY_RNCP_180R_TRUNCATED_SHIFTED_TAIL
 PART_NOT_IN_INVENTREE_SCAN = barcode_payloads.SITE_DIGIKEY_RMCF_33R0
 PART_NOT_IN_INVENTREE_MANUFACTURER_NAME = 'Stackpole Electronics Inc'
 PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER = 'RMCF0805FT33R0'
+OBSOLETE_CUT_TAPE_SCAN = barcode_payloads.OBSOLETE_CUT_TAPE_TPS72325DBVT
+OBSOLETE_CUT_TAPE_MANUFACTURER_NAME = 'Texas Instruments'
+OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER = 'TPS72325DBVT'
 
+LCSC_SCAN = barcode_payloads.SITE_LCSC
+LCSC_MANUFACTURER_PART_NUMBER = '0402WGF0000TCE'
+LCSC_MANUFACTURER_NAME = 'UNI-ROYAL'
+LCSC_SCAN_WITH_ANOTHER_MPN = LCSC_SCAN.replace(f'pm:{LCSC_MANUFACTURER_PART_NUMBER}', 'pm:0402WGF1000TCE')
+LCSC_SUPPLIER_NAME = 'LCSC'
+LCSC_SUPPLIER_SETTING_KEY = 'LCSC_SUPPLIER_COMPANY'
+RESISTOR_CATEGORY_NAME = 'Chip resistors'
+RESISTOR_TEMPLATE_UNITS_BY_NAME = {'Resistance': 'ohm', 'Power': 'W'}
+RESISTOR_CATEGORY_TEMPLATE_NAMES = ('Resistance', 'Power', 'Voltage Rating', 'Tolerance')
+LCSC_PHOTO_HOST_ROUTE = '**://assets.lcsc.com/**'
 DIGIKEY_SUPPLIER_NAME = 'DigiKey'
 DIGIKEY_SUPPLIER_SETTING_KEY = 'DIGIKEY_SUPPLIER_COMPANY'
 TOP_CATEGORY_NAME = 'Capacitors'
@@ -107,6 +127,7 @@ class WikiCatalog:
 
     rest_api: object
     category: dict
+    resistor_category: dict
     location: dict
     templates_by_name: dict[str, dict]
 
@@ -160,11 +181,11 @@ def tidy_inventree_page(page) -> None:
     page.mouse.move(VIEWPORT['width'] - 5, VIEWPORT['height'] - 5)
 
 
-def chip_capacitor_photo_jpeg() -> bytes:
-    """A plain drawing of an 0805 chip capacitor, standing in for DigiKey's product photo in the browser."""
+def chip_photo_jpeg(body_colour: tuple[int, int, int]) -> bytes:
+    """A plain drawing of an 0805 chip of body_colour, standing in for a supplier's product photo in the browser."""
     photo = Image.new('RGB', (300, 300), (255, 255, 255))
     drawing = ImageDraw.Draw(photo)
-    drawing.rounded_rectangle((60, 105, 240, 195), radius=8, fill=(196, 160, 112))
+    drawing.rounded_rectangle((60, 105, 240, 195), radius=8, fill=body_colour)
     drawing.rounded_rectangle((52, 100, 100, 200), radius=6, fill=(200, 200, 205), outline=(150, 150, 158), width=2)
     drawing.rounded_rectangle((200, 100, 248, 200), radius=6, fill=(200, 200, 205), outline=(150, 150, 158), width=2)
     encoded = io.BytesIO()
@@ -172,23 +193,41 @@ def chip_capacitor_photo_jpeg() -> bytes:
     return encoded.getvalue()
 
 
-def answer_digikey_photos_with_a_drawing(context) -> None:
-    photo = chip_capacitor_photo_jpeg()
+def answer_supplier_photos_with_drawings(context) -> None:
+    """DigiKey's photos are a chip capacitor, LCSC's a chip resistor."""
+    capacitor_photo = chip_photo_jpeg((196, 160, 112))
+    resistor_photo = chip_photo_jpeg((40, 40, 44))
     context.route(
-        DIGIKEY_PHOTO_HOST_ROUTE, lambda route: route.fulfill(status=200, body=photo, content_type='image/jpeg')
+        DIGIKEY_PHOTO_HOST_ROUTE, lambda route: route.fulfill(status=200, body=capacitor_photo, content_type='image/jpeg')
+    )
+    context.route(
+        LCSC_PHOTO_HOST_ROUTE, lambda route: route.fulfill(status=200, body=resistor_photo, content_type='image/jpeg')
     )
 
 
 def delete_everything_the_scenes_may_have_written(rest_api) -> None:
-    for manufacturer_part_number in (CAPACITOR_MANUFACTURER_PART_NUMBER, PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER):
+    for manufacturer_part_number in (
+        CAPACITOR_MANUFACTURER_PART_NUMBER,
+        PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER,
+        LCSC_MANUFACTURER_PART_NUMBER,
+        OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER,
+    ):
         rest_api.delete_parts_with_manufacturer_part_number(manufacturer_part_number)
-    rest_api.delete_companies_named(CAPACITOR_MANUFACTURER_NAME, PART_NOT_IN_INVENTREE_MANUFACTURER_NAME, DIGIKEY_SUPPLIER_NAME)
-    rest_api.delete_part_categories_named(TOP_CATEGORY_NAME, CATEGORY_NAME)
+    rest_api.delete_companies_named(
+        CAPACITOR_MANUFACTURER_NAME,
+        PART_NOT_IN_INVENTREE_MANUFACTURER_NAME,
+        DIGIKEY_SUPPLIER_NAME,
+        LCSC_MANUFACTURER_NAME,
+        LCSC_SUPPLIER_NAME,
+        OBSOLETE_CUT_TAPE_MANUFACTURER_NAME,
+    )
+    rest_api.delete_part_categories_named(TOP_CATEGORY_NAME, CATEGORY_NAME, RESISTOR_CATEGORY_NAME)
     rest_api.delete_stock_locations_named(LOCATION_NAME)
     rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, '')
+    rest_api.set_plugin_setting(LCSC_SUPPLIER_SETTING_KEY, '')
     rest_api.forget_every_remembered_category_choice()
     rest_api.forget_every_remembered_manufacturer_choice()
-    rest_api.delete_parameter_templates_named(*WIKI_TEMPLATE_UNITS_BY_NAME)
+    rest_api.delete_parameter_templates_named(*WIKI_TEMPLATE_UNITS_BY_NAME, *RESISTOR_TEMPLATE_UNITS_BY_NAME)
     rest_api.forget_every_remembered_parameter_mapping()
 
 
@@ -204,7 +243,8 @@ def screenshot_writer() -> ScreenshotWriter:
 def wiki_catalog(screenshot_writer, inventree_test_data, fake_digikey_credentials) -> WikiCatalog:
     """A DigiKey supplier, the capacitor's and the resistor's manufacturers, Capacitors / Ceramic with Capacitance,
     Voltage Rating and an ESR that a ceramic capacitor has no value for attached, the location Shelf A, and the part
-    parameter templates of the wiki's starter set for capacitors."""
+    parameter templates of the wiki's starter set for capacitors; for the LCSC bag, Chip resistors with Resistance,
+    Power, Voltage Rating and Tolerance attached, and no LCSC supplier (the receive creates it)."""
     rest_api = inventree_test_data
     delete_everything_the_scenes_may_have_written(rest_api)
     digikey_supplier = rest_api.create(
@@ -214,6 +254,7 @@ def wiki_catalog(screenshot_writer, inventree_test_data, fake_digikey_credential
     rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, str(digikey_supplier['pk']))
     rest_api.create_company(CAPACITOR_MANUFACTURER_NAME)
     rest_api.create_company(PART_NOT_IN_INVENTREE_MANUFACTURER_NAME)
+    rest_api.create_company(OBSOLETE_CUT_TAPE_MANUFACTURER_NAME)
     top_category = rest_api.create('/api/part/category/', {'name': TOP_CATEGORY_NAME, 'description': 'Capacitors'})
     category = rest_api.create(
         '/api/part/category/', {'name': CATEGORY_NAME, 'description': 'MLCC', 'parent': top_category['pk']}
@@ -226,9 +267,22 @@ def wiki_catalog(screenshot_writer, inventree_test_data, fake_digikey_credential
             '/api/part/category/parameters/',
             {'category': category['pk'], 'template': templates_by_name[template_name]['pk'], 'default_value': ''},
         )
+    templates_by_name |= {
+        name: rest_api.create_part_parameter_template(name, units=units)
+        for name, units in RESISTOR_TEMPLATE_UNITS_BY_NAME.items()
+    }
+    resistor_category = rest_api.create(
+        '/api/part/category/', {'name': RESISTOR_CATEGORY_NAME, 'description': 'Thick film chip resistors'}
+    )
+    for template_name in RESISTOR_CATEGORY_TEMPLATE_NAMES:
+        rest_api.create(
+            '/api/part/category/parameters/',
+            {'category': resistor_category['pk'], 'template': templates_by_name[template_name]['pk'], 'default_value': ''},
+        )
     catalog = WikiCatalog(
         rest_api=rest_api,
         category=category,
+        resistor_category=resistor_category,
         location=rest_api.create('/api/stock/location/', {'name': LOCATION_NAME, 'description': 'Small parts drawers'}),
         templates_by_name=templates_by_name,
     )
@@ -241,7 +295,7 @@ def wiki_page(wiki_catalog, browser, inventree_server_url, logged_in_storage_sta
     context = browser.new_context(
         storage_state=logged_in_storage_state, viewport=VIEWPORT, device_scale_factor=DEVICE_SCALE_FACTOR
     )
-    answer_digikey_photos_with_a_drawing(context)
+    answer_supplier_photos_with_drawings(context)
     driver = ReceivePageDriver.open(context.new_page(), inventree_server_url)
     yield driver
     context.close()
@@ -393,6 +447,26 @@ def part_not_found_scene(receive_page, screenshot_writer) -> None:
     save_card_down_to(receive_page, screenshot_writer, 5, '[data-check-blocked-reason]', 'part-check-part-not-found')
 
 
+def lcsc_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
+    """The LCSC bag verified by LCSC, its receive plan and received card, then a label whose MPN LCSC contradicts."""
+    choose_scan_mode(receive_page, 'Receive', 'receive')
+    scan(receive_page, LCSC_SCAN)
+    card = receive_page.wait_for_outcome(6, 'choose_manufacturer')
+    save_card_down_to(receive_page, screenshot_writer, 6, 'button[data-new-manufacturer]', 'lcsc-verified-choose-manufacturer')
+    card.locator('button[data-new-manufacturer]').click()
+    receive_page.wait_for_outcome(6, 'new_part')
+    pick_category(receive_page, 6, catalog.resistor_category)
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 6, 'button[data-receive-submit]', 'lcsc-receive-plan')
+    press_receive(receive_page, 6)
+    wait_for_receive_answer(receive_page, 6, 'received')
+    save_card_down_to(receive_page, screenshot_writer, 6, '[data-received-details]', 'lcsc-received-card')
+    receive_page.scan_input.click()
+    scan(receive_page, LCSC_SCAN_WITH_ANOTHER_MPN)
+    receive_page.wait_for_outcome(7, 'identity_conflict')
+    save_whole_card(receive_page, screenshot_writer, 7, 'lcsc-identity-conflict')
+
+
 def tab_scenes(receive_page, screenshot_writer) -> None:
     page = receive_page.page
     receive_page.open_tab('Parameter mapping', tab_focuses_an_input=False)
@@ -422,6 +496,86 @@ def plugin_settings_scene(receive_page, screenshot_writer) -> None:
     screenshot_writer.save(settings_section, 'plugin-settings')
 
 
+STARTER_EXISTING_FAMILY_NAME = 'Capacitors'
+STARTER_CONFLICTING_TEMPLATE = ('Resistance', 'kohm')
+STARTER_CREATE_TIMEOUT_MS = 60_000
+
+
+@pytest.fixture
+def starter_categories_page(screenshot_writer, inventree_test_data, browser, inventree_server_url, logged_in_storage_state):
+    """A hand-made top-level Capacitors that is not structural and a Resistance template in kohm; afterwards every
+    template and top-level category that was not there before is deleted, categories with their children."""
+    rest_api = inventree_test_data
+    delete_everything_the_scenes_may_have_written(rest_api)
+    template_ids_before = {each['pk'] for each in rest_api.request('GET', '/api/parameter/template/')}
+    top_level_category_ids_before = {
+        each['pk'] for each in rest_api.request('GET', '/api/part/category/', params={'top_level': True})
+    }
+    rest_api.create('/api/part/category/', {'name': STARTER_EXISTING_FAMILY_NAME, 'description': 'Capacitors'})
+    rest_api.create_part_parameter_template(*STARTER_CONFLICTING_TEMPLATE)
+    context = browser.new_context(
+        storage_state=logged_in_storage_state, viewport=VIEWPORT, device_scale_factor=DEVICE_SCALE_FACTOR
+    )
+    driver = ReceivePageDriver.open(context.new_page(), inventree_server_url)
+    yield driver
+    context.close()
+    for category in rest_api.request('GET', '/api/part/category/', params={'top_level': True}):
+        if category['pk'] not in top_level_category_ids_before:
+            rest_api.delete_object(f'/api/part/category/{category["pk"]}/')
+    for template in rest_api.request('GET', '/api/parameter/template/'):
+        if template['pk'] not in template_ids_before:
+            rest_api.delete_object(f'/api/parameter/template/{template["pk"]}/')
+
+
+def starter_categories_scenes(receive_page, screenshot_writer) -> None:
+    page = receive_page.page
+    receive_page.open_tab('Starter categories', tab_focuses_an_input=False)
+    page.locator('[data-starter-family="Resistors"]').wait_for()
+    page.locator('[data-starter-leaf-expand="Resistors/SMD"]').click()
+    page.locator('[data-starter-leaf-templates="Resistors/SMD"]').wait_for()
+    save_viewport_from_the_top(page, screenshot_writer, 'starter-categories-tab')
+
+    page.locator('[data-starter-make-structural]').first.check()
+    page.locator('[data-starter-create]').click()
+    confirm = page.locator('[data-starter-confirm]')
+    confirm.wait_for()
+    tidy_inventree_page(page)
+    screenshot_writer.save(confirm, 'starter-categories-confirm')
+
+    confirm.locator('[data-starter-confirm-create]').click()
+    result = page.locator('[data-starter-result="applied"]')
+    result.wait_for(timeout=STARTER_CREATE_TIMEOUT_MS)
+    page.wait_for_function(
+        '() => document.querySelector(\'[data-starter-leaf="Resistors/Through-Hole"] [data-starter-status]\')'
+        '.dataset.starterStatus === "conflict"'
+    )
+    save_viewport_down_to(page, page.locator('[data-starter-family]').nth(1), screenshot_writer, 'starter-categories-result')
+
+
+def test_take_starter_categories_screenshots(starter_categories_page, screenshot_writer):
+    starter_categories_scenes(starter_categories_page, screenshot_writer)
+
+
+def label_digikey_conflict_scenes(receive_page, screenshot_writer) -> None:
+    """The obsolete cut-tape bag: the blocked card with nothing chosen, then the plan once the label's number is
+    chosen. Nothing is received."""
+    choose_scan_mode(receive_page, 'Receive', 'receive')
+    scan(receive_page, OBSOLETE_CUT_TAPE_SCAN)
+    card = receive_page.wait_for_outcome(1, 'identity_conflict')
+    save_card_down_to(
+        receive_page, screenshot_writer, 1, 'button[data-conflict-resolution-submit]', 'label-digikey-conflict-blocked'
+    )
+    card.locator('input[data-conflict-choice="label"]').check()
+    card.locator('button[data-conflict-resolution-submit]').click()
+    receive_page.wait_for_outcome(1, 'new_part')
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 1, 'button[data-receive-submit]', 'label-digikey-conflict-resolved')
+
+
+def test_take_label_digikey_conflict_screenshots(wiki_catalog, wiki_page, screenshot_writer):
+    label_digikey_conflict_scenes(wiki_page, screenshot_writer)
+
+
 def test_take_wiki_screenshots(wiki_catalog, wiki_page, screenshot_writer, stock_history_tab_shown):
     stock_item_id = receive_scenes(wiki_page, wiki_catalog, screenshot_writer)
     garbled_scan_scene(wiki_page, screenshot_writer)
@@ -429,5 +583,6 @@ def test_take_wiki_screenshots(wiki_catalog, wiki_page, screenshot_writer, stock
     stock_history_scene(wiki_page, screenshot_writer, stock_item_id)
     part_check_scenes(wiki_page, wiki_catalog, screenshot_writer)
     part_not_found_scene(wiki_page, screenshot_writer)
+    lcsc_scenes(wiki_page, wiki_catalog, screenshot_writer)
     tab_scenes(wiki_page, screenshot_writer)
     plugin_settings_scene(wiki_page, screenshot_writer)

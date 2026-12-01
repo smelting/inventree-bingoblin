@@ -1,13 +1,22 @@
 /**
- * One scan's DigiKey identification: the outcome (final, a question, or blocking), the verified DigiKey identity,
- * the manufacturer as InvenTree knows it, and every notice the server sent. A question's answer is handed to
+ * One scan's identification by its supplier (DigiKey or LCSC, named on the card by SupplierNameContext): the outcome
+ * (final, a question, or blocking), the verified supplier identity, the manufacturer as InvenTree knows it, and every notice the server sent. A question's answer is handed to
  * onAnswer, which re-sends the scan with all answers so far; nothing is ever preselected. A final outcome with a
  * receive plan shows the receive panel the page passes in.
  */
-import { Alert, Anchor, Badge, Button, Group, Image, Stack, Table, Text, TextInput } from '@mantine/core';
+import { Alert, Anchor, Badge, Button, Checkbox, Group, Image, Radio, Stack, Table, Text, TextInput } from '@mantine/core';
 import React, { useState } from 'react';
 
+import {
+  chosenValueOfRow,
+  type ConflictRowPick,
+  conflictResolutionsToSend,
+  pickWithChoice,
+  typedManufacturerPartNumberProblem,
+  valueToConfirmOnTheBag,
+} from './conflictResolutionForm.ts';
 import type {
+  ConflictResolutionChoice,
   DigiKeyCandidate,
   DigiKeyProduct,
   IdentifyAnswers,
@@ -23,6 +32,7 @@ import {
   identifyMessageInMode,
   presentationOfOutcomeInMode,
 } from './identifyOutcomePresentation.ts';
+import { SupplierNameContext, supplierNameOfLabel, useSupplierName } from './supplierWording.ts';
 
 export const MANUFACTURER_OPTIONS_SHOWN_BEFORE_FILTERING = 8;
 export const MANUFACTURER_OPTIONS_SHOWN_WHEN_FILTERED = 20;
@@ -31,6 +41,7 @@ const ANSWER_NAME_DESCRIPTIONS: Record<string, string> = {
   typed_manufacturer_part_number: 'The MPN you typed',
   narrow_by_manufacturer_name: 'The manufacturer name you narrowed by',
   digikey_candidate_key: 'The DigiKey product you picked',
+  identity_conflict_resolutions: "Your choice for a difference between the label and its supplier's lookup",
   manufacturer_choice: 'The manufacturer you picked',
   manufacturer_part_choice: 'The InvenTree part you picked',
   digikey_variant_product_number: 'The DigiKey variant you picked',
@@ -39,7 +50,10 @@ const ANSWER_NAME_DESCRIPTIONS: Record<string, string> = {
 export type IdentifyResultActions = {
   answer: (newAnswer: IdentifyAnswers) => void;
   retry: () => void;
-  forgetRememberedManufacturer: (digikeyManufacturerId: number) => void;
+  /** Forgets the remembered choice for that supplier's manufacturer id (ids are per supplier). */
+  forgetRememberedManufacturer: (digikeyManufacturerId: number, supplierName: string) => void;
+  /** Puts the label's supplier and SKU into the manual entry (quantity kept), for a scan that cannot go on as is. */
+  enterManually?: () => void;
 };
 
 function InvenTreeLink({ webUrl, children }: { webUrl: string | null; children: React.ReactNode }) {
@@ -77,6 +91,7 @@ function digikeyPartNumbersText(product: DigiKeyProduct): string {
 }
 
 function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
+  const supplierName = useSupplierName();
   const digikey = response.digikey;
   if (!digikey) return null;
   const product = digikey.product;
@@ -84,7 +99,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
     <Stack gap={4} data-digikey-identity={digikey.verified ? 'verified' : 'unverified'}>
       <Group gap='xs'>
         <Badge color={digikey.verified ? 'green' : 'gray'} variant='light'>
-          {digikey.verified ? 'Verified by DigiKey' : 'Not verified'}
+          {digikey.verified ? `Verified by ${supplierName}` : 'Not verified'}
         </Badge>
         {digikey.explanation !== response.message && (
           <Text size='sm' c='dimmed'>
@@ -97,7 +112,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
           <Table.Tbody>
             <Table.Tr>
               <Table.Td w={220}>
-                <Text c='dimmed'>DigiKey manufacturer</Text>
+                <Text c='dimmed'>{supplierName} manufacturer</Text>
               </Table.Td>
               <Table.Td>
                 <Text fw={500}>{product.manufacturer_name}</Text>
@@ -123,7 +138,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
             )}
             <Table.Tr>
               <Table.Td>
-                <Text c='dimmed'>DigiKey part numbers</Text>
+                <Text c='dimmed'>{supplierName} part numbers</Text>
               </Table.Td>
               <Table.Td>
                 <Text>{digikeyPartNumbersText(product)}</Text>
@@ -132,7 +147,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
             {product.category_path && product.category_path.length > 0 && (
               <Table.Tr data-digikey-category-path='true'>
                 <Table.Td>
-                  <Text c='dimmed'>DigiKey category</Text>
+                  <Text c='dimmed'>{supplierName} category</Text>
                 </Table.Td>
                 <Table.Td>
                   <Text>{product.category_path.map((category) => category.name).join(' › ')}</Text>
@@ -155,7 +170,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
       {product?.photo_url && (
         <Image
           src={product.photo_url}
-          alt={`DigiKey photo of ${product.manufacturer_part_number}`}
+          alt={`${supplierName} photo of ${product.manufacturer_part_number}`}
           referrerPolicy='no-referrer'
           h={72}
           w='auto'
@@ -165,7 +180,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
       )}
       {product && (
         <Group gap='md'>
-          <ExternalLink url={product.product_url}>DigiKey page</ExternalLink>
+          <ExternalLink url={product.product_url}>{supplierName} page</ExternalLink>
           <ExternalLink url={product.datasheet_url}>Datasheet</ExternalLink>
         </Group>
       )}
@@ -173,41 +188,279 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
   );
 }
 
-function IdentityConflictTable({ conflicts }: { conflicts: IdentityConflict[] }) {
+/** The card's name for a conflict row; the part number row names the label's supplier (DigiKey or LCSC). */
+function conflictFieldName(conflict: IdentityConflict, supplierName: string): string {
+  if (conflict.field === 'digikey_part_number') return `${supplierName} part number`;
+  if (conflict.field === 'manufacturer_part_number') return 'Manufacturer part number (MPN)';
+  return conflict.kind;
+}
+
+function skuChoiceExplanation(supplierName: string): string {
   return (
-    <Table withTableBorder data-identity-conflicts='true'>
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>What differs</Table.Th>
-          <Table.Th>On the label</Table.Th>
-          <Table.Th>DigiKey says</Table.Th>
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {conflicts.map((conflict) => (
-          <Table.Tr key={`${conflict.kind}:${conflict.label_value}`}>
-            <Table.Td>{conflict.message}</Table.Td>
-            <Table.Td>
-              <Text fw={600}>{conflict.label_value}</Text>
-            </Table.Td>
-            <Table.Td>
-              <Text fw={600}>{conflict.digikey_values.join(', ')}</Text>
-            </Table.Td>
-          </Table.Tr>
+    `The label's number makes or reuses a ${supplierName} supplier part with that number and ${supplierName}'s ` +
+    `product data; ${supplierName}'s number uses the supplier part ${supplierName} lists.`
+  );
+}
+
+function radioValueOfPick(pick: ConflictRowPick | undefined): string | null {
+  if (!pick) return null;
+  if (pick.choice === 'digikey') return `digikey:${pick.value}`;
+  return pick.choice;
+}
+
+function ConflictResolutionRow({
+  conflict,
+  pick,
+  typedText,
+  onPick,
+  onTypedTextChange,
+  onBagCheckedChange,
+}: {
+  conflict: IdentityConflict;
+  pick: ConflictRowPick | undefined;
+  typedText: string;
+  onPick: (choice: ConflictResolutionChoice, value: string) => void;
+  onTypedTextChange: (typedText: string) => void;
+  onBagCheckedChange: (bagChecked: boolean) => void;
+}) {
+  const supplierName = useSupplierName();
+  const fieldName = conflictFieldName(conflict, supplierName);
+  const typedProblem = pick?.choice === 'typed' ? typedManufacturerPartNumberProblem(typedText) : null;
+  const valueToConfirm = valueToConfirmOnTheBag(conflict, pick);
+  return (
+    <Stack
+      gap='xs'
+      p='sm'
+      style={{
+        border: `1px solid var(--mantine-color-${conflict.is_serious ? 'red' : 'default'}-${conflict.is_serious ? '6' : 'border'})`,
+        borderRadius: 4,
+      }}
+      data-conflict-row={conflict.kind}
+      data-conflict-row-complete={chosenValueOfRow(conflict, pick) === null ? 'false' : 'true'}
+    >
+      <Group gap='xs'>
+        <Text fw={700}>{fieldName}</Text>
+        {conflict.is_serious && (
+          <Badge color='red' variant='filled' size='sm'>
+            may be a different component
+          </Badge>
+        )}
+        {conflict.packaging_variant && (
+          <Badge color='blue' variant='light' size='sm'>
+            other packaging
+          </Badge>
+        )}
+      </Group>
+      <Text size='sm' c={conflict.is_serious ? 'red' : undefined} fw={conflict.is_serious ? 600 : undefined}>
+        {conflict.message}
+      </Text>
+      {conflict.packaging_variant && (
+        <Text size='sm' data-packaging-variant='true'>
+          {conflict.packaging_variant.explanation} Usually the label's number is right: it is what was bought.
+        </Text>
+      )}
+      {conflict.field === 'digikey_part_number' && (
+        <Text size='xs' c='dimmed'>
+          {skuChoiceExplanation(supplierName)}
+        </Text>
+      )}
+      <Radio.Group
+        value={radioValueOfPick(pick)}
+        onChange={(radioValue) => {
+          if (radioValue === 'label') onPick('label', conflict.label_value);
+          else if (radioValue === 'typed') onPick('typed', typedText);
+          else onPick('digikey', radioValue.slice('digikey:'.length));
+        }}
+      >
+        <Stack gap={6}>
+          <Radio
+            value='label'
+            label={
+              <>
+                Use the label's value <Text span fw={700}>{conflict.label_value}</Text>
+              </>
+            }
+            data-conflict-choice='label'
+          />
+          {conflict.digikey_values.map((digikeyValue) => (
+            <Radio
+              key={digikeyValue}
+              value={`digikey:${digikeyValue}`}
+              label={
+                <>
+                  Use {supplierName}'s value <Text span fw={700}>{digikeyValue}</Text>
+                </>
+              }
+              data-conflict-choice={`digikey:${digikeyValue}`}
+            />
+          ))}
+          {conflict.allows_typed_value && (
+            <Radio value='typed' label='Type the correct value' data-conflict-choice='typed' />
+          )}
+        </Stack>
+      </Radio.Group>
+      {pick?.choice === 'typed' && (
+        <TextInput
+          label='The manufacturer part number printed on the bag'
+          value={typedText}
+          onChange={(event) => onTypedTextChange(event.currentTarget.value)}
+          error={typedText.trim() !== '' ? typedProblem : null}
+          autoComplete='off'
+          spellCheck={false}
+          data-conflict-typed-value={conflict.kind}
+        />
+      )}
+      {conflict.needs_bag_check_confirmation && (
+        <Checkbox
+          checked={!!pick?.bagChecked}
+          disabled={valueToConfirm === null}
+          onChange={(event) => onBagCheckedChange(event.currentTarget.checked)}
+          label={`I checked the bag and the part is ${valueToConfirm ?? '…'}`}
+          data-conflict-bag-checked={conflict.kind}
+        />
+      )}
+    </Stack>
+  );
+}
+
+function initialPicksFromResolutions(conflicts: readonly IdentityConflict[]): Record<string, ConflictRowPick> {
+  const picks: Record<string, ConflictRowPick> = {};
+  for (const conflict of conflicts) {
+    if (conflict.resolution) {
+      picks[conflict.kind] = {
+        choice: conflict.resolution.choice,
+        value: conflict.resolution.chosen_value,
+        bagChecked: conflict.resolution.bag_checked,
+      };
+    }
+  }
+  return picks;
+}
+
+/**
+ * One row per label-versus-supplier conflict (DigiKey or LCSC), nothing preselected (unless the user is changing
+ * choices already made);
+ * "Use these choices" sends every row together and stays disabled until each row is complete.
+ */
+function ConflictResolutionPanel({
+  response,
+  actions,
+  onCancel,
+}: {
+  response: IdentifyResponse;
+  actions: IdentifyResultActions;
+  onCancel?: () => void;
+}) {
+  const conflicts = response.identity_conflicts;
+  const [picks, setPicks] = useState<Record<string, ConflictRowPick>>(() => initialPicksFromResolutions(conflicts));
+  const [typedTexts, setTypedTexts] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      conflicts.filter((each) => each.resolution?.choice === 'typed').map((each) => [each.kind, each.resolution!.chosen_value]),
+    ),
+  );
+  const resolutions = conflictResolutionsToSend(conflicts, picks);
+  const labelSku = response.label.supplier_sku;
+  const updatePick = (kind: string, update: (previous: ConflictRowPick | undefined) => ConflictRowPick) =>
+    setPicks((previous) => ({ ...previous, [kind]: update(previous[kind]) }));
+  return (
+    <Stack gap='sm' data-conflict-resolution-panel='true'>
+      <Text size='sm' fw={600}>
+        Choose for each difference which value is right. Nothing is received until every row has a choice.
+      </Text>
+      {conflicts.map((conflict) => (
+        <ConflictResolutionRow
+          key={conflict.kind}
+          conflict={conflict}
+          pick={picks[conflict.kind]}
+          typedText={typedTexts[conflict.kind] ?? ''}
+          onPick={(choice, value) => updatePick(conflict.kind, (previous) => pickWithChoice(previous, choice, value))}
+          onTypedTextChange={(typedText) => {
+            setTypedTexts((previous) => ({ ...previous, [conflict.kind]: typedText }));
+            updatePick(conflict.kind, (previous) => pickWithChoice(previous, 'typed', typedText));
+          }}
+          onBagCheckedChange={(bagChecked) =>
+            updatePick(conflict.kind, (previous) => ({ ...previous!, bagChecked }))
+          }
+        />
+      ))}
+      <Group gap='sm'>
+        <Button
+          disabled={resolutions === null}
+          onClick={() => resolutions && actions.answer({ identity_conflict_resolutions: resolutions })}
+          data-conflict-resolution-submit='true'
+        >
+          Use these choices
+        </Button>
+        {onCancel && (
+          <Button variant='subtle' onClick={onCancel}>
+            Keep the earlier choices
+          </Button>
+        )}
+        {actions.enterManually && labelSku && (
+          <Button variant='subtle' onClick={actions.enterManually} data-enter-manually='true'>
+            Enter this part manually instead
+          </Button>
+        )}
+      </Group>
+      {resolutions === null && (
+        <Text size='xs' c='dimmed'>
+          Choose a value for every row{conflicts.some((each) => each.needs_bag_check_confirmation) ? ' and confirm the bag check' : ''}.
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+function choiceSourceName(choice: ConflictResolutionChoice, supplierName: string): string {
+  if (choice === 'digikey') return `${supplierName}'s`;
+  if (choice === 'label') return "the label's";
+  return 'typed';
+}
+
+/** Once every conflict is resolved: what was chosen for each row, and a way to choose again. */
+function ResolvedConflictsSummary({ response, actions }: { response: IdentifyResponse; actions: IdentifyResultActions }) {
+  const [choosingAgain, setChoosingAgain] = useState(false);
+  const supplierName = useSupplierName();
+  const resolved = response.identity_conflicts.filter((each) => each.resolution);
+  if (!resolved.length) return null;
+  if (choosingAgain) {
+    return <ConflictResolutionPanel response={response} actions={actions} onCancel={() => setChoosingAgain(false)} />;
+  }
+  return (
+    <Alert color='orange' variant='light' title={`The label and ${supplierName} disagreed: your choices`} data-resolved-conflicts='true'>
+      <Stack gap={4}>
+        {resolved.map((conflict) => (
+          <Text key={conflict.kind} size='sm' data-resolved-conflict={conflict.kind}>
+            {conflictFieldName(conflict, supplierName)}: {choiceSourceName(conflict.resolution!.choice, supplierName)}{' '}
+            <Text span fw={700}>
+              {conflict.resolution!.chosen_value}
+            </Text>{' '}
+            (label {conflict.label_value}, {supplierName} {conflict.digikey_values.join(', ') || 'none'})
+            {conflict.resolution!.bag_checked ? ', bag checked' : ''}
+          </Text>
         ))}
-      </Table.Tbody>
-    </Table>
+        <Text size='xs' c='dimmed'>
+          The choices are recorded with what is written.
+        </Text>
+        <Group>
+          <Button size='compact-xs' variant='subtle' onClick={() => setChoosingAgain(true)}>
+            Choose again
+          </Button>
+        </Group>
+      </Stack>
+    </Alert>
   );
 }
 
 function InvenTreeConflictTable({ conflicts }: { conflicts: InvenTreeConflict[] }) {
+  const supplierName = useSupplierName();
   return (
     <Table withTableBorder data-inventree-conflicts='true'>
       <Table.Thead>
         <Table.Tr>
           <Table.Th>InvenTree supplier part</Table.Th>
           <Table.Th>InvenTree has</Table.Th>
-          <Table.Th>DigiKey says</Table.Th>
+          <Table.Th>{supplierName} says</Table.Th>
         </Table.Tr>
       </Table.Thead>
       <Table.Tbody>
@@ -258,16 +511,19 @@ function DigiKeyErrorDetails({ response }: { response: IdentifyResponse }) {
 }
 
 function UnclearDigiKeySuppliers({ suppliers }: { suppliers: InvenTreeCompany[] }) {
+  const supplierName = useSupplierName();
   if (!suppliers.length) return null;
   return (
     <Stack gap={2}>
-      <Text size='sm'>InvenTree suppliers that look like DigiKey:</Text>
+      <Text size='sm'>InvenTree suppliers that look like {supplierName}:</Text>
       {suppliers.map((supplier) => (
         <Text key={supplier.company_id} size='sm'>
           <InvenTreeLink webUrl={supplier.web_url}>{supplier.name}</InvenTreeLink>
         </Text>
       ))}
-      <Text size='sm'>An admin sets "DigiKey supplier company" in Admin Center &gt; Plugins &gt; Scan &amp; Import.</Text>
+      <Text size='sm'>
+        An admin sets "{supplierName} supplier company" in Admin Center &gt; Plugins &gt; BinGoblin.
+      </Text>
     </Stack>
   );
 }
@@ -446,7 +702,8 @@ function ManufacturerOptionButton({ option, actions }: { option: ManufacturerOpt
 
 function ManufacturerPicker({ response, actions }: { response: IdentifyResponse; actions: IdentifyResultActions }) {
   const manufacturer = response.manufacturer!;
-  const digikeyManufacturerName = response.digikey?.product?.manufacturer_name ?? 'this DigiKey manufacturer';
+  const supplierName = useSupplierName();
+  const digikeyManufacturerName = response.digikey?.product?.manufacturer_name ?? `this ${supplierName} manufacturer`;
   const [filterText, setFilterText] = useState('');
   const similarOptions = manufacturer.options.filter((option) => option.is_similar);
   const otherOptions = manufacturer.options.filter((option) => !option.is_similar);
@@ -505,7 +762,7 @@ function ManufacturerPicker({ response, actions }: { response: IdentifyResponse;
       )}
       <Text size='xs' c='dimmed' data-remembered-choice-note='true'>
         {manufacturer.new_manufacturer_allowed
-          ? `Picking an existing manufacturer is remembered for DigiKey's "${digikeyManufacturerName}", so later scans use it without asking; you can forget it in the Remembered manufacturers tab. A new manufacturer is created when the bag is received, and remembered then.`
+          ? `Picking an existing manufacturer is remembered for ${supplierName}'s "${digikeyManufacturerName}", so later scans use it without asking; you can forget it in the Remembered manufacturers tab. A new manufacturer is created when the bag is received, and remembered then.`
           : 'Several InvenTree manufacturers have exactly this name, so you pick every time and nothing is remembered.'}
       </Text>
     </Stack>
@@ -613,6 +870,7 @@ function ManufacturerResolutionLine({
   response: IdentifyResponse;
   actions: IdentifyResultActions;
 }) {
+  const supplierName = useSupplierName();
   const manufacturer = response.manufacturer;
   if (!manufacturer || manufacturer.resolution === 'unresolved') return null;
   if (manufacturer.resolution === 'new_manufacturer') {
@@ -648,7 +906,7 @@ function ManufacturerResolutionLine({
             matched by your earlier choice
           </Badge>
           <Text size='xs' c='dimmed'>
-            DigiKey's "{remembered.digikey_manufacturer_name}"
+            {supplierName}'s "{remembered.digikey_manufacturer_name}"
             {remembered.chosen_by_username ? `, picked by ${remembered.chosen_by_username}` : ''}
             {remembered.chosen_at ? ` on ${remembered.chosen_at.slice(0, 10)}` : ''}
           </Text>
@@ -656,7 +914,7 @@ function ManufacturerResolutionLine({
             size='compact-xs'
             variant='subtle'
             color='red'
-            onClick={() => actions.forgetRememberedManufacturer(remembered.digikey_manufacturer_id)}
+            onClick={() => actions.forgetRememberedManufacturer(remembered.digikey_manufacturer_id, supplierName)}
             data-forget-remembered-manufacturer={remembered.digikey_manufacturer_id}
           >
             Forget this choice
@@ -685,8 +943,8 @@ function RejectedChoicesAlert({ response }: { response: IdentifyResponse }) {
   return (
     <Alert color='orange' variant='light' title='An earlier answer no longer fits' data-rejected-choices='true'>
       <Stack gap={2}>
-        {response.rejected_choices.map((rejected) => (
-          <Text key={rejected.choice} size='sm'>
+        {response.rejected_choices.map((rejected, index) => (
+          <Text key={`${rejected.choice}:${index}`} size='sm'>
             {ANSWER_NAME_DESCRIPTIONS[rejected.choice] ?? rejected.choice} ({rejected.sent_value}) was not used:{' '}
             {rejected.message}
           </Text>
@@ -721,7 +979,7 @@ export function IdentifyResultView({
   if (!response) {
     return (
       <Stack gap='xs' data-identify-outcome={lookupInProgress ? 'looking_up' : 'request_failed'}>
-        {lookupInProgress && <Text c='dimmed'>Looking up on DigiKey…</Text>}
+        {lookupInProgress && <Text c='dimmed'>Looking up…</Text>}
         {requestErrorMessage && (
           <Alert color='red' title='The lookup request failed'>
             <Stack gap='xs'>
@@ -737,9 +995,11 @@ export function IdentifyResultView({
       </Stack>
     );
   }
-  const presentation = presentationOfOutcomeInMode(response.outcome, scanMode);
+  const supplierName = supplierNameOfLabel(response.label);
+  const presentation = presentationOfOutcomeInMode(response.outcome, scanMode, supplierName);
   const rateLimitText = digikeyRequestsLeftText(response.rate_limit);
   return (
+    <SupplierNameContext.Provider value={supplierName}>
     <Stack gap='sm' data-identify-outcome={response.outcome} data-identify-busy={lookupInProgress ? 'true' : 'false'}>
       {receiveNotice}
       <RejectedChoicesAlert response={response} />
@@ -753,9 +1013,6 @@ export function IdentifyResultView({
             {identifyMessageInMode(response, scanMode)}
           </Text>
           <FinalOutcomeDetails response={response} />
-          {response.outcome === 'identity_conflict' && (
-            <IdentityConflictTable conflicts={response.identity_conflicts} />
-          )}
           {response.outcome === 'inventree_conflict' && (
             <InvenTreeConflictTable conflicts={response.inventree_conflicts} />
           )}
@@ -763,7 +1020,7 @@ export function IdentifyResultView({
           {response.outcome === 'digikey_supplier_company_unclear' && (
             <UnclearDigiKeySuppliers suppliers={response.inventree?.unclear_digikey_suppliers ?? []} />
           )}
-          {presentation.kind === 'blocking' && !presentation.retryOffered && (
+          {presentation.kind === 'blocking' && !presentation.retryOffered && response.outcome !== 'identity_conflict' && (
             <Text size='sm' fw={600}>
               This scan cannot be received. Fix the cause and rescan the label.
             </Text>
@@ -782,6 +1039,16 @@ export function IdentifyResultView({
           {requestErrorMessage}
         </Alert>
       )}
+      {response.outcome === 'identity_conflict' && (
+        <div style={lookupInProgress ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
+          <ConflictResolutionPanel
+            key={response.identity_conflicts.map((each) => `${each.kind}:${each.label_value}`).join('|')}
+            response={response}
+            actions={actions}
+          />
+        </div>
+      )}
+      {response.outcome !== 'identity_conflict' && <ResolvedConflictsSummary response={response} actions={actions} />}
       {checkPanel}
       {!checkPanel && presentation.kind === 'final' && receivePanel}
       {!checkPanel && presentation.kind === 'question' && (
@@ -799,5 +1066,6 @@ export function IdentifyResultView({
         </Text>
       )}
     </Stack>
+    </SupplierNameContext.Provider>
   );
 }

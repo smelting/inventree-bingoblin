@@ -11,6 +11,7 @@ import type {
   InvenTreeManufacturerPart,
   InvenTreePart,
   InvenTreeSupplierPart,
+  RecordedConflictResolution,
 } from './identifyEndpoint.ts';
 import type { ReceivePlanParameter, StockItem } from './receiveEndpoint.ts';
 
@@ -98,6 +99,8 @@ export type StockCount = {
   quantity_after: number | null;
   checked_at: string | null;
   checked_by_username: string | null;
+  /** The label-versus-DigiKey overrides the count was made with. */
+  identity_conflict_resolutions?: RecordedConflictResolution[];
 };
 
 export type ParameterChanged = {
@@ -130,6 +133,8 @@ export type CheckResponse = {
   parameters_not_changed?: ParameterNotChanged[];
   photo_action?: 'add' | 'replace' | null;
   photo_attached?: boolean;
+  /** part_checked: the label-versus-DigiKey overrides the check was made with. */
+  identity_conflict_resolutions?: RecordedConflictResolution[];
 };
 
 export function checkEndpointOfMode(mode: CheckMode): string {

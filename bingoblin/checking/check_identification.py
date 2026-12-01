@@ -2,7 +2,8 @@
 
 Checks never create anything, so they need an existing part, decided for certain or not at all:
 1. The DigiKey supplier part: exactly one DigiKey supplier part whose SKU is the label's DigiKey part number (trimmed,
-   exact) and that is linked to a manufacturer part names the part (identified_by "digikey_supplier_part"). Matching
+   exact; DigiKey's listed number instead when the user resolved a label-versus-DigiKey conflict that way) and that is
+   linked to a manufacturer part names the part (identified_by "digikey_supplier_part"). Matching
    has already refused a supplier part whose manufacturer part has another MPN (inventree_conflict), so this needs no
    manufacturer question: it also settles choose_manufacturer and choose_existing_part.
 2. Otherwise MPN + manufacturer: the identify outcome add_stock_to_existing_part names the part
@@ -14,6 +15,8 @@ Several DigiKey supplier parts with the label's number do not name a part; rule 
 the manufacturer or part question first, as for Receive.
 Every other outcome (DigiKey errors, conflicts, open questions) returns None: there is no check plan yet and the card
 shows the identify outcome as it does for Receive.
+An LCSC bag is checked the same way with LCSC's supplier part; identified_by keeps the value "digikey_supplier_part",
+which means the label's supplier's part.
 """
 
 from dataclasses import dataclass
@@ -65,8 +68,14 @@ def _not_checkable(reason: str, *, offer_receive: bool = False) -> CheckedPartId
     return CheckedPartIdentification(None, None, None, not_checkable_reason=reason, offer_receive=offer_receive)
 
 
+def digikey_part_number_naming_the_part(result: IdentifyResult) -> str:
+    """The label's DigiKey part number, or DigiKey's listed one when the user resolved a conflict in DigiKey's favour."""
+    resolution = result.lookup.digikey_part_number_resolution if result.lookup is not None else None
+    return resolution.chosen_value if resolution is not None else _trimmed(result.label.supplier_sku)
+
+
 def digikey_supplier_parts_with_label_number(result: IdentifyResult) -> tuple[SupplierPartRecord, ...]:
-    label_number = _trimmed(result.label.supplier_sku)
+    label_number = digikey_part_number_naming_the_part(result)
     if not label_number or result.match is None:
         return ()
     return tuple(each for each in result.match.digikey_supplier_parts if _trimmed(each.sku) == label_number)
@@ -85,7 +94,7 @@ def checked_part_identification(result: IdentifyResult) -> CheckedPartIdentifica
         chosen = match.chosen_part
         if chosen is not None and chosen.part.part_id != supplier_part.part.part_id:
             return _not_checkable(
-                f'DigiKey supplier part "{supplier_part.sku}" belongs to InvenTree part '
+                f'{result.label.supplier.value} supplier part "{supplier_part.sku}" belongs to InvenTree part '
                 f'"{supplier_part.part.full_name}", not to the part picked ("{chosen.part.full_name}"), so it is '
                 'unclear which part this bag is. Correct the supplier part in InvenTree, then scan again.'
             )
@@ -97,7 +106,7 @@ def checked_part_identification(result: IdentifyResult) -> CheckedPartIdentifica
         return CheckedPartIdentification(match.chosen_part, PartIdentifiedBy.MANUFACTURER_PART_NUMBER, None)
     if result.outcome is IdentifyOutcome.NEW_PART:
         return _not_checkable(
-            f'InvenTree has no part for {result.lookup.verified_product.manufacturer_product_number} yet, so there '
+            f'InvenTree has no part for {result.lookup.manufacturer_part_number_for_inventree} yet, so there '
             'is nothing to check. Switch this card to Receive to add it.',
             offer_receive=True,
         )

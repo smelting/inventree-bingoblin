@@ -66,6 +66,7 @@ from ..receiving.receive_writer import (
     ReceivedRecords,
     created_record_ids_of,
     recorded_part_parameters_of,
+    recorded_identity_conflict_resolutions_of,
     write_received_bag,
 )
 from ..receiving.remembered_categories import RememberedCategoryChoices
@@ -161,7 +162,12 @@ def received_message(records: ReceivedRecords) -> str:
             ('part', records.created_part),
             ('manufacturer part', records.created_manufacturer_part),
             ('supplier part', records.created_supplier_part),
-            ('DigiKey supplier company', records.created_digikey_supplier),
+            (
+                f'{records.created_digikey_supplier.name} supplier company'
+                if records.created_digikey_supplier is not None
+                else '',
+                records.created_digikey_supplier,
+            ),
         )
         if created is not None
     ]
@@ -204,6 +210,7 @@ def records_written_by(stock_item) -> ReceivedRecords:
         parameters_filled=recorded_parameters.filled,
         parameters_skipped=recorded_parameters.skipped,
         parameters_left_out_empty=recorded_parameters.left_out_empty,
+        identity_conflict_resolutions=recorded_identity_conflict_resolutions_of(stock_item),
     )
 
 
@@ -220,6 +227,7 @@ def received_response(records: ReceivedRecords, identify_json: dict | None, noti
             'parameters_filled': records.parameters_filled,
             'parameters_skipped': records.parameters_skipped,
             'parameters_left_out_empty': records.parameters_left_out_empty,
+            'identity_conflict_resolutions': records.identity_conflict_resolutions,
         }
     )
 
@@ -245,7 +253,10 @@ class ReceiveView(APIView):
             return replayed
 
         looked_up = look_up_label_for_identify(
-            identify_request, self.plugin.digikey_credentials(), self.plugin.digikey_client_provider()
+            identify_request,
+            self.plugin.digikey_credentials(),
+            self.plugin.digikey_client_provider(),
+            self.plugin.lcsc_client(),
         )
         if isinstance(looked_up, IdentifyResult):
             identify_json = identify_response_json_with_receive_plan(looked_up, None)
@@ -260,7 +271,7 @@ class ReceiveView(APIView):
                 if replayed is not None:
                     return replayed
                 now_iso8601 = timezone.now().isoformat()
-                catalog = inventree_catalog_for(self.plugin)
+                catalog = inventree_catalog_for(self.plugin, label.supplier)
                 result = match_verified_lookup_to_inventree(identify_request, looked_up, catalog, now_iso8601)
                 plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
                 identify_json = identify_response_json_with_receive_plan(result, plan)
@@ -273,8 +284,8 @@ class ReceiveView(APIView):
                     user=request.user,
                     plugin=self.plugin,
                     catalog=catalog,
-                    remembered_categories=RememberedCategoryChoices(self.plugin.SLUG),
-                    remembered_parameter_mappings=RememberedParameterMappings(self.plugin.SLUG),
+                    remembered_categories=RememberedCategoryChoices(self.plugin.SLUG, label.supplier),
+                    remembered_parameter_mappings=RememberedParameterMappings(self.plugin.SLUG, label.supplier),
                     now_iso8601=now_iso8601,
                     receive_id=receive_id,
                 )
@@ -364,7 +375,8 @@ class ReceiveView(APIView):
         if plan.variant_choice_needed:
             raise _ReceiveRefused(
                 'variant_choice_needed',
-                'Pick which DigiKey part number (packaging) this bag is: the label\'s own number is unknown to DigiKey.',
+                f'Pick which {result.label.supplier.value} part number (packaging) this bag is: the label\'s own '
+                f'number is unknown to {result.label.supplier.value}.',
             )
 
         part_category = None

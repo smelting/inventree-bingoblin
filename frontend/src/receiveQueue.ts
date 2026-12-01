@@ -219,3 +219,13 @@ export function attemptsWithReceiveRequestFailed(
       : null,
   );
 }
+
+/**
+ * A new card entered by hand in place of a scan that could not go on: its receive form starts with the quantity read
+ * from that scan's label, still editable. A missing or unusable quantity leaves the form untouched.
+ */
+export function attemptWithQuantityCarriedOver(attempt: ScanAttempt, labelQuantity: number | null): ScanAttempt {
+  if (labelQuantity === null || !Number.isSafeInteger(labelQuantity) || labelQuantity <= 0) return attempt;
+  const receive = receiveOfAttempt(attempt);
+  return { ...attempt, receive: { ...receive, form: { ...receive.form, quantityText: String(labelQuantity) } } };
+}

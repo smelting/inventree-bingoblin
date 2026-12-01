@@ -26,10 +26,13 @@ from ..receiving.remembered_parameter_mappings import RememberedParameterMapping
 from ..scanner.garbled_scan_detection import MANUFACTURER_PART_NUMBER_RULE, ScanAudit
 from ..scanner.identify import decode_scanned_barcode, label_from_manually_entered_sku
 from ..scanner.scanned_label import ScannedLabel, Supplier, UnrecognizedBarcodeError
+from ..suppliers.digikey_api.conflict_resolution import ConflictResolutionChoice, RequestedConflictResolution
 from .scan_views import ScanRequestSerializer
+from .supplier_query import listing_of_every_supplier, supplier_of_request_or_error_response
 
 
 MAXIMUM_PARAMETER_TEMPLATE_CHOICES = 200
+MAXIMUM_CONFLICT_RESOLUTIONS = 10
 
 
 class ManufacturerChoiceSerializer(serializers.Serializer):
@@ -50,6 +53,29 @@ class ParameterTemplateChoiceSerializer(serializers.Serializer):
     parameter_template_id = serializers.IntegerField(min_value=1, allow_null=True)
 
 
+class ConflictResolutionSerializer(serializers.Serializer):
+    """One row of the blocked card: the conflict kind it resolves, the choice, the chosen value and, for an MPN, the
+    "I checked the bag" confirmation. Only the shape is checked here; the rules run against the server's own lookup
+    (suppliers/digikey_api/conflict_resolution.py). A typed value must pass the typed MPN character rule."""
+
+    conflict_kind = serializers.CharField(max_length=100)
+    choice = serializers.ChoiceField(choices=[each.value for each in ConflictResolutionChoice])
+    value = serializers.CharField(max_length=100, allow_blank=True)
+    bag_checked = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attributes):
+        value = attributes['value'].strip()
+        if (
+            attributes['choice'] == ConflictResolutionChoice.TYPED.value
+            and value
+            and ScanAudit().checked_value(MANUFACTURER_PART_NUMBER_RULE, value) is None
+        ):
+            raise serializers.ValidationError(
+                {'value': f'"{value}" contains characters a manufacturer part number cannot have; type it again.'}
+            )
+        return {**attributes, 'value': value}
+
+
 class IdentifyRequestSerializer(ScanRequestSerializer):
     typed_manufacturer_part_number = serializers.CharField(required=False, allow_blank=True, max_length=100)
     digikey_candidate_key = serializers.CharField(required=False, allow_blank=True, max_length=2000)
@@ -63,6 +89,9 @@ class IdentifyRequestSerializer(ScanRequestSerializer):
         many=True, required=False, allow_null=True, max_length=MAXIMUM_PARAMETER_TEMPLATE_CHOICES
     )
     check_mode = serializers.ChoiceField(choices=[each.value for each in CheckMode], required=False, allow_null=True)
+    identity_conflict_resolutions = ConflictResolutionSerializer(
+        many=True, required=False, allow_null=True, max_length=MAXIMUM_CONFLICT_RESOLUTIONS
+    )
 
     def validate_typed_manufacturer_part_number(self, value):
         typed = value.strip()
@@ -84,10 +113,7 @@ def decoded_label_or_error_response(attributes: dict) -> ScannedLabel | Response
             return decode_scanned_barcode(attributes['barcode'])
         return label_from_manually_entered_sku(Supplier(attributes['supplier']), attributes['supplier_sku'])
     except UnrecognizedBarcodeError as error:
-        return Response(
-            {'error': str(error), 'raw_barcode': attributes.get('barcode', attributes.get('supplier_sku', ''))},
-            status=400,
-        )
+        return Response(error.response_body(attributes.get('barcode', attributes.get('supplier_sku', ''))), status=400)
 
 
 def identify_request_from_attributes(attributes: dict, label: ScannedLabel, username: str) -> IdentifyRequest:
@@ -110,6 +136,15 @@ def identify_request_from_attributes(attributes: dict, label: ScannedLabel, user
             ParameterTemplateChoice(each['digikey_parameter_id'], each.get('parameter_template_id'))
             for each in attributes.get('parameter_template_choices') or ()
         ),
+        conflict_resolutions=tuple(
+            RequestedConflictResolution(
+                conflict_kind=each['conflict_kind'],
+                choice=each['choice'],
+                value=each['value'],
+                bag_checked=bool(each.get('bag_checked')),
+            )
+            for each in attributes.get('identity_conflict_resolutions') or ()
+        ),
     )
 
 
@@ -117,17 +152,20 @@ def receive_plan_for_request(result: IdentifyResult, identify_request: IdentifyR
     """The receive plan with the plugin's settings, its remembered choices and the user's part parameter rights."""
     return receive_plan_for(
         result,
-        RememberedCategoryChoices(plugin.SLUG),
+        RememberedCategoryChoices(plugin.SLUG, result.label.supplier),
         identify_request.digikey_variant_product_number,
         download_part_photos=plugin.download_part_photos_setting(),
-        remembered_parameter_mappings=RememberedParameterMappings(plugin.SLUG),
+        remembered_parameter_mappings=RememberedParameterMappings(plugin.SLUG, result.label.supplier),
         parameter_template_choices=identify_request.parameter_template_choices,
         may_write_part_parameters=check_user_role(user, 'part', 'change'),
     )
 
 
-def inventree_catalog_for(plugin) -> DjangoInventreeCatalog:
-    return DjangoInventreeCatalog(RememberedManufacturerChoices(plugin.SLUG), plugin.digikey_supplier_company_setting())
+def inventree_catalog_for(plugin, supplier: Supplier) -> DjangoInventreeCatalog:
+    """The catalog of the label's supplier: its supplier company and its remembered manufacturer choices."""
+    return DjangoInventreeCatalog(
+        RememberedManufacturerChoices(plugin.SLUG, supplier), plugin.supplier_company_setting(supplier)
+    )
 
 
 class IdentifyLabelView(APIView):
@@ -148,8 +186,9 @@ class IdentifyLabelView(APIView):
             identify_request,
             credentials=self.plugin.digikey_credentials(),
             client_provider=self.plugin.digikey_client_provider(),
-            catalog=inventree_catalog_for(self.plugin),
+            catalog=inventree_catalog_for(self.plugin, label.supplier),
             now_iso8601=timezone.now().isoformat(),
+            lcsc_client=self.plugin.lcsc_client(),
         )
         plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
         identify_json = identify_response_json_with_receive_plan(result, plan)
@@ -172,34 +211,39 @@ def remembered_choice_listing_json(choice, catalog: DjangoInventreeCatalog) -> d
 
 
 class RememberedManufacturerChoiceListView(APIView):
-    """GET: every remembered choice with its company (null when deleted) and whether it would still be applied."""
+    """GET: every remembered choice of every supplier, with its supplier, its company (null when deleted) and whether
+    it would still be applied."""
 
     permission_classes = [permissions.IsAuthenticated]
     plugin = None
 
     def get(self, request, *args, **kwargs):
-        remembered_choices = RememberedManufacturerChoices(self.plugin.SLUG)
-        catalog = DjangoInventreeCatalog(remembered_choices, None)
-        return Response(
-            {
-                'remembered_manufacturer_choices': [
-                    remembered_choice_listing_json(each, catalog) for each in remembered_choices.all_choices()
-                ]
-            }
-        )
+        def listing_of(supplier: Supplier) -> list[dict]:
+            remembered_choices = RememberedManufacturerChoices(self.plugin.SLUG, supplier)
+            catalog = DjangoInventreeCatalog(remembered_choices, None)
+            return [remembered_choice_listing_json(each, catalog) for each in remembered_choices.all_choices()]
+
+        return Response({'remembered_manufacturer_choices': listing_of_every_supplier(listing_of)})
 
 
 class RememberedManufacturerChoiceDetailView(APIView):
-    """DELETE: forget the choice for one DigiKey manufacturer id; 204, or 404 when none was remembered."""
+    """DELETE: forget the choice for one manufacturer id of the ?supplier= (DigiKey without it); 204, or 404 when
+    none was remembered."""
 
     permission_classes = [permissions.IsAuthenticated]
     plugin = None
 
     def delete(self, request, digikey_manufacturer_id: int, *args, **kwargs):
-        if RememberedManufacturerChoices(self.plugin.SLUG).forget(digikey_manufacturer_id):
+        supplier = supplier_of_request_or_error_response(request)
+        if isinstance(supplier, Response):
+            return supplier
+        if RememberedManufacturerChoices(self.plugin.SLUG, supplier).forget(digikey_manufacturer_id):
             return Response(status=204)
         return Response(
-            {'error': f'No manufacturer choice is remembered for DigiKey manufacturer id {digikey_manufacturer_id}.'},
+            {
+                'error': f'No manufacturer choice is remembered for {supplier.value} manufacturer id '
+                f'{digikey_manufacturer_id}.'
+            },
             status=404,
         )
 

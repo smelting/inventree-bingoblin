@@ -7,9 +7,9 @@ All endpoints sit under `/plugin/bingoblin/`, need a signed-in InvenTree user (a
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/plugin/bingoblin/scan/` | Decode only, no DigiKey call. |
-| POST | `/plugin/bingoblin/identify/` | Decode, look the part up at DigiKey, and match it to InvenTree. |
-| GET | `/plugin/bingoblin/remembered-manufacturers/` | List remembered manufacturer choices. |
-| DELETE | `/plugin/bingoblin/remembered-manufacturers/<digikey_manufacturer_id>/` | Forget one remembered choice. |
+| POST | `/plugin/bingoblin/identify/` | Decode, look the part up at its supplier (DigiKey or LCSC), and match it to InvenTree. |
+| GET | `/plugin/bingoblin/remembered-manufacturers/` | List remembered manufacturer choices of every supplier. |
+| DELETE | `/plugin/bingoblin/remembered-manufacturers/<digikey_manufacturer_id>/[?supplier=LCSC]` | Forget one remembered choice. |
 | POST | `/plugin/bingoblin/stock-check/`, `/plugin/bingoblin/part-check/` | Check mode writes; see [check.md](check.md). |
 
 ## How the page uses `/identify/`
@@ -37,6 +37,7 @@ The server never trusts the page. It decodes the scan itself, so the page cannot
 | `typed_manufacturer_part_number` | no | The MPN the user typed after `digikey_not_found`. It is used only when DigiKey does not know the label's part number, or the label has none. If the label also has an MPN, the two must match exactly, or the result is `identity_conflict`. Characters an MPN cannot contain give a 400. |
 | `digikey_candidate_key` | no | `candidates[].candidate_key` from `choose_digikey_candidate`. It is valid only if the fresh lookup offers the same candidate. |
 | `narrow_by_manufacturer_name` | no | Narrows `too_many_matches`. It keeps exact matches whose DigiKey manufacturer name contains this text (case-insensitive), and applies only when there are more than 5 exact matches. |
+| `identity_conflict_resolutions` | no | Answers `identity_conflict`: a list (at most 10) with one `{"conflict_kind", "choice", "value", "bag_checked"}` per `identity_conflicts[]` entry. See [Resolving `identity_conflict`](#resolving-identity_conflict). A typed value with characters an MPN cannot contain gives a 400. |
 | `manufacturer_choice` | no | Answers `choose_manufacturer`: either `{"company_id": <id from manufacturer.options>}` or `{"new_manufacturer": true}` (only when `manufacturer.new_manufacturer_allowed`). Sending both, or neither, gives a 400. |
 | `manufacturer_part_choice` | no | Answers `choose_existing_part`: a `manufacturer_part_id` from `inventree.matched_parts`. |
 | `check_mode` | no | `"stock_check"` or `"part_check"`: also answer `check_plan`, what a check of this bag would do. See [check.md](check.md), section 1. Null or absent: `check_plan` is null. |
@@ -49,7 +50,7 @@ Blank strings and `null` mean "not sent".
 | Status | When |
 |---|---|
 | 200 | Every outcome below, including every DigiKey failure. The plugin never answers 500 for a DigiKey problem. |
-| 400 | A malformed request (`{"field": ["message"]}`, DRF style), or input that is not a supported label: `{"error": "<operator text>", "raw_barcode": "<what was sent>"}`, the same as `/scan/`. |
+| 400 | A malformed request (`{"field": ["message"]}`, DRF style), or input that is not a supported label: `{"error": "<operator text>", "raw_barcode": "<what was sent>"}`, the same as `/scan/`. A short one-dimensional code (letters, digits and `-` only, at most 40 characters, such as an LCSC reel code `X10000001` or `AL100001`) is never read as a part number: the error says "This barcode is not a supplier label; type the part number (e.g. LCSC C-number) instead", and the body adds `"not_a_supplier_label": true` and `"suggested_manual_supplier"`, `"LCSC"` for an LCSC reel code (`X` and 8 digits, `AL` and 6 digits), else null. The page then offers the manual entry with that supplier preselected. A DigiKey `-ND` part number is still read as before. |
 | 401 / 403 | Not signed in. |
 
 ## Response
@@ -62,13 +63,13 @@ Every 200 response has all of these top-level keys. A section that does not appl
 | `message` | string | One operator sentence for the outcome, ready to show. |
 | `label` | object | The server's decode, the same shape as `/scan/`'s `label`. |
 | `digikey` | object or null | The DigiKey lookup. `null` when no lookup ran or it failed. |
-| `identity_conflicts` | list | Label versus DigiKey disagreements, each showing both values. |
+| `identity_conflicts` | list | Label versus DigiKey disagreements, each showing both values. After they are resolved, they stay listed, each with its `resolution`. |
 | `lifecycle_notices` | list of strings | For example `DigiKey lists Stackpole Electronics Inc RMCF0805FT33R0 as "Obsolete".`. Informational only. |
 | `manufacturer` | object or null | Which InvenTree manufacturer this is. Present once DigiKey verified the part. |
 | `inventree` | object or null | Matching InvenTree parts, supplier parts and the DigiKey supplier company. Present once DigiKey verified the part. |
 | `inventree_conflicts` | list | InvenTree supplier parts that disagree with DigiKey, each showing both sides. |
 | `notices` | list of strings | Things the user should know that do not block, for example that a label's DigiKey part number has been renamed. |
-| `rejected_choices` | list | Answers that were sent but not used: `{"choice", "sent_value", "message"}`. `choice` is one of `typed_manufacturer_part_number`, `digikey_candidate_key`, `narrow_by_manufacturer_name`, `manufacturer_choice`, `manufacturer_part_choice`, `digikey_variant_product_number`, `parameter_template_choices` (the last two are in [receive.md](receive.md); a rejected parameter pick has the DigiKey ParameterId as `sent_value`, one entry per pick). |
+| `rejected_choices` | list | Answers that were sent but not used: `{"choice", "sent_value", "message"}`. `choice` is one of `typed_manufacturer_part_number`, `digikey_candidate_key`, `identity_conflict_resolutions` (one entry per rejected row, `sent_value` like `manufacturer_part_number_differs: label "X"`), `narrow_by_manufacturer_name`, `manufacturer_choice`, `manufacturer_part_choice`, `digikey_variant_product_number`, `parameter_template_choices` (the last two are in [receive.md](receive.md); a rejected parameter pick has the DigiKey ParameterId as `sent_value`, one entry per pick). |
 | `receive_plan`, `check_plan` | object or null | What a receive would write ([receive.md](receive.md)) and, with `check_mode`, what a check would do ([check.md](check.md)). |
 | `digikey_error` | object or null | Set for the `digikey_*` failure outcomes: `error_type`, `error_text` (no credentials or tokens, ever), `http_status` (null when no HTTP answer arrived, or when the answer could not be read), `request_id`, `retry_after_seconds`. |
 | `rate_limit` | object or null | DigiKey's limit headers from the last call: `daily_limit`, `daily_remaining`, `burst_limit_per_minute`, `burst_remaining`, `retry_after_seconds`. Any of them can be null. |
@@ -81,7 +82,7 @@ The outcome decides what the page shows. Those marked **blocks** must not lead t
 |---|---|---|
 | `refused_garbled_scan` | blocks | Ask for a rescan. Nothing was looked up. |
 | `nothing_to_look_up` | blocks | The label has neither a DigiKey part number nor an MPN. Ask for a rescan, or for manual entry. |
-| `supplier_not_supported` | blocks | Mouser and LCSC labels are decoded but not looked up yet. |
+| `supplier_not_supported` | blocks | Mouser labels are decoded but not looked up yet. |
 | `credentials_not_set` | blocks | Show `message` exactly: "DigiKey API credentials are not set — add them in Admin Center > Plugins > BinGoblin". |
 | `digikey_authentication_failed` | blocks | DigiKey refused the client ID or secret. |
 | `digikey_rate_limited` | blocks | Show `message`, which includes DigiKey's wait time when it sent one. |
@@ -89,10 +90,16 @@ The outcome decides what the page shows. Those marked **blocks** must not lead t
 | `digikey_server_error` | blocks | DigiKey 5xx. Offer to retry. |
 | `digikey_request_rejected` | blocks | DigiKey rejected the request as invalid (a 4xx other than 401, 403, 404 and 429). |
 | `digikey_malformed_response` | blocks | DigiKey answered with something unreadable, so nothing was verified. |
+| `lcsc_lookups_off` | blocks | An LCSC label while the `LCSC_LOOKUPS` setting is off. Nothing was asked. |
+| `lcsc_rate_limited` | blocks | BinGoblin's own LCSC limit (30 lookups a minute), or LCSC answered 429. Offer to retry. |
+| `lcsc_unreachable` | blocks | Network error or timeout (10 s). Offer to retry. |
+| `lcsc_server_error` | blocks | LCSC answered with an HTTP error. Offer to retry. |
+| `lcsc_malformed_response` | blocks | LCSC answered with something unreadable, or for another part number, so nothing was verified. |
+| `lcsc_not_found` | blocks | LCSC has no part with this C-number. LCSC cannot be searched by MPN, so nothing else is asked. |
 | `digikey_not_found` | asks | `digikey.manual_mpn_entry_offered` is true. Ask the user to type the MPN from the bag, then send it as `typed_manufacturer_part_number`. |
 | `choose_digikey_candidate` | asks | Show `digikey.candidates` (up to 5) and send the chosen `candidate_key`. If `digikey.candidate_list_may_be_incomplete` is true, the search was cut short and the right part may be missing, so offer a rescan or manual MPN as well. |
 | `too_many_matches` | asks | `digikey.exact_match_count` is above 5. Show `digikey.exact_match_manufacturer_names` and send the user's text as `narrow_by_manufacturer_name`. |
-| `identity_conflict` | blocks | Show each `identity_conflicts[]` entry with both values. |
+| `identity_conflict` | blocks until resolved | Show each `identity_conflicts[]` entry with both values and let the user choose per row; send the choices as `identity_conflict_resolutions`. |
 | `digikey_supplier_company_unclear` | blocks | Several InvenTree suppliers look like DigiKey (listed in `inventree.unclear_digikey_suppliers`), or the configured company is no longer a supplier. An admin sets "DigiKey supplier company" in the plugin settings. |
 | `inventree_conflict` | blocks | Show each `inventree_conflicts[]` entry with both sides. An InvenTree DigiKey supplier part with this part number names another MPN or manufacturer. |
 | `choose_manufacturer` | asks | Show `manufacturer.options` (similar names first, flagged `is_similar`) and, if `manufacturer.new_manufacturer_allowed`, a "new manufacturer" choice. Send `manufacturer_choice`. Nothing is preselected. |
@@ -116,6 +123,7 @@ The outcome decides what the page shows. Those marked **blocks** must not lead t
 | `exact_match_count` | The number of DigiKey products whose MPN equals the searched MPN exactly. Null when no MPN search ran. |
 | `exact_match_manufacturer_names` | Their distinct DigiKey manufacturer names. |
 | `candidate_list_may_be_incomplete` | DigiKey had more results than it returned, so an exact match may be missing. |
+| `resolved_by_user` | True when the identity is verified only because the user resolved every label-versus-DigiKey conflict. |
 
 A product is `{manufacturer_name, digikey_manufacturer_id, manufacturer_part_number, product_description, detailed_description, datasheet_url, product_url, product_status, is_discontinued, is_end_of_life, date_last_buy_chance, digikey_product_numbers: [{digikey_product_number, package_type_name}]}`.
 
@@ -150,7 +158,34 @@ An `inventree_conflicts[]` entry is `{kind, supplier_part, inventree_manufacture
 - `supplier_part_manufacturer_differs`
 - `supplier_part_has_no_manufacturer_part`
 
-An `identity_conflicts[]` entry is `{kind, label_value, digikey_values, message}`. `kind` is `manufacturer_part_number_differs` or `sku_not_among_product_variations`.
+An `identity_conflicts[]` entry is `{kind, field, label_value, digikey_values, message, is_serious, needs_bag_check_confirmation, allows_typed_value, packaging_variant, resolution}`.
+
+- `kind` is `sku_not_among_product_variations` (`field` `digikey_part_number`) or `manufacturer_part_number_differs` (`field` `manufacturer_part_number`).
+- `is_serious` and `needs_bag_check_confirmation` are true for the MPN: the two values may be different components.
+- `allows_typed_value` is true for the MPN only.
+- `packaging_variant` is set when the label's DigiKey part number and one DigiKey lists are the same part in another packaging, else null: `{explanation, label_packaging, digikey_part_number, digikey_packaging, usual_choice: "label"}`. See the rule below.
+- `resolution` is `{choice, chosen_value, bag_checked}` once the server accepted a choice for the row, else null.
+
+### Resolving `identity_conflict`
+
+Send `identity_conflict_resolutions` with one entry per conflict, together with every earlier answer, and keep sending it with every later answer (and with the receive or check). The server checks each entry against the conflicts of its own fresh lookup:
+
+| `choice` | `value` must be | Allowed for |
+|---|---|---|
+| `label` | exactly the conflict's `label_value` | every conflict |
+| `digikey` | exactly one of the conflict's `digikey_values` | every conflict |
+| `typed` | a non-blank MPN (same character rule as `typed_manufacturer_part_number`) | `allows_typed_value` only |
+
+A row with `needs_bag_check_confirmation` also needs `"bag_checked": true` (the user ticked "I checked the bag and the part is <value>"). An entry that breaks a rule, names a conflict the lookup does not have, or repeats a row is listed in `rejected_choices`, and its row stays open. Nothing is ever chosen for the user.
+
+Only when every row is resolved does the outcome go on as for a verified label (`new_part`, `choose_manufacturer`, …), with `digikey.verified` and `digikey.resolved_by_user` true and DigiKey's product as the source of the product data:
+
+- DigiKey part number, `label`: the DigiKey supplier part gets the label's number (what was bought); its packaging comes from the label number's suffix. `digikey`: the supplier part uses the chosen DigiKey number.
+- MPN: the part and manufacturer part get the chosen MPN; description, parameters and photo come from DigiKey's product.
+
+A `notices` line says which of these applied. The choices are recorded with what is written (see [receive.md](receive.md) and [check.md](check.md)).
+
+**Packaging variant rule.** A DigiKey part number of the form `<base>-<code>-ND` with a known packaging code (`1` Cut Tape, `2` Tape & Reel, `6` Digi-Reel) is a packaging variant of a DigiKey-listed number when both have the same base and a different known code, and the label's MPN is exactly DigiKey's MPN. Example: the label's `296-15799-1-ND` (Cut Tape) against DigiKey's only listed `296-15799-2-ND` (Tape & Reel) for an obsolete TPS72325DBVT.
 
 ## Examples
 
@@ -870,18 +905,18 @@ The InvenTree DigiKey supplier part RMCF0805FT33R0CT-ND is linked to MPN RMCF080
 
 ### `identity_conflict`
 
-The label says RMCF0805FT33R0, and DigiKey says its part number is RMCF0805FT33R1:
+The label says RMCF0805FT33R0, and DigiKey says its part number is RMCF0805FT33R1. Resolving it needs `{"conflict_kind": "manufacturer_part_number_differs", "choice": "label", "value": "RMCF0805FT33R0", "bag_checked": true}` (or DigiKey's value, or a typed one):
 
 ```json
 {
   "outcome": "identity_conflict",
-  "message": "The label and DigiKey disagree; resolve the conflicts by hand.",
+  "message": "The label and DigiKey disagree; choose for each difference which value is right.",
   "label": "…",
   "digikey": {
     "verified": false,
     "looked_up_by": "digikey_part_number",
     "looked_up_value": "RMCF0805FT33R0CT-ND",
-    "explanation": "The label and DigiKey disagree; resolve the conflicts by hand.",
+    "explanation": "The label and DigiKey disagree; choose for each difference which value is right.",
     "label_sku_unknown_to_digikey": null,
     "searched_manufacturer_part_number": null,
     "searched_manufacturer_part_number_source": null,
@@ -897,16 +932,23 @@ The label says RMCF0805FT33R0, and DigiKey says its part number is RMCF0805FT33R
     "candidates": [],
     "exact_match_count": null,
     "exact_match_manufacturer_names": [],
-    "candidate_list_may_be_incomplete": false
+    "candidate_list_may_be_incomplete": false,
+    "resolved_by_user": false
   },
   "identity_conflicts": [
     {
       "kind": "manufacturer_part_number_differs",
+      "field": "manufacturer_part_number",
       "label_value": "RMCF0805FT33R0",
       "digikey_values": [
         "RMCF0805FT33R1"
       ],
-      "message": "The label says manufacturer part number \"RMCF0805FT33R0\" but DigiKey has \"RMCF0805FT33R1\" (Stackpole Electronics Inc)."
+      "message": "The label says manufacturer part number \"RMCF0805FT33R0\" but DigiKey has \"RMCF0805FT33R1\" (Stackpole Electronics Inc). These may be different components: check the bag.",
+      "is_serious": true,
+      "needs_bag_check_confirmation": true,
+      "allows_typed_value": true,
+      "packaging_variant": null,
+      "resolution": null
     }
   ],
   "lifecycle_notices": [],
@@ -925,6 +967,33 @@ The label says RMCF0805FT33R0, and DigiKey says its part number is RMCF0805FT33R
   }
 }
 ```
+
+### `identity_conflict` with a packaging variant
+
+The label of an obsolete cut-tape bag says `296-15799-1-ND`, and DigiKey lists only `296-15799-2-ND`. The usual answer is `{"conflict_kind": "sku_not_among_product_variations", "choice": "label", "value": "296-15799-1-ND", "bag_checked": false}`:
+
+```json
+{
+  "kind": "sku_not_among_product_variations",
+  "field": "digikey_part_number",
+  "label_value": "296-15799-1-ND",
+  "digikey_values": ["296-15799-2-ND"],
+  "message": "DigiKey answered the lookup of \"296-15799-1-ND\" with Texas Instruments TPS72325DBVT, whose DigiKey part numbers are 296-15799-2-ND; none is exactly \"296-15799-1-ND\".",
+  "is_serious": false,
+  "needs_bag_check_confirmation": false,
+  "allows_typed_value": false,
+  "packaging_variant": {
+    "explanation": "Same part in a different packaging (Cut Tape vs Tape & Reel). DigiKey no longer lists the label's packaging.",
+    "label_packaging": "Cut Tape",
+    "digikey_part_number": "296-15799-2-ND",
+    "digikey_packaging": "Tape & Reel",
+    "usual_choice": "label"
+  },
+  "resolution": null
+}
+```
+
+Sent with that answer, the response is `new_part` (or whatever the verified label leads to), the entry has `"resolution": {"choice": "label", "chosen_value": "296-15799-1-ND", "bag_checked": false}`, and the receive plan's supplier part has SKU `296-15799-1-ND`.
 
 ### `digikey_not_found`
 
@@ -1133,7 +1202,7 @@ The next request adds `"narrow_by_manufacturer_name": "diotec"`. That gives `cho
 ```json
 {
   "outcome": "supplier_not_supported",
-  "message": "Mouser lookups are not supported yet; only DigiKey parts are identified.",
+  "message": "Mouser lookups are not supported yet; only DigiKey and LCSC parts are identified.",
   "label": "…",
   "digikey": null,
   "identity_conflicts": [],
@@ -1228,7 +1297,22 @@ The next request adds `"narrow_by_manufacturer_name": "diotec"`. That gives `cho
 
 `digikey_unreachable`, `digikey_server_error`, `digikey_request_rejected` and `digikey_malformed_response` have the same shape. Only `digikey_error` and `message` change.
 
+## LCSC labels
+
+An LCSC label (`label.supplier` `"LCSC"`, `barcode_format` `"lcsc_qr_code"`) is looked up by its LCSC part number only, on LCSC's public product data: `GET https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=C17168`. A hand-typed C-number (`supplier: "LCSC"`, `supplier_sku`) is checked against `C` followed by digits (otherwise 400) and looked up the same way. The answer fills the same sections as DigiKey's, so the page needs no second shape:
+
+- `digikey` is LCSC's lookup. `product.digikey_product_numbers` holds the one C-number, `product.manufacturer_name` and `digikey_manufacturer_id` are LCSC's brand name and id, `category_path` comes from LCSC's catalog, `photo_url` is on `assets.lcsc.com`, `product_url` is `https://www.lcsc.com/product-detail/C17168.html`. `rate_limit` is always null.
+- The answer must be for the same C-number, and the label's `pm` must be LCSC's MPN exactly; otherwise the outcome is `identity_conflict`, resolved row by row exactly as in [Resolving `identity_conflict`](#resolving-identity_conflict): `digikey` means LCSC's value, the MPN row is serious and needs `bag_checked`, the messages and the recorded note name LCSC (`label and LCSC disagreed, chosen: …`). There is no packaging-variant rule (`packaging_variant` is always null). A label without `pm` is verified by its C-number alone.
+- `typed_manufacturer_part_number`, `digikey_candidate_key` and `narrow_by_manufacturer_name` never apply: each one sent is listed in `rejected_choices`.
+- Matching to InvenTree is the same as for DigiKey, with the LCSC supplier company: the supplier part whose SKU is the C-number first, then MPN plus manufacturer. `inventree.digikey_supplier` and `digikey_supplier_parts` name the LCSC company and its supplier parts.
+- Remembered manufacturers, categories and parameter mappings are LCSC's own (LCSC's ids are not DigiKey's).
+- A failure is one of the `lcsc_*` outcomes, with `digikey_error` filled in as for DigiKey. Every failure blocks.
+
+BinGoblin sends `User-Agent: BinGoblin/<version> (InvenTree plugin)`, waits at most 10 s, asks LCSC at most 30 times in any 60 s per server process, and keeps each answer (including "no such part") for 15 minutes.
+
 ## Remembered manufacturer choices
+
+Each supplier has its own remembered choices, because the ids are the supplier's own. The list endpoint returns every supplier's, each row starting with `supplier` (`"DigiKey"` or `"LCSC"`). `DELETE` forgets DigiKey's without a query, as before LCSC, and another supplier's with `?supplier=LCSC`; an unknown supplier is a 400. The DigiKey store keeps its metadata key; LCSC's is `remembered_manufacturer_choices_lcsc`.
 
 When the user picks an existing manufacturer (`manufacturer_choice.company_id`) for a DigiKey manufacturer that has no exact-name match, the plugin remembers the choice under DigiKey's manufacturer ID. The DigiKey name is not used as the key. The choice is stored once the scan reaches `new_part`, `add_stock_to_existing_part` or `choose_existing_part`. It is not stored when the scan ends in a conflict.
 
@@ -1247,6 +1331,7 @@ The choices are stored in the plugin's own configuration row (`PluginConfig.meta
 {
   "remembered_manufacturer_choices": [
     {
+      "supplier": "DigiKey",
       "digikey_manufacturer_id": 738,
       "digikey_manufacturer_name": "Stackpole Electronics Inc",
       "company_id": 14,
@@ -1259,7 +1344,7 @@ The choices are stored in the plugin's own configuration row (`PluginConfig.meta
 }
 ```
 
-The list is sorted by `digikey_manufacturer_id`. `company` is null when the company was deleted. `company_is_usable_manufacturer` is false when the next scan would drop the choice.
+The list has DigiKey's choices first, then LCSC's, each sorted by `digikey_manufacturer_id`. `company` is null when the company was deleted. `company_is_usable_manufacturer` is false when the next scan would drop the choice.
 
 ### `DELETE /plugin/bingoblin/remembered-manufacturers/738/`
 
@@ -1273,6 +1358,8 @@ The settings are in Admin Center > Plugins > BinGoblin.
 |---|---|
 | `DIGIKEY_CLIENT_ID`, `DIGIKEY_CLIENT_SECRET` | The DigiKey API app credentials. They are protected, so the settings API shows `***`. The plugin uses one client per server process and reuses its token. Changing either setting takes effect at the next scan. |
 | `DIGIKEY_SUPPLIER_COMPANY` | The InvenTree supplier company that is DigiKey. When it is empty, the plugin uses the only supplier whose name, ignoring case and punctuation, contains "digikey". If there are several, the result is `digikey_supplier_company_unclear`. If there are none, the supplier part check is skipped and a notice says so. |
+| `LCSC_LOOKUPS` | Bool, default true. Off: an LCSC label stops at `lcsc_lookups_off` and LCSC is never asked. |
+| `LCSC_SUPPLIER_COMPANY` | The InvenTree supplier company that is LCSC, found like DigiKey's (a supplier whose name contains "lcsc"). A receive that finds none creates "LCSC" (`https://www.lcsc.com`) and sets this setting. |
 | `DOWNLOAD_PART_PHOTOS` | Bool, default true. When a receive creates a part, the supplier's product photo becomes its image (`receive_plan.photo_will_be_added`, see receive.md, *Part image*). A receive never changes an existing part's image; a part check offers adding or replacing it (check.md). Off: neither happens. |
 
-Lookups use DigiKey US, English and USD, with no account ID.
+DigiKey lookups use DigiKey US, English and USD, with no account ID. LCSC lookups use LCSC's English fields.

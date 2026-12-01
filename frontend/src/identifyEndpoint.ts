@@ -8,12 +8,13 @@
 import type { CheckMode, CheckPlan } from './checkEndpoint.ts';
 import type { DigiKeyCategory, ReceivePlan } from './receiveEndpoint.ts';
 import type { ScanRequestBody, ScannedLabel } from './scanEndpoint.ts';
+import { supplierQueryOf } from './supplierWording.ts';
 
 export const IDENTIFY_ENDPOINT = '/plugin/bingoblin/identify/';
 export const REMEMBERED_MANUFACTURERS_ENDPOINT = '/plugin/bingoblin/remembered-manufacturers/';
 
-export function rememberedManufacturerEndpoint(digikeyManufacturerId: number): string {
-  return `${REMEMBERED_MANUFACTURERS_ENDPOINT}${digikeyManufacturerId}/`;
+export function rememberedManufacturerEndpoint(digikeyManufacturerId: number, supplierName?: string): string {
+  return `${REMEMBERED_MANUFACTURERS_ENDPOINT}${digikeyManufacturerId}/${supplierQueryOf(supplierName)}`;
 }
 
 export type IdentifyOutcome =
@@ -28,6 +29,12 @@ export type IdentifyOutcome =
   | 'digikey_request_rejected'
   | 'digikey_malformed_response'
   | 'digikey_not_found'
+  | 'lcsc_lookups_off'
+  | 'lcsc_rate_limited'
+  | 'lcsc_unreachable'
+  | 'lcsc_server_error'
+  | 'lcsc_malformed_response'
+  | 'lcsc_not_found'
   | 'choose_digikey_candidate'
   | 'too_many_matches'
   | 'identity_conflict'
@@ -75,6 +82,8 @@ export type DigiKeySection = {
   exact_match_count: number | null;
   exact_match_manufacturer_names: string[];
   candidate_list_may_be_incomplete: boolean;
+  /** True when the identity is usable only because the user resolved every label-versus-DigiKey conflict. */
+  resolved_by_user?: boolean;
 };
 
 export type InvenTreeCompany = {
@@ -155,11 +164,51 @@ export type InvenTreeSection = {
   unclear_digikey_suppliers: InvenTreeCompany[];
 };
 
+export type ConflictResolutionChoice = 'label' | 'digikey' | 'typed';
+
+/** The label's SKU and one DigiKey lists are the same part on another tape (same base, other -1/-2/-6 suffix). */
+export type PackagingVariant = {
+  explanation: string;
+  label_packaging: string;
+  digikey_part_number: string;
+  digikey_packaging: string;
+  usual_choice: 'label';
+};
+
 export type IdentityConflict = {
   kind: 'manufacturer_part_number_differs' | 'sku_not_among_product_variations' | string;
   label_value: string;
   digikey_values: string[];
   message: string;
+  field?: 'digikey_part_number' | 'manufacturer_part_number' | string;
+  /** The MPN: possibly a different component, so the choice needs the "I checked the bag" confirmation. */
+  is_serious?: boolean;
+  needs_bag_check_confirmation?: boolean;
+  allows_typed_value?: boolean;
+  packaging_variant?: PackagingVariant | null;
+  /** The resolution the server applied, or null while the row is open. */
+  resolution?: { choice: ConflictResolutionChoice; chosen_value: string; bag_checked: boolean } | null;
+};
+
+/** One row of the blocked card's answer: which conflict, which side, the value, and the bag check confirmation. */
+export type IdentityConflictResolution = {
+  conflict_kind: string;
+  choice: ConflictResolutionChoice;
+  value: string;
+  bag_checked: boolean;
+};
+
+/** An override as recorded with a receipt, stock count or part check. */
+export type RecordedConflictResolution = {
+  field: string;
+  conflict_kind: string;
+  label_value: string;
+  digikey_values: string[];
+  choice: ConflictResolutionChoice;
+  chosen_value: string;
+  bag_checked: boolean;
+  resolved_by_username: string;
+  resolved_at: string;
 };
 
 export type InvenTreeConflict = {
@@ -180,6 +229,7 @@ export type IdentifyAnswerName =
   | 'typed_manufacturer_part_number'
   | 'narrow_by_manufacturer_name'
   | 'digikey_candidate_key'
+  | 'identity_conflict_resolutions'
   | 'manufacturer_choice'
   | 'manufacturer_part_choice'
   | 'digikey_variant_product_number'
@@ -228,6 +278,8 @@ export type IdentifyAnswers = {
   typed_manufacturer_part_number?: string;
   narrow_by_manufacturer_name?: string;
   digikey_candidate_key?: string;
+  /** One resolution per label-versus-DigiKey conflict, all sent together. */
+  identity_conflict_resolutions?: IdentityConflictResolution[];
   manufacturer_choice?: ManufacturerChoice;
   manufacturer_part_choice?: number;
   digikey_variant_product_number?: string;
@@ -240,6 +292,8 @@ export type ParameterTemplateChoice = { digikey_parameter_id: number; parameter_
 export type IdentifyRequestBody = ScanRequestBody & IdentifyAnswers & { check_mode?: CheckMode };
 
 export type RememberedManufacturerChoiceListing = RememberedManufacturerChoice & {
+  /** The supplier whose manufacturer id this is; the listing has every supplier's choices. */
+  supplier: string;
   company: InvenTreeCompany | null;
   company_is_usable_manufacturer: boolean;
 };

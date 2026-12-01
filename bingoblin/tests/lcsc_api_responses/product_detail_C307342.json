@@ -1,0 +1,66 @@
+{
+  "_fixture_provenance": "Live https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=C307342 answer recorded 2026-11-30, trimmed to the product data BinGoblin reads: prices, stock, FAQs, alternates, compliance lists and every other field dropped; parameters keep paramCode, paramNameEn and paramValueEn only.",
+  "status_code": 200,
+  "body": {
+    "code": 200,
+    "msg": null,
+    "result": {
+      "productCode": "C307342",
+      "productModel": "CL05C220JB51PNC",
+      "brandId": 254,
+      "brandNameEn": "Samsung Electro-Mechanics",
+      "productNameEn": "CAP CER 22pF 50V C0G 0402",
+      "productDescEn": "22pF ±5% 50V Ceramic Capacitor C0G 0402",
+      "productIntroEn": "22pF ±5% 50V Ceramic Capacitor C0G 0402",
+      "pdfUrl": "https://datasheet.lcsc.com/datasheet/pdf/02336ea48ea44ca18c72517dd3cb7b47.pdf?productCode=C307342",
+      "productImages": [
+        "https://assets.lcsc.com/images/lcsc/900x900/20230110_Samsung-Electro-Mechanics-CL05C220JB51PNC_C307342_front.jpg",
+        "https://assets.lcsc.com/images/lcsc/900x900/20230110_Samsung-Electro-Mechanics-CL05C220JB51PNC_C307342_back.jpg",
+        "https://assets.lcsc.com/images/lcsc/900x900/20230110_Samsung-Electro-Mechanics-CL05C220JB51PNC_C307342_blank.jpg"
+      ],
+      "catalogId": 1142,
+      "catalogName": "Ceramic Capacitors",
+      "parentCatalogId": 312,
+      "parentCatalogName": "Capacitors",
+      "parentCatalogList": [
+        {
+          "catalogId": 30,
+          "catalogNameEn": "Passives"
+        },
+        {
+          "catalogId": 495,
+          "catalogNameEn": "Capacitors"
+        }
+      ],
+      "wmCatalogId": 1142,
+      "productArrange": "Tape & Reel (TR)",
+      "minPacketUnit": "Reel",
+      "minPacketNumber": 10000,
+      "productCycle": "normal",
+      "encapStandard": "0402",
+      "paramVOList": [
+        {
+          "paramCode": "param_10951_n",
+          "paramNameEn": "Capacitance",
+          "paramValueEn": "22pF"
+        },
+        {
+          "paramCode": "param_10927",
+          "paramNameEn": "Temperature Coefficient",
+          "paramValueEn": "C0G"
+        },
+        {
+          "paramCode": "param_10923_s",
+          "paramNameEn": "Tolerance",
+          "paramValueEn": "±5%"
+        },
+        {
+          "paramCode": "param_10924_n",
+          "paramNameEn": "Voltage Rating",
+          "paramValueEn": "50V"
+        }
+      ]
+    },
+    "ok": true
+  }
+}

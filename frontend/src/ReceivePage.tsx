@@ -46,6 +46,7 @@ import {
 } from './ReceivePlanPanel';
 import { ParameterMappingTab } from './ParameterMappingTab';
 import { RememberedCategoriesTab } from './RememberedCategoriesTab';
+import { StarterCategoriesTab } from './StarterCategoriesTab';
 import { RememberedManufacturersTab } from './RememberedManufacturersTab';
 import { ScannerSetupTab } from './ScannerSetupTab';
 import { identifyRequestBodyForMode, parameterTemplateChoicesWithPick } from './identifyAnswers';
@@ -73,6 +74,7 @@ import { newReceiveId } from './receiveId';
 import { receivedLinks } from './receiveOutcomePresentation';
 import {
   attemptCanQueueReceive,
+  attemptWithQuantityCarriedOver,
   attemptsWithReceiveAnswered,
   attemptsWithReceiveFormChanged,
   attemptsWithReceiveQueued,
@@ -87,7 +89,9 @@ import {
   SCAN_ENDPOINT,
   type ScanRequestBody,
   type ScannedLabel,
+  type ManualEntryHint,
   errorMessageFromFailedRequest,
+  manualEntryHintFromFailedRequest,
 } from './scanEndpoint';
 import {
   type ScanAttempt,
@@ -118,6 +122,7 @@ import {
   usableStockLocationId,
   writeRememberedStockLocationId,
 } from './stockLocationMemory';
+import { SupplierNameContext, supplierNameOfLabel } from './supplierWording';
 
 const SUPPLIER_CHOICES = ['DigiKey', 'Mouser', 'LCSC'];
 const RECEIVE_TAB = 'receive';
@@ -125,6 +130,7 @@ const SCANNER_SETUP_TAB = 'scanner-setup';
 const REMEMBERED_MANUFACTURERS_TAB = 'remembered-manufacturers';
 const REMEMBERED_CATEGORIES_TAB = 'remembered-categories';
 const PARAMETER_MAPPING_TAB = 'parameter-mapping';
+const STARTER_CATEGORIES_TAB = 'starter-categories';
 
 const BARCODE_FORMAT_DESCRIPTIONS: Record<string, string> = {
   iso15434: '2D label',
@@ -238,15 +244,40 @@ function DecodedLabelCard({ label, typedText }: { label: ScannedLabel; typedText
   );
 }
 
-function ScanDecodeView({ attempt }: { attempt: ScanAttempt }) {
+/**
+ * A refused scan shows why. A short one-dimensional code (a reel or warehouse code) is "Not a supplier label" and
+ * offers a button to the manual entry, with the supplier the code hints at (LCSC for its reel codes) preselected.
+ */
+function ScanDecodeView({
+  attempt,
+  typePartNumberInstead,
+}: {
+  attempt: ScanAttempt;
+  typePartNumberInstead: (hint: ManualEntryHint) => void;
+}) {
   if (attempt.state === 'waiting') {
     return <Text c='dimmed'>Decoding {withControlCharactersVisible(attempt.typedText)}</Text>;
   }
   if (attempt.state === 'failed') {
+    const manualEntryHint = attempt.manualEntryHint ?? null;
     return (
-      <Alert color='red' title='Scan not recognized'>
+      <Alert color='red' title={manualEntryHint ? 'Not a supplier label' : 'Scan not recognized'}>
         <Stack gap='xs'>
           <Text>{attempt.errorMessage}</Text>
+          {manualEntryHint && (
+            <Group>
+              <Button
+                size='xs'
+                variant='light'
+                onClick={() => typePartNumberInstead(manualEntryHint)}
+                data-type-part-number={manualEntryHint.suggestedSupplier ?? ''}
+              >
+                {manualEntryHint.suggestedSupplier
+                  ? `Type the ${manualEntryHint.suggestedSupplier} part number`
+                  : 'Type the part number'}
+              </Button>
+            </Group>
+          )}
           <Code block>{withControlCharactersVisible(attempt.typedText)}</Code>
         </Stack>
       </Alert>
@@ -278,6 +309,7 @@ type ReceiveContext = {
   parameterTemplates: ParameterTemplate[] | null;
   listings: PickerListings;
   focusScanInput: () => void;
+  typePartNumberInstead: (hint: ManualEntryHint) => void;
 };
 
 /** A click that ends a drag-select inside the summary line selects its text; it does not fold or unfold the card. */
@@ -364,6 +396,7 @@ function ScanAttemptCard({
         {links && <ReceivedLinks stockItemUrl={links.stockItemUrl} partUrl={links.partUrl} />}
       </Group>
       {isExpanded && (
+        <SupplierNameContext.Provider value={supplierNameOfLabel(lookup?.response?.label ?? attempt.label)}>
         <Stack gap='sm' mt='sm'>
           {receivedResponse && <ReceivedDetails response={receivedResponse} />}
           {checkedResponse && <CheckedDetails response={checkedResponse} />}
@@ -419,8 +452,9 @@ function ScanAttemptCard({
               }
             />
           )}
-          <ScanDecodeView attempt={attempt} />
+          <ScanDecodeView attempt={attempt} typePartNumberInstead={receiveContext.typePartNumberInstead} />
         </Stack>
+        </SupplierNameContext.Provider>
       )}
     </Paper>
   );
@@ -482,6 +516,8 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
   const [expandedOverrides, setExpandedOverrides] = useState<Record<number, boolean>>({});
   const [manualSupplier, setManualSupplier] = useState<string | null>('DigiKey');
   const [manualSku, setManualSku] = useState('');
+  const [manualEntryCarriedQuantity, setManualEntryCarriedQuantity] = useState<number | null>(null);
+  const manualSkuInputRef = useRef<HTMLInputElement>(null);
   const decodeRequestInFlight = useRef(false);
   const identifyRequestInFlight = useRef(false);
   const receiveRequestInFlight = useRef(false);
@@ -540,11 +576,18 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     };
   }, [returnFocusToScanInputWhenIdle]);
 
-  const enqueueScan = useCallback((typedText: string, requestBody: ScanRequestBody) => {
-    const attemptId = nextAttemptId.current++;
-    const mode = scanModeForNewScans.current;
-    setAttempts((previous) => [newScanAttempt(attemptId, typedText, requestBody, mode), ...previous]);
-  }, []);
+  const enqueueScan = useCallback(
+    (typedText: string, requestBody: ScanRequestBody, carriedLabelQuantity: number | null = null) => {
+      const attemptId = nextAttemptId.current++;
+      const mode = scanModeForNewScans.current;
+      const attempt = attemptWithQuantityCarriedOver(
+        newScanAttempt(attemptId, typedText, requestBody, mode),
+        carriedLabelQuantity,
+      );
+      setAttempts((previous) => [attempt, ...previous]);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (decodeRequestInFlight.current) return;
@@ -560,7 +603,12 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
       .catch((error: any) => {
         decodeRequestInFlight.current = false;
         setAttempts((previous) =>
-          attemptsWithDecodeFailed(previous, oldestWaiting.attemptId, errorMessageFromFailedRequest(error)),
+          attemptsWithDecodeFailed(
+            previous,
+            oldestWaiting.attemptId,
+            errorMessageFromFailedRequest(error),
+            manualEntryHintFromFailedRequest(error),
+          ),
         );
       });
   }, [attempts, context.api]);
@@ -710,8 +758,9 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
 
   const submitManualEntry = () => {
     if (!manualSupplier || manualSku.trim() === '') return;
-    enqueueScan(manualSku, { supplier: manualSupplier, supplier_sku: manualSku });
+    enqueueScan(manualSku, { supplier: manualSupplier, supplier_sku: manualSku }, manualEntryCarriedQuantity);
     setManualSku('');
+    setManualEntryCarriedQuantity(null);
     focusScanInput();
   };
 
@@ -724,20 +773,31 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
       setAttempts((previous) => attemptsWithLookupRequeued(previous, attemptId));
       focusScanInput();
     },
-    forgetRememberedManufacturer: (digikeyManufacturerId: number) => {
+    enterManually: () => {
+      const label = attempts.find((each) => each.attemptId === attemptId)?.lookup?.response?.label;
+      if (!label?.supplier_sku) return;
+      setManualSupplier(SUPPLIER_CHOICES.includes(label.supplier) ? label.supplier : 'DigiKey');
+      setManualSku(label.supplier_sku);
+      setManualEntryCarriedQuantity(label.quantity);
+      window.setTimeout(() => {
+        manualSkuInputRef.current?.focus();
+        manualSkuInputRef.current?.scrollIntoView({ block: 'center' });
+      }, 0);
+    },
+    forgetRememberedManufacturer: (digikeyManufacturerId: number, supplierName: string) => {
       const lookUpAgainEveryScanThatUsedIt = () =>
         setAttempts((previous) =>
           previous.reduce(
             (updated, attempt) =>
               attempt.lookup?.response?.manufacturer?.remembered_choice?.digikey_manufacturer_id ===
-              digikeyManufacturerId
+                digikeyManufacturerId && supplierNameOfLabel(attempt.lookup?.response?.label) === supplierName
                 ? attemptsWithLookupRequeued(updated, attempt.attemptId)
                 : updated,
             previous,
           ),
         );
       context.api
-        .delete(rememberedManufacturerEndpoint(digikeyManufacturerId))
+        .delete(rememberedManufacturerEndpoint(digikeyManufacturerId, supplierName))
         .catch(() => undefined)
         .finally(lookUpAgainEveryScanThatUsedIt);
       focusScanInput();
@@ -795,6 +855,12 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     },
   });
 
+  const typePartNumberInstead = (hint: ManualEntryHint) => {
+    if (hint.suggestedSupplier) setManualSupplier(hint.suggestedSupplier);
+    setManualEntryCarriedQuantity(null);
+    manualSkuInputRef.current?.focus();
+  };
+
   const receiveContext: ReceiveContext = {
     pageLocationId,
     locations,
@@ -802,6 +868,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     parameterTemplates,
     listings,
     focusScanInput,
+    typePartNumberInstead,
   };
   const summaryOfSession = sessionSummary(attempts);
 
@@ -823,7 +890,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
           <Text size='xs' c='dimmed' data-scan-mode-explanation={scanMode}>
             {scanMode === 'stock_check'
               ? 'Stock check: scan a bag, count it, and record the count on its stock item. Nothing is received.'
-              : 'Part check: scan a bag to compare its part with DigiKey; only what you tick is written.'}
+              : 'Part check: scan a bag to compare its part with its supplier (DigiKey or LCSC); only what you tick is written.'}
           </Text>
         )}
       </Stack>
@@ -862,9 +929,16 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
           w={140}
         />
         <TextInput
+          ref={manualSkuInputRef}
           label='Or type a supplier part number'
           value={manualSku}
+          description={
+            manualEntryCarriedQuantity !== null
+              ? `From the blocked scan; its quantity ${manualEntryCarriedQuantity} is kept. Edit the number if needed.`
+              : undefined
+          }
           onChange={(event) => setManualSku(event.currentTarget.value)}
+          data-manual-sku-input='true'
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();
@@ -928,6 +1002,7 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
           <Tabs.Tab value={REMEMBERED_MANUFACTURERS_TAB}>Remembered manufacturers</Tabs.Tab>
           <Tabs.Tab value={REMEMBERED_CATEGORIES_TAB}>Remembered categories</Tabs.Tab>
           <Tabs.Tab value={PARAMETER_MAPPING_TAB}>Parameter mapping</Tabs.Tab>
+          <Tabs.Tab value={STARTER_CATEGORIES_TAB}>Starter categories</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value={RECEIVE_TAB}>
           <ReceiveTab context={context} isActive={activeTab === RECEIVE_TAB} />
@@ -947,6 +1022,9 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
         </Tabs.Panel>
         <Tabs.Panel value={PARAMETER_MAPPING_TAB}>
           <ParameterMappingTab context={context} isActive={activeTab === PARAMETER_MAPPING_TAB} />
+        </Tabs.Panel>
+        <Tabs.Panel value={STARTER_CATEGORIES_TAB}>
+          <StarterCategoriesTab context={context} isActive={activeTab === STARTER_CATEGORIES_TAB} />
         </Tabs.Panel>
       </Tabs>
     </Stack>

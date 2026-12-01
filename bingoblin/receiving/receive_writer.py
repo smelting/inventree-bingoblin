@@ -22,6 +22,11 @@ that is still empty (no category default, no DigiKey value) is then deleted, unl
 KEEP_EMPTY_CATEGORY_PARAMETERS setting is on. What was filled, skipped and left out empty goes to the receipt metadata
 too, so a replayed receive can answer with it. The user's template picks are
 remembered only here, so only a receive that commits remembers them.
+
+An LCSC bag is written the same way with everything named after LCSC instead (supplier_profiles.py): the "LCSC"
+supplier company and its LCSC_SUPPLIER_COMPANY setting, the LCSC supplier part, and receipt metadata with
+lcsc_product_number in place of digikey_product_number, plus the label's pick batch (pbn) next to its sales order (on),
+and its bag id (pdi) as lcsc_bag_id, by which the same bag is found again.
 """
 
 from dataclasses import dataclass, field
@@ -36,11 +41,13 @@ from part.models import Part, PartCategory
 from stock.models import StockItem, StockLocation
 
 from .. import PLUGIN_VERSION
+from ..scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
+from ..scanner.scanned_label import Supplier
+from ..suppliers.supplier_profiles import profile_of
+from ..suppliers.digikey_api.conflict_resolution import conflict_resolutions_note_text, recorded_conflict_resolution_json
 from .django_catalog import DjangoInventreeCatalog
 from .inventree_matching import remember_choice_for_created_manufacturer
 from .receive_plan import (
-    DIGIKEY_SUPPLIER_COMPANY_NAME,
-    DIGIKEY_SUPPLIER_COMPANY_WEBSITE,
     PART_DESCRIPTION_MAXIMUM_LENGTH,
     RECEIPT_METADATA_KEY,
     ReceivePlan,
@@ -57,7 +64,7 @@ from .remembered_categories import RememberedCategoryChoices
 from .remembered_parameter_mappings import RememberedParameterMappings
 
 TRACKING_NOTE_MAXIMUM_LENGTH = 512
-DATASHEET_ATTACHMENT_COMMENT = 'Datasheet (link from DigiKey, added by BinGoblin)'
+DATASHEET_ATTACHMENT_COMMENT_TEMPLATE = 'Datasheet (link from {supplier_name}, added by BinGoblin)'
 
 
 @dataclass
@@ -80,6 +87,7 @@ class ReceivedRecords:
     parameters_filled: list[dict] = field(default_factory=list)
     parameters_skipped: list[dict] = field(default_factory=list)
     parameters_left_out_empty: list[dict] = field(default_factory=list)
+    identity_conflict_resolutions: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -106,15 +114,17 @@ def _validated_and_saved(instance, **save_arguments):
 def stock_tracking_note(plan: ReceivePlan, username: str) -> str:
     label = plan.label
     details = [
-        f'DigiKey {label.supplier_sku}' if label.supplier_sku else None,
+        f'{label.supplier.value} {label.supplier_sku}' if label.supplier_sku else None,
         f'lot {label.lot_code}' if label.lot_code else None,
         f'date code {label.date_code}' if label.date_code else None,
         f'country of origin {label.country_of_origin}' if label.country_of_origin else None,
         f'sales order {label.supplier_sales_order}' if label.supplier_sales_order else None,
         f'invoice {label.supplier_invoice}' if label.supplier_invoice else None,
+        f'pick batch {lcsc_pick_batch_of(label)}' if lcsc_pick_batch_of(label) else None,
+        f'bag id {lcsc_bag_id_of(label)}' if lcsc_bag_id_of(label) else None,
     ]
     note = f'Received by the BinGoblin plugin (bingoblin) for {username}: ' + ', '.join(
-        each for each in details if each
+        each for each in (*details, conflict_resolutions_note_text(plan.identity_conflict_resolutions)) if each
     )
     return note[:TRACKING_NOTE_MAXIMUM_LENGTH]
 
@@ -145,6 +155,12 @@ def recorded_part_parameters_of(stock_item: StockItem) -> RecordedPartParameters
     )
 
 
+def recorded_identity_conflict_resolutions_of(stock_item: StockItem) -> list[dict]:
+    """The label-versus-DigiKey overrides the receive that wrote stock_item recorded; empty when there were none."""
+    recorded = ((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get('identity_conflict_resolutions')
+    return [each for each in recorded if isinstance(each, dict)] if isinstance(recorded, list) else []
+
+
 def receipt_metadata(
     plan: ReceivePlan,
     username: str,
@@ -155,6 +171,16 @@ def receipt_metadata(
 ) -> dict:
     label = plan.label
     license_plate = prepack_license_plate_of(label)
+    profile = profile_of(label.supplier)
+    supplier_specific = (
+        {
+            'lcsc_product_number': (label.supplier_sku or '').strip() or None,
+            'pick_batch': lcsc_pick_batch_of(label),
+            'lcsc_bag_id': lcsc_bag_id_of(label),
+        }
+        if label.supplier is Supplier.LCSC
+        else {'digikey_product_number': (label.supplier_sku or '').strip() or None}
+    )
     return {
         'part_parameters': {
             'filled': parameters_written.filled,
@@ -172,8 +198,8 @@ def receipt_metadata(
         'received_at': received_at_iso8601,
         'received_by_username': username,
         'plugin_version': PLUGIN_VERSION,
-        'supplier': 'DigiKey',
-        'digikey_product_number': (label.supplier_sku or '').strip() or None,
+        'supplier': profile.name,
+        **supplier_specific,
         'manufacturer_part_number': plan.component.manufacturer_part_number,
         'label_quantity': label.quantity,
         'lot_code': (label.lot_code or '').strip() or None,
@@ -184,21 +210,23 @@ def receipt_metadata(
         'customer_purchase_order': label.customer_purchase_order,
         'prepack_license_plate': license_plate,
         'raw_barcode': label.raw_barcode,
+        'identity_conflict_resolutions': [
+            recorded_conflict_resolution_json(each, username, received_at_iso8601)
+            for each in plan.identity_conflict_resolutions
+        ],
     }
 
 
-def _digikey_supplier_company(plan: ReceivePlan, plugin, user, records_created: dict) -> Company:
+def _supplier_company(plan: ReceivePlan, plugin, user, records_created: dict) -> Company:
+    """The label's supplier company: the one the match found, else a new one named as its profile says, which its
+    supplier company setting then points at (recorded as created under 'digikey_supplier' for every supplier)."""
     if plan.digikey_supplier is not None:
         return Company.objects.get(pk=plan.digikey_supplier.company_id)
+    profile = profile_of(plan.label.supplier)
     company = _validated_and_saved(
-        Company(
-            name=DIGIKEY_SUPPLIER_COMPANY_NAME,
-            website=DIGIKEY_SUPPLIER_COMPANY_WEBSITE,
-            is_supplier=True,
-            is_manufacturer=False,
-        )
+        Company(name=profile.company_name, website=profile.company_website, is_supplier=True, is_manufacturer=False)
     )
-    plugin.set_digikey_supplier_company_setting(company, user)
+    plugin.set_supplier_company_setting(profile.supplier, company, user)
     records_created['digikey_supplier'] = company
     return company
 
@@ -221,12 +249,16 @@ def _datasheet_attachment(part: Part, plan: ReceivePlan, user, notices: list[str
     if datasheet_url is None:
         return None
     attachment = Attachment(
-        model_type='part', model_id=part.pk, link=datasheet_url, comment=DATASHEET_ATTACHMENT_COMMENT, upload_user=user
+        model_type='part',
+        model_id=part.pk,
+        link=datasheet_url,
+        comment=DATASHEET_ATTACHMENT_COMMENT_TEMPLATE.format(supplier_name=plan.label.supplier.value),
+        upload_user=user,
     )
     try:
         attachment.full_clean()
     except ValidationError:
-        notices.append(f'DigiKey\'s datasheet link "{datasheet_url}" is not a valid link, so it was not attached.')
+        notices.append(f'{plan.label.supplier.value}\'s datasheet link "{datasheet_url}" is not a valid link, so it was not attached.')
         return None
     attachment.save()
     return attachment
@@ -259,7 +291,7 @@ def write_received_bag(
     notices: list[str] = []
     parameters_written = None
 
-    digikey_supplier = _digikey_supplier_company(plan, plugin, user, created)
+    digikey_supplier = _supplier_company(plan, plugin, user, created)
     manufacturer = _manufacturer_company(plan, catalog, username, now_iso8601, created)
 
     if plan.creates_part:
@@ -285,7 +317,7 @@ def write_received_bag(
         created['part'], created['manufacturer_part'] = part, manufacturer_part
         copy_category_parameters_like_inventree(part, part_category)
         empty_copied_parameter_ids = empty_parameter_ids_of(part)
-        parameters_written = write_part_parameters(part, plan.part_parameters.entries, user)
+        parameters_written = write_part_parameters(part, plan.part_parameters.entries, user, plan.label.supplier.value)
         if not plugin.keep_empty_category_parameters_setting():
             parameters_written.left_out_empty = left_out_empty_category_parameters(empty_copied_parameter_ids)
         notices.extend(parameters_written.notices)
@@ -352,4 +384,5 @@ def write_received_bag(
         parameters_filled=parameters_written.filled if parameters_written is not None else [],
         parameters_skipped=parameters_written.skipped if parameters_written is not None else [],
         parameters_left_out_empty=parameters_written.left_out_empty if parameters_written is not None else [],
+        identity_conflict_resolutions=recorded_identity_conflict_resolutions_of(stock_item),
     )

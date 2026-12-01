@@ -17,7 +17,9 @@ import type {
   InvenTreeManufacturerPart,
   InvenTreePart,
   InvenTreeSupplierPart,
+  RecordedConflictResolution,
 } from './identifyEndpoint.ts';
+import { supplierQueryOf } from './supplierWording.ts';
 
 export const RECEIVE_ENDPOINT = '/plugin/bingoblin/receive/';
 export const PART_CATEGORIES_ENDPOINT = '/plugin/bingoblin/part-categories/';
@@ -26,12 +28,12 @@ export const REMEMBERED_CATEGORIES_ENDPOINT = '/plugin/bingoblin/remembered-cate
 export const PARAMETER_TEMPLATES_ENDPOINT = '/plugin/bingoblin/parameter-templates/';
 export const REMEMBERED_PARAMETER_MAPPINGS_ENDPOINT = '/plugin/bingoblin/remembered-parameter-mappings/';
 
-export function rememberedParameterMappingEndpoint(digikeyParameterId: number): string {
-  return `${REMEMBERED_PARAMETER_MAPPINGS_ENDPOINT}${digikeyParameterId}/`;
+export function rememberedParameterMappingEndpoint(digikeyParameterId: number, supplierName?: string): string {
+  return `${REMEMBERED_PARAMETER_MAPPINGS_ENDPOINT}${digikeyParameterId}/${supplierQueryOf(supplierName)}`;
 }
 
-export function rememberedCategoryEndpoint(digikeyCategoryId: number): string {
-  return `${REMEMBERED_CATEGORIES_ENDPOINT}${digikeyCategoryId}/`;
+export function rememberedCategoryEndpoint(digikeyCategoryId: number, supplierName?: string): string {
+  return `${REMEMBERED_CATEGORIES_ENDPOINT}${digikeyCategoryId}/${supplierQueryOf(supplierName)}`;
 }
 
 export type DigiKeyCategory = { digikey_category_id: number; name: string };
@@ -70,7 +72,14 @@ export type ReceivePlanCategory = {
   category: PartCategory | null;
   remembered_choice: RememberedCategoryChoice | null;
   digikey_category: DigiKeyCategory | null;
+  starter_suggestion?: StarterCategorySuggestion | null;
 };
+
+/**
+ * The one existing starter-categories leaf that lists the DigiKey category, offered when nothing is remembered for it.
+ * Only a preselection: the part is filed there when the user confirms it as their pick.
+ */
+export type StarterCategorySuggestion = { category: PartCategory; starter_leaf_path: string };
 
 export type ReceivePlanVariantOption = { digikey_product_number: string; package_type_name: string | null };
 
@@ -90,6 +99,8 @@ export type ParameterTemplate = {
 export type ParameterTemplatesResponse = { parameter_templates: ParameterTemplate[] };
 
 export type RememberedParameterMapping = {
+  /** Set in the listing (every supplier's mappings); the supplier whose parameter id this is. */
+  supplier?: string;
   digikey_parameter_id: number;
   digikey_parameter_name: string;
   skip: boolean;
@@ -105,6 +116,7 @@ export type ParameterResolution =
   | 'name_match'
   | 'chosen'
   | 'chosen_skip'
+  | 'starter_alias'
   | 'remembered'
   | 'remembered_skip'
   | 'unmatched';
@@ -217,6 +229,8 @@ export type ReceiveResponse = {
   parameters_left_out_empty?: ParameterLeftOutEmpty[];
   previous_receipts?: PreviousReceipt[];
   missing_permissions?: string[];
+  /** received: the label-versus-DigiKey overrides recorded with the stock item. */
+  identity_conflict_resolutions?: RecordedConflictResolution[];
 };
 
 export type PartCategoriesResponse = { categories: PartCategoryListing[] };
@@ -224,6 +238,8 @@ export type PartCategoriesResponse = { categories: PartCategoryListing[] };
 export type StockLocationsResponse = { locations: StockLocationListing[] };
 
 export type RememberedCategoryListing = {
+  /** Set in the listing (every supplier's categories); the supplier whose category id this is. */
+  supplier?: string;
   digikey_category_id: number;
   digikey_category_name: string;
   category: PartCategory | null;

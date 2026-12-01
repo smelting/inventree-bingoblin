@@ -36,6 +36,11 @@ TREE_NODE_DELETE_FIELDS = {
 }
 
 
+def supplier_query_of(remembered_row: dict) -> str:
+    """The ?supplier= of a listed remembered row's DELETE: its ids are its supplier's own (DigiKey when unnamed)."""
+    return f'?supplier={remembered_row["supplier"]}' if remembered_row.get('supplier', 'DigiKey') != 'DigiKey' else ''
+
+
 def server_process_answers_digikey_from_recordings() -> tuple[bool, str]:
     """True only when the browser-test server was started by the fake-DigiKey launcher and is still running.
 
@@ -224,7 +229,7 @@ class InvenTreeRestApi:
         for choice in self.remembered_manufacturer_choices():
             self.request(
                 'DELETE',
-                f'{REMEMBERED_MANUFACTURERS_PATH}{choice["digikey_manufacturer_id"]}/',
+                f'{REMEMBERED_MANUFACTURERS_PATH}{choice["digikey_manufacturer_id"]}/{supplier_query_of(choice)}',
                 expected_statuses=(204, 404),
             )
 
@@ -234,7 +239,9 @@ class InvenTreeRestApi:
     def forget_every_remembered_category_choice(self) -> None:
         for choice in self.remembered_category_choices():
             self.request(
-                'DELETE', f'{REMEMBERED_CATEGORIES_PATH}{choice["digikey_category_id"]}/', expected_statuses=(204, 404)
+                'DELETE',
+                f'{REMEMBERED_CATEGORIES_PATH}{choice["digikey_category_id"]}/{supplier_query_of(choice)}',
+                expected_statuses=(204, 404),
             )
 
     def remembered_parameter_mappings(self) -> list[dict]:
@@ -244,6 +251,6 @@ class InvenTreeRestApi:
         for mapping in self.remembered_parameter_mappings():
             self.request(
                 'DELETE',
-                f'{REMEMBERED_PARAMETER_MAPPINGS_PATH}{mapping["digikey_parameter_id"]}/',
+                f'{REMEMBERED_PARAMETER_MAPPINGS_PATH}{mapping["digikey_parameter_id"]}/{supplier_query_of(mapping)}',
                 expected_statuses=(204, 404),
             )

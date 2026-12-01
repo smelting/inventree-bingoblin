@@ -110,6 +110,7 @@ describe('the template picker', () => {
     assert.equal(parameterPickerValue({ ...UNMATCHED_CASE, resolution: 'remembered_skip' }), SKIP_ALWAYS_PICKER_VALUE);
     assert.equal(parameterPickerValue({ ...UNMATCHED_CASE, resolution: 'chosen', template: PACKAGE_TEMPLATE }), '6');
     assert.equal(parameterPickerValue({ ...UNMATCHED_CASE, resolution: 'remembered', template: PACKAGE_TEMPLATE }), '6');
+    assert.equal(parameterPickerValue({ ...UNMATCHED_CASE, resolution: 'starter_alias', template: PACKAGE_TEMPLATE }), '6');
   });
 
   it('offers not mapped, skip always, then every template with its units', () => {
@@ -139,6 +140,7 @@ describe('the template picker', () => {
   it('notes where a resolution came from', () => {
     assert.equal(plannedParameterResolutionNote(plannedParameter()), 'same name');
     assert.equal(plannedParameterResolutionNote({ ...UNMATCHED_CASE, resolution: 'chosen' }), 'your pick, remembered when received');
+    assert.equal(plannedParameterResolutionNote({ ...UNMATCHED_CASE, resolution: 'starter_alias' }), 'matched by starter alias');
     assert.equal(
       plannedParameterResolutionNote({
         ...UNMATCHED_CASE,

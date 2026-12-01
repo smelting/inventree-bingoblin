@@ -3,7 +3,8 @@
  *
  * The quantity is the label's until the user edits it, and must be a whole number above zero. The location is the
  * card's override, else the page's. The category is needed only for a new part: the user's pick, else the plan's
- * preselected remembered category. A structural location or category is never sent. A variant that is still undecided
+ * preselected remembered category. A starter-categories suggestion is shown in the picker but never sent: it blocks
+ * until the user confirms it (which makes it their pick, remembered when received) or picks another. A structural location or category is never sent. A variant that is still undecided
  * blocks until the user picks it (which re-identifies the scan). A plan the server blocked (blocked_reason) cannot be
  * received at all. The body is the identify request the card's response came from, plus the plan kind the card showed,
  * so the server re-runs exactly that identification and refuses when it no longer leads to the same kind of receive.
@@ -46,6 +47,13 @@ export function chosenCategoryIsTheEarlierChoice(form: ReceiveForm, plan: Receiv
   return remembered !== null && chosenCategoryId(form, plan) === remembered.category_id;
 }
 
+/** The plan's starter-categories suggestion while it is what the picker shows and the user has not confirmed it. */
+export function starterCategorySuggestionAwaitingConfirmation(form: ReceiveForm, plan: ReceivePlan): PartCategory | null {
+  if (!planNeedsCategory(plan) || chosenCategoryId(form, plan) !== null) return null;
+  const suggested = plan.category.starter_suggestion?.category ?? null;
+  return suggested && !suggested.structural ? suggested : null;
+}
+
 export function planNeedsCategory(plan: ReceivePlan): boolean {
   return plan.kind === 'new_part';
 }
@@ -56,6 +64,7 @@ export type ReceiveBlockerCode =
   | 'location_missing'
   | 'location_structural'
   | 'category_missing'
+  | 'category_suggestion_unconfirmed'
   | 'category_structural'
   | 'quantity_invalid';
 
@@ -90,7 +99,12 @@ export function receiveBlockers({ plan, form, pageLocationId, listings }: Receiv
   }
   if (planNeedsCategory(plan)) {
     const categoryId = chosenCategoryId(form, plan);
-    if (categoryId === null) {
+    if (categoryId === null && starterCategorySuggestionAwaitingConfirmation(form, plan)) {
+      blockers.push({
+        code: 'category_suggestion_unconfirmed',
+        text: 'Confirm the category suggested by starter categories, or pick another.',
+      });
+    } else if (categoryId === null) {
       blockers.push({ code: 'category_missing', text: 'Pick an InvenTree category for the new part.' });
     } else if (listings.categoriesById?.get(categoryId)?.structural) {
       blockers.push({ code: 'category_structural', text: 'The chosen category is structural; pick another.' });

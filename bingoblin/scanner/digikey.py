@@ -18,6 +18,7 @@ from .garbled_scan_detection import (
     LOT_CODE_RULE,
     MANUFACTURER_PART_NUMBER_RULE,
     ScanAudit,
+    warn_when_digikey_part_number_underscore_is_not_in_the_manufacturer_part_number,
     warn_when_manufacturer_part_number_is_absent_from_embedding_sku,
 )
 from .scanned_label import (
@@ -53,6 +54,7 @@ SEPARATORLESS_SKU_WITHOUT_CUSTOMER_FIELD = re.compile(r'30P(?P<digikey_part_numb
 SEPARATORLESS_QUANTITY = re.compile(r'4L[A-Z]{2}Q(?P<quantity>\d+?)11ZPICK')
 SEPARATORLESS_DATE_CODE = re.compile(r'9D(?P<date_code>\S{1,16}?)1T')
 SEPARATORLESS_LOT_CODE_AFTER_DATE_CODE = re.compile(r'(?P<lot_code>.+?)11K\d+4L[A-Z]{2}Q')
+SEPARATORLESS_INVOICE_FOLLOWED_BY_LINE_ITEM = re.compile(r'10K\d+11K\d+4L[A-Z]{2}Q\d')
 SEPARATORLESS_COUNTRY = re.compile(r'4L(?P<country>[A-Z]{2})Q\d+?11ZPICK')
 
 
@@ -105,6 +107,9 @@ def _parse_separated_digikey_fields(normalized_scan: str, envelope: Iso15434Enve
         DATE_CODE_9D_FIELD_LABEL, values_by_identifier.get('9D')
     ) or audit.checked_date_code(DATE_CODE_10D_FIELD_LABEL, values_by_identifier.get('10D'))
     warn_when_manufacturer_part_number_is_absent_from_embedding_sku(
+        supplier_sku, manufacturer_part_number, audit
+    )
+    warn_when_digikey_part_number_underscore_is_not_in_the_manufacturer_part_number(
         supplier_sku, manufacturer_part_number, audit
     )
     return ScannedLabel(
@@ -210,7 +215,8 @@ def _parse_separatorless_digikey_body(normalized_scan: str, body: str) -> Scanne
     """Recover only fields whose boundaries are fixed by neighbouring DigiKey structure; leave the rest None.
 
     The date code runs from 9D to the first following 1T, whatever its length; the lot code then runs from there to
-    the 11K..4L..Q structure, so it is only recovered when the date code was located.
+    the 11K..4L..Q structure, so it is only recovered when the date code was located. A label printed without date
+    code and lot (no 9D anywhere, and the invoice 10K directly followed by 11K..4L..Q) is intact, not garbled.
     """
     audit = ScanAudit([SEPARATORS_LOST_WARNING])
     supplier_sku = None
@@ -243,7 +249,10 @@ def _parse_separatorless_digikey_body(normalized_scan: str, body: str) -> Scanne
         audit.mark_garbled('truncated: the 11ZPICK tail is missing')
     if quantity_match is None:
         audit.mark_garbled('the quantity could not be located', 'The quantity could not be located; enter it by hand.')
-    if date_code_match is None:
+    label_has_no_date_code_or_lot = (
+        date_code_match is None and '9D' not in body and SEPARATORLESS_INVOICE_FOLLOWED_BY_LINE_ITEM.search(body)
+    )
+    if date_code_match is None and not label_has_no_date_code_or_lot:
         audit.mark_garbled(
             'the date code could not be located',
             'The date code could not be located, so this scan may be garbled; rescan if lot traceability matters.',
@@ -252,6 +261,9 @@ def _parse_separatorless_digikey_body(normalized_scan: str, body: str) -> Scanne
     supplier_sku = audit.checked_value(DIGIKEY_SKU_RULE, supplier_sku)
     manufacturer_part_number = audit.checked_value(MANUFACTURER_PART_NUMBER_RULE, manufacturer_part_number)
     warn_when_manufacturer_part_number_is_absent_from_embedding_sku(
+        supplier_sku, manufacturer_part_number, audit
+    )
+    warn_when_digikey_part_number_underscore_is_not_in_the_manufacturer_part_number(
         supplier_sku, manufacturer_part_number, audit
     )
     return ScannedLabel(

@@ -3,7 +3,12 @@
 Sections that do not apply to an outcome are null (objects) or empty lists, never missing.
 """
 
-from ..suppliers.digikey_api.identity_check import IdentityConflict
+from ..suppliers.digikey_api.conflict_resolution import (
+    AppliedConflictResolution,
+    ConflictResolutionChoice,
+    applied_resolution_for,
+)
+from ..suppliers.digikey_api.identity_check import IdentityConflict, PackagingVariantDifference
 from ..suppliers.digikey_api.label_lookup import (
     LabelLookupOutcome,
     LabelLookupResult,
@@ -59,12 +64,44 @@ def rate_limit_json(rate_limit: RateLimitStatus | None) -> dict | None:
     }
 
 
-def identity_conflict_json(conflict: IdentityConflict) -> dict:
+def applied_conflict_resolution_json(resolution: AppliedConflictResolution | None) -> dict | None:
+    if resolution is None:
+        return None
+    return {
+        'choice': resolution.choice.value,
+        'chosen_value': resolution.chosen_value,
+        'bag_checked': resolution.bag_checked,
+    }
+
+
+def packaging_variant_json(difference: PackagingVariantDifference | None) -> dict | None:
+    if difference is None:
+        return None
+    return {
+        'explanation': difference.explanation,
+        'label_packaging': difference.label_packaging.short_name,
+        'digikey_part_number': difference.digikey_part_number,
+        'digikey_packaging': difference.digikey_packaging.short_name,
+        'usual_choice': ConflictResolutionChoice.LABEL.value,
+    }
+
+
+def identity_conflict_json(
+    conflict: IdentityConflict, applied_resolutions: tuple[AppliedConflictResolution, ...] = ()
+) -> dict:
+    """field, is_serious, needs_bag_check_confirmation and allows_typed_value tell the card how to offer the row;
+    resolution is the user's choice the server accepted for it, or null."""
     return {
         'kind': conflict.kind.value,
+        'field': conflict.field.value,
         'label_value': conflict.label_value,
         'digikey_values': list(conflict.digikey_values),
         'message': conflict.message,
+        'is_serious': conflict.is_serious,
+        'needs_bag_check_confirmation': conflict.needs_bag_check_confirmation,
+        'allows_typed_value': conflict.allows_typed_value,
+        'packaging_variant': packaging_variant_json(conflict.packaging_variant),
+        'resolution': applied_conflict_resolution_json(applied_resolution_for(applied_resolutions, conflict.kind)),
     }
 
 
@@ -154,6 +191,7 @@ def digikey_section_json(lookup: LabelLookupResult | None, outcome: IdentifyOutc
     matched_variation = check.verified_identity.matched_variation if check.verified_identity else None
     return {
         'verified': lookup.outcome is LabelLookupOutcome.VERIFIED,
+        'resolved_by_user': lookup.is_resolved_by_user,
         'looked_up_by': check.looked_up_by.value if check.looked_up_by else None,
         'looked_up_value': check.looked_up_value,
         'explanation': check.explanation,
@@ -221,7 +259,9 @@ def identify_result_json(result: IdentifyResult) -> dict:
         'message': result.message,
         'label': result.label.as_json_dict(),
         'digikey': digikey_section_json(lookup, result.outcome),
-        'identity_conflicts': [identity_conflict_json(each) for each in lookup.identity_check.conflicts]
+        'identity_conflicts': [
+            identity_conflict_json(each, lookup.applied_conflict_resolutions) for each in lookup.identity_check.conflicts
+        ]
         if lookup
         else [],
         'lifecycle_notices': list(lookup.identity_check.lifecycle_notices) if lookup else [],

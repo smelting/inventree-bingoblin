@@ -438,6 +438,87 @@ class DigiKeyYymmddDateCodeTest(unittest.TestCase):
                 self.assertTrue(any('date code (9D)' in warning and ')(' in warning for warning in label.warnings))
 
 
+class TiPlusSuffixDateCodeTest(unittest.TestCase):
+    """A TI date code like 2325+5 (YYWW, then + and a digit) once marked the whole scan garbled."""
+
+    SEPARATOR_MODES = DigiKeyYymmddDateCodeTest.SEPARATOR_MODES
+
+    def test_the_label_decodes_in_every_separator_mode_and_is_not_garbled(self):
+        for mode_name, (typed_as, expected_format) in self.SEPARATOR_MODES.items():
+            with self.subTest(mode=mode_name):
+                label = decode_scanned_barcode(typed_as(payloads.TI_PLUS_SUFFIX_DATE_CODE_TCAN332DR_FIELDS))
+                self.assertEqual(label.barcode_format, expected_format)
+                self.assertEqual(
+                    (label.supplier_sku, label.manufacturer_part_number, label.quantity, label.date_code),
+                    ('296-43711-1-ND', 'TCAN332DR', 10, '2325+5'),
+                )
+                self.assertFalse(label.scan_is_garbled, label.warnings)
+                self.assertFalse(any('date code' in warning for warning in label.warnings), label.warnings)
+
+    def test_a_shifted_digit_symbol_in_the_date_code_is_still_garbled(self):
+        for date_code in ('23#5', '2325+%', '2325!5', '2325\x075'):
+            with self.subTest(date_code=date_code):
+                fields = tuple(
+                    '9D' + date_code if each.startswith('9D') else each
+                    for each in payloads.TI_PLUS_SUFFIX_DATE_CODE_TCAN332DR_FIELDS
+                )
+                label = decode_scanned_barcode(payloads.as_backtick_separated(fields))
+                self.assertTrue(label.scan_is_garbled)
+                self.assertIsNone(label.date_code)
+
+
+class UnderscoreDigiKeyPartNumberTest(unittest.TestCase):
+    """Panjit's 3757-P4SMAJ70A_R1_00001CT-ND has DigiKey's real underscores, and the label has no date code or lot."""
+
+    SEPARATOR_MODES = DigiKeyYymmddDateCodeTest.SEPARATOR_MODES
+    FIELDS = payloads.PANJIT_UNDERSCORE_SKU_WITHOUT_DATE_AND_LOT_FIELDS
+
+    def fields_with(self, identifier_prefix, value):
+        return tuple(identifier_prefix + value if each.startswith(identifier_prefix) else each for each in self.FIELDS)
+
+    def test_the_label_decodes_in_every_separator_mode_and_is_not_garbled(self):
+        for mode_name, (typed_as, expected_format) in self.SEPARATOR_MODES.items():
+            with self.subTest(mode=mode_name):
+                label = decode_scanned_barcode(typed_as(self.FIELDS))
+                self.assertEqual(label.barcode_format, expected_format)
+                self.assertEqual(
+                    (label.supplier_sku, label.manufacturer_part_number, label.quantity),
+                    ('3757-P4SMAJ70A_R1_00001CT-ND', 'P4SMAJ70A_R1_00001', 5),
+                )
+                self.assertIsNone(label.date_code)
+                self.assertIsNone(label.lot_code)
+                self.assertFalse(label.scan_is_garbled, label.warnings)
+                self.assertFalse(any('"_"' in warning for warning in label.warnings), label.warnings)
+
+    def test_an_underscore_the_mpn_does_not_account_for_is_a_soft_warning(self):
+        fields = tuple(
+            '30P3757-P4SMAJ70A_R1-00001CT-ND' if each.startswith('30P') else
+            'P3757-P4SMAJ70A_R1-00001CT-ND' if each.startswith('P') else each
+            for each in self.fields_with('1P', 'P4SMAJ70A-R1-00001')
+        )
+        label = decode_scanned_barcode(payloads.as_backtick_separated(fields))
+        self.assertEqual(label.supplier_sku, '3757-P4SMAJ70A_R1-00001CT-ND')
+        self.assertFalse(label.scan_is_garbled, label.warnings)
+        self.assertTrue(any('"_"' in warning for warning in label.warnings), label.warnings)
+
+    def test_a_shift_desync_elsewhere_is_still_garbled(self):
+        for identifier_prefix, desynchronized_value in (('Q', '%'), ('4L', 'C^'), ('1P', 'P$SMAJ70A_R1_00001')):
+            with self.subTest(field=identifier_prefix, value=desynchronized_value):
+                label = decode_scanned_barcode(
+                    payloads.as_backtick_separated(self.fields_with(identifier_prefix, desynchronized_value))
+                )
+                self.assertTrue(label.scan_is_garbled, label.warnings)
+
+    def test_a_shifted_symbol_in_the_digikey_part_number_is_still_garbled(self):
+        fields = tuple(
+            each.replace('3757-', '3757_').replace('70A', '7)A') if each.startswith(('P', '30P')) else each
+            for each in self.FIELDS
+        )
+        label = decode_scanned_barcode(payloads.as_backtick_separated(fields))
+        self.assertTrue(label.scan_is_garbled, label.warnings)
+        self.assertIsNone(label.supplier_sku)
+
+
 class DateCodeFormTest(unittest.TestCase):
     """Manufacturer date codes vary; only unprintable characters mark a scan garbled."""
 
@@ -457,6 +538,8 @@ class DateCodeFormTest(unittest.TestCase):
             '202415': 'YYYYWW',
             '20240613': 'YYYYMMDD',
             '2345A': 'YYWW followed by a letter',
+            '2325+5': 'YYWW followed by + and one or two digits',
+            '2325+12': 'YYWW followed by + and one or two digits',
         }
         for date_code, form_name in expected_form_by_date_code.items():
             with self.subTest(date_code=date_code):
@@ -467,7 +550,7 @@ class DateCodeFormTest(unittest.TestCase):
                 self.assertFalse(any('date code' in warning for warning in label.warnings), label.warnings)
 
     def test_unusual_printable_codes_are_kept_with_a_soft_warning(self):
-        for date_code in ('2460', '2400', '230230', '23092', 'AK3UP4Y', 'B2-45', '2024/06'):
+        for date_code in ('2460', '2400', '230230', '23092', 'AK3UP4Y', 'B2-45', '2024/06', '2360+5', '2325+123', '+2325'):
             with self.subTest(date_code=date_code):
                 self.assertIsNone(recognized_date_code_form(date_code))
                 label = self.decoded_with_date_code(date_code)
@@ -513,10 +596,6 @@ class NotYetSupportedScanTest(unittest.TestCase):
     def test_mouser_part_number_barcode(self):
         with self.assertRaises(UnrecognizedBarcodeError):
             decode_scanned_barcode(payloads.SITE_MOUSER_PART_NUMBER_ONLY)
-
-    def test_lcsc_label(self):
-        with self.assertRaises(UnrecognizedBarcodeError):
-            decode_scanned_barcode(payloads.SITE_LCSC)
 
     def test_unsupported_iso15434_format(self):
         with self.assertRaisesRegex(UnrecognizedBarcodeError, 'format "05"'):
