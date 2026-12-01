@@ -17,8 +17,36 @@ env:
   PYTHON_VERSION: "3.14"
 
 jobs:
+  # Required checks must always report, so no workflow-level paths filter: every job below exists on every run and a job
+  # whose `if:` is false reports "skipped", which GitHub counts as passing for required checks
+  # (docs.github.com: "Troubleshooting required status checks" > "Handling skipped but required checks").
+  # If this job itself fails, the test jobs run anyway (`!= 'success'`), so a broken classifier never hides tests.
+  changed-files:
+    name: Changed files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_page_tests: ${{ steps.scopes.outputs.run_page_tests }}
+      run_server_tests: ${{ steps.scopes.outputs.run_server_tests }}
+      run_browser_tests: ${{ steps.scopes.outputs.run_browser_tests }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Decide which test jobs this change can affect
+        id: scopes
+        run: >-
+          python3 scripts/ci_changed_file_scopes.py
+          "${{ github.event_name }}"
+          "${{ github.event.pull_request.base.sha }}"
+          "${{ github.event.pull_request.head.sha }}"
+      - name: Classifier unit tests
+        run: python3 -m unittest discover -s scripts -p 'test_ci_*.py'
+
   page-tests:
     name: Page tests
+    needs: changed-files
+    if: ${{ always() && (needs.changed-files.result != 'success' || needs.changed-files.outputs.run_page_tests == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -52,6 +80,8 @@ jobs:
 
   server-tests:
     name: Server tests
+    needs: changed-files
+    if: ${{ always() && (needs.changed-files.result != 'success' || needs.changed-files.outputs.run_server_tests == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -91,6 +121,8 @@ jobs:
 
   browser-test-shards:
     name: Browser tests (shard ${{ matrix.shard }} of 3)
+    needs: changed-files
+    if: ${{ always() && (needs.changed-files.result != 'success' || needs.changed-files.outputs.run_browser_tests == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -154,15 +186,26 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The Pre Merge ruleset requires a check named "Browser tests": it passes only when every shard passed.
+  # The Pre Merge ruleset requires a check named "Browser tests": it passes when every shard passed, or when the shards
+  # were skipped on purpose because the change cannot affect them. A failed or cancelled shard fails it.
   browser-tests:
     name: Browser tests
-    needs: browser-test-shards
+    needs: [changed-files, browser-test-shards]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Every browser test shard passed
+      - name: Every browser test shard passed or was skipped on purpose
+        env:
+          CHANGED_FILES_RESULT: ${{ needs.changed-files.result }}
+          SHARDS_RESULT: ${{ needs.browser-test-shards.result }}
+          BROWSER_TESTS_WANTED: ${{ needs.changed-files.outputs.run_browser_tests }}
         run: |
-          echo "Browser test shards: ${{ needs.browser-test-shards.result }}"
-          test "${{ needs.browser-test-shards.result }}" = success
+          echo "Changed files: $CHANGED_FILES_RESULT (browser tests wanted: ${BROWSER_TESTS_WANTED:-unknown})"
+          echo "Browser test shards: $SHARDS_RESULT"
+          if [ "$SHARDS_RESULT" = success ]; then exit 0; fi
+          if [ "$SHARDS_RESULT" = skipped ] && [ "$CHANGED_FILES_RESULT" = success ] && [ "$BROWSER_TESTS_WANTED" = false ]; then
+            echo "Browser tests skipped on purpose: the change cannot affect them"
+            exit 0
+          fi
+          exit 1
