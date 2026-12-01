@@ -454,7 +454,7 @@ export function StarterCategoriesTab({ context, isActive }: { context: InvenTree
     <Stack gap='sm' pt='md' data-starter-categories='true'>
       <Text size='sm' c='dimmed'>
         A ready-made electronics category tree with parameter templates on each leaf, so received parts land in the
-        right place with their DigiKey parameters filled. Only what is missing is created.
+        right place with their supplier's parameters filled. Only what is missing is created.
       </Text>
       {errorMessage && (
         <Alert color='red' title='Could not load or create the starter categories'>

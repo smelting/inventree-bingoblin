@@ -3,6 +3,7 @@
  * Pure, so the mapping is unit tested. Only 'received' means something was written; every other answer keeps the card
  * open with the reason and leaves the user to fix it and press Receive again.
  */
+import { DEFAULT_SUPPLIER_NAME, inSupplierWording } from './supplierWording.ts';
 import type { IdentifyResponse } from './identifyEndpoint.ts';
 import type { ReceiveOutcome, ReceiveResponse } from './receiveEndpoint.ts';
 
@@ -20,13 +21,16 @@ export const RECEIVE_PRESENTATION_BY_OUTCOME: Record<ReceiveOutcome, ReceiveOutc
   receive_failed: { color: 'red', title: 'Not received: InvenTree refused to save it' },
 };
 
-export function receiveOutcomePresentation(outcome: string): ReceiveOutcomePresentation {
-  return (
-    RECEIVE_PRESENTATION_BY_OUTCOME[outcome as ReceiveOutcome] ?? {
-      color: 'red',
-      title: `Not received: unknown answer "${outcome}" from the server`,
-    }
-  );
+/** The card's title for a receive answer, worded for the label's supplier (DigiKey unless told otherwise). */
+export function receiveOutcomePresentation(
+  outcome: string,
+  supplierName: string = DEFAULT_SUPPLIER_NAME
+): ReceiveOutcomePresentation {
+  const presentation = RECEIVE_PRESENTATION_BY_OUTCOME[outcome as ReceiveOutcome] ?? {
+    color: 'red',
+    title: `Not received: unknown answer "${outcome}" from the server`,
+  };
+  return { ...presentation, title: inSupplierWording(presentation.title, supplierName) };
 }
 
 /**
@@ -41,9 +45,9 @@ const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   'part.change': 'change parts: their parameters and image',
 };
 
-export function missingPermissionText(permission: string): string {
+export function missingPermissionText(permission: string, supplierName: string = DEFAULT_SUPPLIER_NAME): string {
   const description = PERMISSION_DESCRIPTIONS[permission];
-  return description ? `${permission} (${description})` : permission;
+  return description ? `${permission} (${inSupplierWording(description, supplierName)})` : permission;
 }
 
 function manufacturerPartNumberOf(identify: IdentifyResponse | null | undefined): string | null {

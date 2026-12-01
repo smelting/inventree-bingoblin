@@ -444,12 +444,13 @@ function PartCheckSection({
 }
 
 function MissingPermissions({ permissions }: { permissions: string[] }) {
+  const supplierName = useSupplierName();
   return (
     <Stack gap={0} data-missing-permissions={permissions.join(' ')}>
       <Text size='sm'>Missing InvenTree permissions; an admin can grant them:</Text>
       {permissions.map((permission) => (
         <Text key={permission} size='sm' fw={600}>
-          {missingPermissionText(permission)}
+          {missingPermissionText(permission, supplierName)}
         </Text>
       ))}
     </Stack>
