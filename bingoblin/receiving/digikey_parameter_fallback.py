@@ -1,4 +1,4 @@
-"""DigiKey as a second source for the category parameters that an LCSC (later Mouser) bag's own supplier left empty.
+"""DigiKey as a second source for the category parameters that an LCSC or Mouser bag's own supplier left empty.
 
 When: only for a bag whose supplier is not DigiKey, only for the category templates nothing else filled
 (category_parameters.py asks only then), only with DigiKey credentials set, and only while DigiKey's last reported

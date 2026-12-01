@@ -239,9 +239,9 @@ Nothing a category asks for is dropped silently. For a `new_part` whose category
 
 | `source` | Meaning |
 |---|---|
-| `supplier` | The label's supplier fills it (its row is also in `parameters`). LCSC's package (`encapStandard`) arrives as one more LCSC parameter named "Package", which fills a "Package" template by name and the starter tree's "Package / Case" by its LCSC alias. |
+| `supplier` | The label's supplier fills it (its row is also in `parameters`). LCSC's package (`encapStandard`) arrives as one more LCSC parameter named "Package", which fills a "Package" template by name and the starter tree's "Package / Case" by its LCSC alias. Mouser's "Case Code - in" (0402) fills "Package / Case" by its Mouser alias. |
 | `category_default` | The category's default value. A proposal: the user may overwrite it or clear it. |
-| `digikey_fallback` | For a non-DigiKey bag (LCSC, later Mouser): the value DigiKey gives for the same part. A proposal, as above. |
+| `digikey_fallback` | For a non-DigiKey bag (LCSC or Mouser): the value DigiKey gives for the same part. A proposal, as above. |
 | `user` | The value the user typed, as stored. |
 | `left_empty` | No source, and `leave_missing_parameters_empty` is set. |
 | `missing` | No source yet. `receive/` refuses with `category_parameters_missing`. |

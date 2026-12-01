@@ -29,7 +29,9 @@ from bingoblin.tests.digikey_api_test_support import json_response, recorded_fix
 from bingoblin.tests.lcsc_api_test_support import recorded_lcsc_response
 from bingoblin.tests.test_check_integration import CHECK_ID, CheckTestCase, LABEL_DIGIKEY_NUMBER
 from bingoblin.tests.test_identify_integration import PRODUCT_33R0, STACKPOLE_EXACT_NAME
+from bingoblin.tests.mouser_api_test_support import mouser_response
 from bingoblin.tests.test_lcsc_integration import LcscTestCase
+from bingoblin.tests.test_mouser_integration import MouserTestCase
 from bingoblin.tests.test_plugin_integration import PLUGIN_SLUG
 
 SAMSUNG = 'Samsung Electro-Mechanics'
@@ -294,6 +296,81 @@ class DigiKeyFallbackIdentityTest(MlccTestCase):
         category_parameters = data['receive_plan']['category_parameters']
         self.assertEqual(category_parameters['digikey_fallback']['status'], 'not_needed')
         self.assertEqual(len(self.transport.api_requests), 1)
+
+
+class MouserCategoryParameterTest(MouserTestCase):
+    """A Mouser bag gets the same treatment as an LCSC one: the NTC thermistor NTCG103JF103JTDS (TDK) received into a
+    category of five templates. Mouser fills Resistance, Tolerance and, from "Case Code - in", Package / Case; DigiKey's
+    listing (the synthetic MLCC listing renumbered to the thermistor) fills Mounting Type; Operating Temperature is left
+    to the user."""
+
+    def setUp(self):
+        super().setUp()
+        self.thermistors = PartCategory.objects.create(name='Thermistors')
+        for name, units in (
+            ('Resistance', 'ohm'),
+            ('Tolerance', ''),
+            ('Package / Case', ''),
+            ('Mounting Type', ''),
+            ('Operating Temperature', ''),
+        ):
+            template = ParameterTemplate.objects.create(name=name, units=units)
+            PartCategoryParameterTemplate.objects.create(category=self.thermistors, template=template, default_value='')
+
+    def digikey_listing_of_the_thermistor(self) -> object:
+        fixture = recorded_fixture(DIGIKEY_LISTING_OF_THE_MLCC)
+        body = copy.deepcopy(fixture['body'])
+        for product in body['Products']:
+            product['Manufacturer'] = {'Id': 445, 'Name': 'TDK'}
+            product['ManufacturerProductNumber'] = 'NTCG103JF103JTDS'
+        return json_response(200, body, fixture['rate_limit_headers'])
+
+    def sources(self, data: dict) -> dict:
+        rows = data['receive_plan']['category_parameters']['rows']
+        return {each['template']['name']: (each['source'], each['value']) for each in rows}
+
+    def test_mouser_fills_its_attributes_and_digikey_the_gaps(self):
+        self.mouser_answers(mouser_response('NTCG103JF103JTDS'))
+        self.digikey_answers(self.digikey_listing_of_the_thermistor())
+        data = self.identify_mouser(part_category_id=self.thermistors.pk)
+        self.assertEqual(
+            self.sources(data),
+            {
+                'Mounting Type': ('digikey_fallback', 'Surface Mount, MLCC'),
+                'Operating Temperature': ('missing', None),
+                'Package / Case': ('supplier', '0402'),
+                'Resistance': ('supplier', '10k'),
+                'Tolerance': ('supplier', '5 %'),
+            },
+        )
+        rows = {each['template']['name']: each for each in data['receive_plan']['category_parameters']['rows']}
+        self.assertEqual(rows['Package / Case']['supplier_parameter_name'], 'Case Code - in')
+        self.assertEqual(data['receive_plan']['category_parameters']['digikey_fallback']['status'], 'filled')
+        self.assertFalse(SupplierPart.objects.filter(supplier=self.digikey).exists())
+
+    def test_a_mouser_receive_waits_for_the_missing_template_then_records_every_source(self):
+        self.plugin.set_setting('DIGIKEY_CLIENT_ID', '')
+        self.mouser_answers(mouser_response('NTCG103JF103JTDS'))
+        refused = self.receive_mouser(part_category_id=self.thermistors.pk)
+        self.assertEqual(refused['outcome'], 'category_parameters_missing', refused['message'])
+        self.assertEqual(
+            sorted(each['name'] for each in refused['category_parameter_errors']),
+            ['Mounting Type', 'Operating Temperature'],
+        )
+        self.assertFalse(StockItem.objects.exists())
+
+        self.mouser_answers(mouser_response('NTCG103JF103JTDS'))
+        mounting = ParameterTemplate.objects.get(name='Mounting Type')
+        data = self.receive_mouser(
+            part_category_id=self.thermistors.pk,
+            category_parameter_values=[{'parameter_template_id': mounting.pk, 'value': 'Surface Mount'}],
+            leave_missing_parameters_empty=True,
+        )
+        self.assertEqual(data['outcome'], 'received', data['message'])
+        recorded = {each['name']: each['source'] for each in self.receipt_of(data)['category_parameters']}
+        self.assertEqual(recorded['Package / Case'], 'supplier')
+        self.assertEqual(recorded['Mounting Type'], 'user')
+        self.assertEqual(recorded['Operating Temperature'], 'left_empty')
 
 
 class CategoryParameterReceiveTest(MlccTestCase):
