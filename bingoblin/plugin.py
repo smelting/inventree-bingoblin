@@ -1,5 +1,5 @@
-"""Plugin registration: settings, the scan, identify, receive, picker and remembered-choice endpoints, the receiving
-page route and its navigation entry."""
+"""Plugin registration: settings, the scan, identify, receive, check, picker, remembered-choice and starter-category
+endpoints, the receiving page route and its navigation entry."""
 
 from django.urls import path
 
@@ -24,6 +24,7 @@ from .api.identify_views import (
 from .api.check_views import PartCheckView, StockCheckView
 from .api.receive_views import ReceiveView
 from .api.scan_views import ScanBarcodeView
+from .api.starter_category_views import StarterCategoryApplyView, StarterCategoryPlanView
 from .suppliers.digikey_api.client_provider import DigiKeyClientProvider, digikey_client_provider
 from .suppliers.digikey_api.credentials import DigiKeyCredentials
 from .suppliers.product_photos import ProductPhotoDownloader, product_photo_downloader
@@ -157,6 +158,16 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
                 'remembered-parameter-mappings/<int:digikey_parameter_id>/',
                 RememberedParameterMappingDetailView.as_view(plugin=self),
                 name='remembered-parameter-mapping',
+            ),
+            path(
+                'starter-categories/plan/',
+                StarterCategoryPlanView.as_view(plugin=self),
+                name='starter-categories-plan',
+            ),
+            path(
+                'starter-categories/apply/',
+                StarterCategoryApplyView.as_view(plugin=self),
+                name='starter-categories-apply',
             ),
         ]
 
