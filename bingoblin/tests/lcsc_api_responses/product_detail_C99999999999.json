@@ -1,0 +1,10 @@
+{
+  "_fixture_provenance": "Live answer for productCode=C99999999999 (no such part) recorded 2026-11-30: HTTP 200 with a null result.",
+  "status_code": 200,
+  "body": {
+    "code": 200,
+    "msg": null,
+    "result": null,
+    "ok": true
+  }
+}

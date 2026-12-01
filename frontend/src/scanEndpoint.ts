@@ -17,6 +17,19 @@ export type ScannedLabel = {
   scan_is_garbled: boolean;
 };
 
+/**
+ * A scan the server refused as not a supplier label (a short one-dimensional code, such as a reel code): the card
+ * offers manual entry instead, with suggestedSupplier preselected when the server named one.
+ */
+export type ManualEntryHint = { suggestedSupplier: string | null };
+
+export function manualEntryHintFromFailedRequest(error: any): ManualEntryHint | null {
+  const responseData = error?.response?.data;
+  if (!responseData?.not_a_supplier_label) return null;
+  const suggested = responseData.suggested_manual_supplier;
+  return { suggestedSupplier: typeof suggested === 'string' && suggested ? suggested : null };
+}
+
 export function errorMessageFromFailedRequest(error: any): string {
   const responseData = error?.response?.data;
   if (responseData?.error) return responseData.error;

@@ -68,7 +68,7 @@ def check_plan_for(
             result.lookup.verified_product,
             result.label.supplier,
             identify_request.parameter_template_choices,
-            RememberedParameterMappings(plugin.SLUG),
+            RememberedParameterMappings(plugin.SLUG, result.label.supplier),
             download_part_photos=plugin.download_part_photos_setting(),
         )
     return CheckPlan(

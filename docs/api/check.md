@@ -12,6 +12,10 @@ All endpoints are under `/plugin/bingoblin/`, need a signed-in user, and return 
 
 The JSON examples below were produced by the backend code in the test environment: a picked 33 Ω bag (dummy sales order `10000001`, invoice `200000002`) received by BinGoblin into stock item 1, on a part whose DigiKey supplier part is `RMCF0805FT33R0CT-ND`. The part has the parameters `resistance` = `33 Ohms` (template units `ohm`, written before 0.4.1) and `Tolerance` = `±5%`, and no image. Repeated part, company and template objects are shortened to `{...}`.
 
+## LCSC
+
+Check mode works the same for an LCSC bag: identity goes by the LCSC supplier part whose SKU is the C-number, then MPN plus manufacturer; the part check compares the part with LCSC's parameters and photo (host `assets.lcsc.com`), and the bag's own stock items are found by the LCSC receipt fields (the bag id `pdi` when the label has one, else C-number, label quantity, `on`, `pbn`; see [receive.md](receive.md#lcsc-bags)). A label-versus-LCSC conflict is resolved as for DigiKey. Where this page says DigiKey, read the label's supplier.
+
 ## Identity
 
 A check finds the existing part with the same rules as a receive, and never creates anything:

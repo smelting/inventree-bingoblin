@@ -26,12 +26,18 @@ from .api.receive_views import ReceiveView
 from .api.scan_views import ScanBarcodeView
 from .suppliers.digikey_api.client_provider import DigiKeyClientProvider, digikey_client_provider
 from .suppliers.digikey_api.credentials import DigiKeyCredentials
+from .suppliers.lcsc_api.client import LcscApiClient, LcscClientProvider, lcsc_client_provider
 from .suppliers.product_photos import ProductPhotoDownloader, product_photo_downloader
+from .suppliers.supplier_profiles import (
+    DIGIKEY_SUPPLIER_COMPANY_SETTING,
+    LCSC_SUPPLIER_COMPANY_SETTING,
+    profile_of,
+)
 
 RECEIVE_PAGE_ROUTE_PATH = 'receive'
 DIGIKEY_CLIENT_ID_SETTING = 'DIGIKEY_CLIENT_ID'
 DIGIKEY_CLIENT_SECRET_SETTING = 'DIGIKEY_CLIENT_SECRET'
-DIGIKEY_SUPPLIER_COMPANY_SETTING = 'DIGIKEY_SUPPLIER_COMPANY'
+LCSC_LOOKUPS_SETTING = 'LCSC_LOOKUPS'
 DOWNLOAD_PART_PHOTOS_SETTING = 'DOWNLOAD_PART_PHOTOS'
 KEEP_EMPTY_CATEGORY_PARAMETERS_SETTING = 'KEEP_EMPTY_CATEGORY_PARAMETERS'
 
@@ -71,6 +77,19 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
             'model': 'company.company',
             'model_filters': {'is_supplier': True},
         },
+        LCSC_LOOKUPS_SETTING: {
+            'name': 'Look up LCSC parts',
+            'description': 'Identify LCSC bags with LCSC\'s public product data (wmsc.lcsc.com, no account or key). '
+            'Off: LCSC bags are not identified',
+            'validator': bool,
+            'default': True,
+        },
+        LCSC_SUPPLIER_COMPANY_SETTING: {
+            'name': 'LCSC supplier company',
+            'description': 'The supplier company that is LCSC. Leave empty to use the only supplier named like LCSC',
+            'model': 'company.company',
+            'model_filters': {'is_supplier': True},
+        },
         DOWNLOAD_PART_PHOTOS_SETTING: {
             'name': 'Add product photos to parts',
             'description': 'When a receive creates a new part, download the supplier\'s product photo and set it as '
@@ -80,7 +99,7 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
         },
         KEEP_EMPTY_CATEGORY_PARAMETERS_SETTING: {
             'name': 'Keep empty category parameters',
-            'description': 'Keep category parameters that DigiKey has no value for (empty) on new parts',
+            'description': 'Keep category parameters that the supplier has no value for (empty) on new parts',
             'validator': bool,
             'default': False,
         },
@@ -101,6 +120,19 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
     def digikey_supplier_company_setting(self) -> object:
         return self.get_setting(DIGIKEY_SUPPLIER_COMPANY_SETTING)
 
+    def supplier_company_setting(self, supplier) -> object:
+        return self.get_setting(profile_of(supplier).supplier_company_setting_key)
+
+    def lcsc_client_provider(self) -> LcscClientProvider:
+        """The process-wide provider, as this module imported it; tests replace its transport_factory."""
+        return lcsc_client_provider
+
+    def lcsc_client(self) -> LcscApiClient | None:
+        """The process-wide LCSC client, or None while the LCSC_LOOKUPS setting is off."""
+        if not bool(self.get_setting(LCSC_LOOKUPS_SETTING)):
+            return None
+        return self.lcsc_client_provider().client()
+
     def download_part_photos_setting(self) -> bool:
         return bool(self.get_setting(DOWNLOAD_PART_PHOTOS_SETTING))
 
@@ -113,6 +145,9 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
 
     def set_digikey_supplier_company_setting(self, company, user) -> None:
         self.set_setting(DIGIKEY_SUPPLIER_COMPANY_SETTING, company.pk, user=user)
+
+    def set_supplier_company_setting(self, supplier, company, user) -> None:
+        self.set_setting(profile_of(supplier).supplier_company_setting_key, company.pk, user=user)
 
     def setup_urls(self):
         return [

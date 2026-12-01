@@ -29,6 +29,7 @@ from ..scanner.scanned_label import Supplier
 
 PRODUCT_PHOTO_HOSTS_BY_SUPPLIER: dict[Supplier, frozenset[str]] = {
     Supplier.DIGIKEY: frozenset({'mm.digikey.com'}),
+    Supplier.LCSC: frozenset({'assets.lcsc.com'}),
 }
 PHOTO_DOWNLOAD_TOTAL_SECONDS = 10.0
 PHOTO_CONNECT_TIMEOUT_SECONDS = 5.0

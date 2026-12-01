@@ -8,6 +8,7 @@
 import type { CheckMode, ScanMode } from './checkEndpoint.ts';
 import type { DigiKeyRateLimit, IdentifyOutcome, IdentifyResponse } from './identifyEndpoint.ts';
 import { checkedSummaryText } from './checkPresentation.ts';
+import { DEFAULT_SUPPLIER_NAME, inSupplierWording, supplierNameOfLabel } from './supplierWording.ts';
 import { checkOfAttempt, checkPlanOfAttempt } from './checkQueue.ts';
 import { receivedSummaryText } from './receiveOutcomePresentation.ts';
 import { receiveOfAttempt } from './receiveQueue.ts';
@@ -60,6 +61,12 @@ export const PRESENTATION_BY_OUTCOME: Record<IdentifyOutcome, OutcomePresentatio
   digikey_request_rejected: blocking('DigiKey rejected the request', 'DigiKey rejected'),
   digikey_malformed_response: blocking('DigiKey answered with something unreadable', 'DigiKey unreadable'),
   digikey_supplier_company_unclear: blocking('Blocked: the DigiKey supplier company is unclear', 'Supplier unclear'),
+  lcsc_lookups_off: blocking('LCSC lookups are switched off', 'LCSC off'),
+  lcsc_rate_limited: blocking("BinGoblin's LCSC request limit is reached", 'Rate limited', true),
+  lcsc_unreachable: blocking('LCSC did not answer', 'LCSC unreachable', true),
+  lcsc_server_error: blocking('LCSC server error', 'LCSC error', true),
+  lcsc_malformed_response: blocking('LCSC answered with something unreadable', 'LCSC unreadable'),
+  lcsc_not_found: blocking('LCSC part number not found', 'Not found'),
 };
 
 /** An outcome this page does not know (a newer server) blocks, so it can never lead to receiving. */
@@ -84,11 +91,21 @@ const EXISTING_PART_WORDING_BY_CHECK_MODE: Record<CheckMode, { title: string; se
 };
 
 /**
- * The outcome's look on a card scanned in mode. A check never adds stock, so on a stock or part check card the
- * existing part box describes the check instead; every other outcome, and every receive card, looks as always.
+ * The outcome's look on a card scanned in mode, worded for the label's supplier ("Blocked: the label and LCSC
+ * disagree"). A check never adds stock, so on a stock or part check card the existing part box describes the check
+ * instead; every other outcome, and every receive card, looks as always.
  */
-export function presentationOfOutcomeInMode(outcome: string, mode: ScanMode): OutcomePresentation {
-  const presentation = presentationOfOutcome(outcome);
+export function presentationOfOutcomeInMode(
+  outcome: string,
+  mode: ScanMode,
+  supplierName: string = DEFAULT_SUPPLIER_NAME,
+): OutcomePresentation {
+  const generic = presentationOfOutcome(outcome);
+  const presentation = {
+    ...generic,
+    title: inSupplierWording(generic.title, supplierName),
+    badge: inSupplierWording(generic.badge, supplierName),
+  };
   if (mode === 'receive' || outcome !== 'add_stock_to_existing_part') {
     return presentation;
   }
@@ -202,7 +219,11 @@ export function scanAttemptSummary(attempt: ScanAttempt): ScanSummary {
   if (!lookup.response) {
     return { badge: 'Lookup failed', color: 'red', text: lookup.requestErrorMessage ?? 'The lookup failed.' };
   }
-  const presentation = presentationOfOutcome(lookup.response.outcome);
+  const presentation = presentationOfOutcomeInMode(
+    lookup.response.outcome,
+    'receive',
+    supplierNameOfLabel(lookup.response.label),
+  );
   return {
     badge: presentation.badge,
     color: presentation.color,

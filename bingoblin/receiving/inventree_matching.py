@@ -18,10 +18,16 @@ Order, each step only when the previous one let the scan through:
 A user's pick of an existing manufacturer, made when no name matched exactly, is remembered for DigiKey's
 manufacturer id unless the scan ends in a conflict. A "new manufacturer" pick is not remembered here: the company
 does not exist yet. Milestone 3 records it with remember_choice_for_created_manufacturer once it creates the company.
+
+An LCSC-verified component takes the same steps against the LCSC supplier company, with LCSC's part numbers and
+manufacturer ids; the catalog it is matched in is the LCSC one (remembered manufacturers by LCSC's brand id). The
+"digikey_" names stand for the verifying supplier, and every message names it.
 """
 
 from dataclasses import dataclass
 from enum import StrEnum
+
+from ..scanner.scanned_label import Supplier
 
 from .inventree_catalog import (
     CompanyRecord,
@@ -58,12 +64,18 @@ class InventreeConflictKind(StrEnum):
 
 @dataclass(frozen=True)
 class VerifiedComponent:
-    """What DigiKey verified; digikey_skus are the label's SKU (when any) and every DigiKey number of the product."""
+    """What the supplier verified; digikey_skus are the label's SKU (when any) and every supplier part number of the
+    product, and the manufacturer id is in the supplier's numbering."""
 
     digikey_manufacturer_id: int
     digikey_manufacturer_name: str
     manufacturer_part_number: str
     digikey_skus: tuple[str, ...]
+    supplier: Supplier = Supplier.DIGIKEY
+
+    @property
+    def supplier_name(self) -> str:
+        return self.supplier.value
 
 
 @dataclass(frozen=True)
@@ -210,7 +222,8 @@ class _Matcher:
         self.digikey_supplier = supplier_resolution.company
         if self.digikey_supplier is None:
             self.notices.append(
-                'InvenTree has no DigiKey supplier company, so no DigiKey supplier part was checked for conflicts.'
+                f'InvenTree has no {self.component.supplier_name} supplier company, so no '
+                f'{self.component.supplier_name} supplier part was checked for conflicts.'
             )
         else:
             self.digikey_supplier_parts = self.catalog.supplier_parts_with_skus(
@@ -234,7 +247,8 @@ class _Matcher:
     def conflict_match(self, conflicts: list[InventreeConflict]) -> InventreeMatch:
         return self.match(
             InventreeMatchOutcome.INVENTREE_CONFLICT,
-            'An InvenTree DigiKey supplier part disagrees with DigiKey. Manufacturer and MPN outrank the DigiKey '
+            f'An InvenTree {self.component.supplier_name} supplier part disagrees with {self.component.supplier_name}. '
+            f'Manufacturer and MPN outrank the {self.component.supplier_name} '
             'part number, so receiving is blocked until the supplier part is corrected.',
             conflicts=tuple(conflicts),
         )
@@ -272,7 +286,7 @@ class _Matcher:
                         message=(
                             f'InvenTree supplier part "{supplier_part.sku}" is manufacturer part number '
                             f'"{manufacturer_part.manufacturer_part_number}" ({manufacturer_part.manufacturer.name}), '
-                            f'but DigiKey says "{component.manufacturer_part_number}" '
+                            f'but {component.supplier_name} says "{component.manufacturer_part_number}" '
                             f'({component.digikey_manufacturer_name}).'
                         ),
                     )
@@ -297,7 +311,7 @@ class _Matcher:
                     message=(
                         f'InvenTree supplier part "{supplier_part.sku}" belongs to manufacturer '
                         f'"{manufacturer_part.manufacturer.name}", but this scan resolved the manufacturer to '
-                        f'{resolved_name} (DigiKey: "{self.component.digikey_manufacturer_name}").'
+                        f'{resolved_name} ({self.component.supplier_name}: "{self.component.digikey_manufacturer_name}").'
                     ),
                 )
             )
@@ -327,7 +341,7 @@ class _Matcher:
             self.manufacturer = exact_name_matches[0]
             if self.manufacturer_choice is not None and self.manufacturer_choice.company_id != self.manufacturer.company_id:
                 self.reject_manufacturer_choice(
-                    f'InvenTree manufacturer "{self.manufacturer.name}" has DigiKey\'s name exactly, so it is used.'
+                    f'InvenTree manufacturer "{self.manufacturer.name}" has {self.component.supplier_name}\'s name exactly, so it is used.'
                 )
             return None
 
@@ -365,13 +379,13 @@ class _Matcher:
                     and self.manufacturer_choice.company_id != remembered_company.company_id
                 ):
                     self.reject_manufacturer_choice(
-                        f'DigiKey manufacturer "{remembered.digikey_manufacturer_name}" is remembered as InvenTree '
+                        f'{self.component.supplier_name} manufacturer "{remembered.digikey_manufacturer_name}" is remembered as InvenTree '
                         f'manufacturer "{remembered_company.name}"; forget that choice to pick another.'
                     )
                 return None
             self.catalog.forget_manufacturer_choice(self.component.digikey_manufacturer_id)
             self.notices.append(
-                f'The remembered manufacturer for DigiKey\'s "{remembered.digikey_manufacturer_name}" '
+                f'The remembered manufacturer for {self.component.supplier_name}\'s "{remembered.digikey_manufacturer_name}" '
                 f'(company {remembered.company_id}) no longer exists or is no longer a manufacturer; '
                 'the choice was forgotten. Pick the manufacturer again.'
             )

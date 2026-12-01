@@ -44,11 +44,7 @@ class ScanBarcodeView(APIView):
                 )
         except UnrecognizedBarcodeError as error:
             return Response(
-                {
-                    'error': str(error),
-                    'raw_barcode': attributes.get('barcode', attributes.get('supplier_sku', '')),
-                },
-                status=400,
+                error.response_body(attributes.get('barcode', attributes.get('supplier_sku', ''))), status=400
             )
 
         return Response({'label': label.as_json_dict()})

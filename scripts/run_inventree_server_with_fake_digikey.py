@@ -1,4 +1,5 @@
-"""Runs InvenTree's manage.py (from its directory) with every DigiKey API request answered by e2e/fake_digikey_api.py.
+"""Runs InvenTree's manage.py (from its directory) with every DigiKey API request answered by e2e/fake_digikey_api.py
+and every LCSC request by e2e/fake_lcsc_api.py, so the browser tests never reach either supplier.
 
 Usage, inside the browser-test environment: python run_inventree_server_with_fake_digikey.py runserver 127.0.0.1:8765
 While it runs, BROWSER_TEST_FAKE_DIGIKEY_MARKER_FILE holds its process id, so the browser tests can refuse to give
@@ -16,6 +17,7 @@ sys.path.insert(0, str(REPOSITORY_ROOT / 'e2e'))
 sys.path.insert(0, os.getcwd())
 
 from fake_digikey_api import install_fake_digikey_into_requests  # noqa: E402
+from fake_lcsc_api import install_fake_lcsc_into_requests  # noqa: E402
 
 
 def write_marker_file_naming_this_process(marker_file: Path) -> None:
@@ -32,6 +34,7 @@ def write_marker_file_naming_this_process(marker_file: Path) -> None:
 
 def main() -> None:
     install_fake_digikey_into_requests()
+    install_fake_lcsc_into_requests()
     write_marker_file_naming_this_process(Path(os.environ['BROWSER_TEST_FAKE_DIGIKEY_MARKER_FILE']))
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'InvenTree.settings')
     from django.core.management import execute_from_command_line

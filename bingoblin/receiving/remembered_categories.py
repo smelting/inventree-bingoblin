@@ -4,6 +4,9 @@ They live in this plugin's PluginConfig.metadata under REMEMBERED_CATEGORIES_MET
 the remembered manufacturer choices, as {"<DigiKey category id>": {category_id, digikey_category_name,
 chosen_by_username, chosen_at}}. Every write is a read-modify-write of that one key inside a transaction holding a
 select_for_update lock on the PluginConfig row, and updates only the metadata column.
+
+LCSC choices are a separate store under their own key (suppliers/supplier_profiles.py), keyed by LCSC's catalogId;
+the "digikey_" field names stand for the supplier whose category it is.
 """
 
 from django.db import transaction
@@ -11,6 +14,9 @@ from django.utils import timezone
 
 from part.models import PartCategory
 from plugin.models import PluginConfig
+
+from ..scanner.scanned_label import Supplier
+from ..suppliers.supplier_profiles import profile_of
 
 REMEMBERED_CATEGORIES_METADATA_KEY = 'remembered_categories'
 
@@ -26,14 +32,16 @@ def category_json(category: PartCategory) -> dict:
 class RememberedCategoryChoices:
     """DigiKey category id -> InvenTree PartCategory choices stored on the PluginConfig row of plugin_slug."""
 
-    def __init__(self, plugin_slug: str):
+    def __init__(self, plugin_slug: str, supplier: Supplier = Supplier.DIGIKEY):
+        """supplier picks the store: its ids are that supplier's (supplier_profiles.py names each one's key)."""
         self.plugin_slug = plugin_slug
+        self.supplier = supplier
+        self.metadata_key = profile_of(supplier).remembered_categories_metadata_key
 
-    @staticmethod
-    def _stored_from(plugin_config: PluginConfig | None) -> dict:
+    def _stored_from(self, plugin_config: PluginConfig | None) -> dict:
         if plugin_config is None:
             return {}
-        stored = (plugin_config.metadata or {}).get(REMEMBERED_CATEGORIES_METADATA_KEY, {})
+        stored = (plugin_config.metadata or {}).get(self.metadata_key, {})
         return stored if isinstance(stored, dict) else {}
 
     @staticmethod
@@ -43,7 +51,7 @@ class RememberedCategoryChoices:
 
     def _write_stored(self, plugin_config: PluginConfig, stored: dict) -> None:
         metadata = dict(plugin_config.metadata or {})
-        metadata[REMEMBERED_CATEGORIES_METADATA_KEY] = stored
+        metadata[self.metadata_key] = stored
         PluginConfig.objects.filter(pk=plugin_config.pk).update(metadata=metadata)
 
     def _read_stored(self) -> dict:
