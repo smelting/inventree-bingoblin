@@ -6,8 +6,11 @@ name: Claude Code
 # The action itself also refuses any actor without write access. There is no pull_request_target trigger, and review
 # comments on pull requests from forks are skipped.
 #
-# Authentication: add ONE repository secret, CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY.
-# Both inputs are passed below; the action uses whichever is non-empty, so nothing here needs to change.
+# Authentication: workload identity federation through GitHub's OIDC token, configured with repository VARIABLES
+# ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID and optionally
+# ANTHROPIC_WORKSPACE_ID. No static credential is passed: an API key or OAuth token would override federation.
+# The job is skipped while ANTHROPIC_FEDERATION_RULE_ID is empty. The trust gate sits in the job-level `if:`, so no
+# OIDC token is minted for an untrusted commenter.
 
 on:
   issues:
@@ -27,6 +30,8 @@ jobs:
   claude:
     name: Claude Code
     if: >-
+      vars.ANTHROPIC_FEDERATION_RULE_ID != ''
+      && (
       (
         github.event_name == 'issues'
         && github.event.label.name == 'claude'
@@ -43,6 +48,7 @@ jobs:
         && github.event.pull_request.head.repo.full_name == github.repository
         && contains(github.event.comment.body, '@claude')
         && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+      )
       )
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -66,8 +72,10 @@ jobs:
         run: npm ci
       - uses: anthropics/claude-code-action@v1
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          anthropic_workspace_id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
           label_trigger: claude
           trigger_phrase: "@claude"
           additional_permissions: |
