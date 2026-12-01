@@ -1,4 +1,4 @@
-"""LCSC bags on the real Scan & Receive page: the QR label is typed by the scanner, looked up on the recorded fake LCSC
+"""LCSC bags on the real BinGoblin page: the QR label is typed by the scanner, looked up on the recorded fake LCSC
 (e2e/fake_lcsc_api.py) and received into InvenTree, and the label/LCSC mismatch and a dead LCSC block the card.
 
 LCSC needs no credentials, so the lcsc_is_the_recorded_fake fixture refuses any server whose LCSC could be the live

@@ -1,4 +1,4 @@
-"""Check mode on the real Scan & Receive page: the mode toggle, a stock check whose count lands on the bag's stock item
+"""Check mode on the real BinGoblin page: the mode toggle, a stock check whose count lands on the bag's stock item
 (with InvenTree's stock count tracking entry), and a part check where only the ticked parameter is overwritten.
 
 DigiKey is the recorded fake (e2e/fake_digikey_api.py). The receive test module's catalog fixtures arrange and clean

@@ -57,7 +57,9 @@ def inventree_server_url() -> str:
 
 
 @pytest.fixture(scope='session')
-def logged_in_storage_state(browser, inventree_server_url) -> dict:
+def logged_in_storage_state(browser, inventree_server_url, inventree_rest_api) -> dict:
+    """The REST client is requested first: a browser login as the very first request to a freshly started server is
+    rejected on the next call (401), so the token request goes ahead of it whichever test runs first."""
     context = browser.new_context()
     try:
         log_in_through_web_ui(

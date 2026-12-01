@@ -10,7 +10,7 @@ Formerly named inventree-scan-import.
 
 Scan the bags from your component orders with a USB barcode scanner and receive them into InvenTree stock. No typing, no purchase order.
 
-![A scanned DigiKey bag on the Scan & Receive page: what Receive will create, the part parameters from DigiKey, category and quantity](docs/images/scan-and-receive.png)
+![A scanned DigiKey bag on the BinGoblin page: what Receive will create, the part parameters from DigiKey, category and quantity](docs/images/scan-and-receive.png)
 
 ## Why
 
@@ -26,7 +26,7 @@ It is built around one rule: **the component's identity must be right.** The man
 | Mouser | Planned | Planned | Planned |
 | LCSC | Yes: the QR code on LCSC bags | Yes, via LCSC's public product data (no key needed) | Yes |
 
-- **Scan & Receive page** in the InvenTree web UI. Scans queue in order and none are dropped, even if you scan faster than the server answers.
+- **BinGoblin page** in the InvenTree web UI. Scans queue in order and none are dropped, even if you scan faster than the server answers.
 - **DigiKey lookup.** Every good scan is checked against DigiKey's Product Information API. A label that disagrees with DigiKey waits until you choose, per difference, the label's value, DigiKey's or (for the MPN, after confirming you checked the bag) a typed one; the choices are recorded with the stock item or check. A cut-tape number DigiKey no longer lists is recognised as the same part in other packaging.
 - **LCSC lookup.** An LCSC bag is looked up by its LCSC part number (C17168) on LCSC's public product data; no account or key is needed. A label whose MPN or part number LCSC does not confirm waits for the same per-difference choice. Manufacturer, category, parameters and photo come from LCSC, and LCSC is its own supplier company with its own remembered choices.
 - **Matching to your InvenTree data.** Existing manufacturers, parts and DigiKey supplier parts are found by exact values. Similar manufacturer names are suggested, never picked for you.
@@ -49,7 +49,7 @@ It is built around one rule: **the component's identity must be right.** The man
 - InvenTree **1.7.0 or later**, with plugins enabled.
 - For DigiKey bags: a DigiKey API app (free). See [DigiKey API setup](#digikey-api-setup). LCSC bags need nothing.
 - A USB 2D barcode scanner in keyboard (HID keyboard-wedge) mode that can read DataMatrix codes.
-- A desktop browser for the Scan & Receive page.
+- A desktop browser for the BinGoblin page.
 
 The frontend is prebuilt into the package, so no Node.js is needed to install it.
 
@@ -83,7 +83,7 @@ Then, in every case:
 1. In **Admin Center > Plugin settings**, enable **URL integration** and **interface integration**.
 2. In **Admin Center > Plugins**, activate **BinGoblin**.
 3. Collect static files (`invoke static`, or restart with **Check Plugins on Startup** enabled).
-4. Reload the page. **Scan & Receive** appears in the top navigation bar.
+4. Reload the page. **BinGoblin** appears in the top navigation bar.
 
 Details, version pinning and troubleshooting: [Installation](https://github.com/smelting/inventree-bingoblin/wiki/Installation).
 
@@ -117,7 +117,7 @@ Templates attached to the part's category (Admin Center > Part Categories, categ
 
 ## Starter categories
 
-No category tree yet? Open **Scan & Receive > Starter categories**.
+No category tree yet? Open **BinGoblin > Settings > Starter categories**.
 
 1. **Pick the leaves you stock.** Families are ticked as a whole, or one leaf at a time. Expand a leaf to see its parameter templates, each with its units and a badge: **new**, **exists** or **conflict**.
 2. **Choose where it goes.** Use **Under** to pick a parent category; the default is the top level.
@@ -144,8 +144,8 @@ More: [Starter Categories](https://github.com/smelting/inventree-bingoblin/wiki/
 ## Quick start
 
 1. **Enable the plugin** and enter your DigiKey credentials (above).
-2. **Set up your scanner.** Open **Scan & Receive > Scanner setup**. For a NETUM C750, follow the guided steps. For another scanner, see [Supported scanners](#supported-scanners).
-3. **Choose a stock location** at the top of the **Receive** tab.
+2. **Set up your scanner.** Open **BinGoblin > Settings > Scanner setup**. For a NETUM C750, follow the guided steps. For another scanner, see [Supported scanners](#supported-scanners).
+3. **Choose a stock location** at the top of the **Scan** tab.
 4. **Scan a bag.** Each scan becomes a card. The plugin decodes the label, looks it up at DigiKey and matches it to InvenTree.
 5. **Answer any question** on the card, for example which manufacturer or which category.
 6. **Press Receive.** Nothing is written to InvenTree before you do. The card turns green and links to the new stock item.
@@ -154,7 +154,7 @@ Card outcomes and what to do about each: [Scanning and Receiving](https://github
 
 ## Stock check and part check
 
-The toggle at the top of the **Receive** tab picks what a scan does: **Receive** (the default), **Stock check** or **Part check**. The browser remembers the choice, and each card keeps the mode it was scanned in. A check finds the part as a receive does (by the DigiKey supplier part, otherwise by MPN and manufacturer); when that is not certain, or the part does not exist, the card says why and nothing is written (a missing part can be switched to Receive on the card).
+The toggle at the top of the **Scan** tab picks what a scan does: **Receive** (the default), **Stock check** or **Part check**. The browser remembers the choice, and each card keeps the mode it was scanned in. A check finds the part as a receive does (by the DigiKey supplier part, otherwise by MPN and manufacturer); when that is not certain, or the part does not exist, the card says why and nothing is written (a missing part can be switched to Receive on the card).
 
 - **Stock check** needs the InvenTree permission `stock.change`. The stock item this bag was received into is chosen; otherwise pick one from the part's stock items. Type the count (or press *Use label quantity*) and press **Record count**.
 - **Part check** needs `part.change`. Nothing is written until **Apply ticked changes**. Missing parameters and a reformat of the same value are ticked; a different value is not. A part without an image is offered DigiKey's photo, ticked; replacing an existing image is offered unticked.
@@ -186,6 +186,7 @@ More: [Scanner Setup](https://github.com/smelting/inventree-bingoblin/wiki/Scann
 | 4 | LCSC labels (done in 0.6.0); Mouser labels | In progress |
 | 5 | Stock check and part check modes on the scan page | Done in 0.5.0 |
 | 6 | Starter categories: a recommended category tree with parameter templates | Done in 0.7.0 |
+| 7 | BinGoblin page with Scan and Settings tabs | Done in 0.8.0 |
 | Later | Part check button on the part page, bulk part check, check out stock from a rescan | Planned |
 
 ## Documentation
