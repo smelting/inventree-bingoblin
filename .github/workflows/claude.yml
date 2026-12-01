@@ -6,11 +6,9 @@ name: Claude Code
 # The action itself also refuses any actor without write access. There is no pull_request_target trigger, and review
 # comments on pull requests from forks are skipped.
 #
-# Authentication: workload identity federation through GitHub's OIDC token, configured with repository VARIABLES
-# ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID and optionally
-# ANTHROPIC_WORKSPACE_ID. No static credential is passed: an API key or OAuth token would override federation.
-# The job is skipped while ANTHROPIC_FEDERATION_RULE_ID is empty. The trust gate sits in the job-level `if:`, so no
-# OIDC token is minted for an untrusted commenter.
+# Authentication: the repository secret CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`), so runs use the owner's
+# Claude plan and its usage limits. While the secret is missing every step after the first is skipped and the job ends
+# green. The trust gate sits in the job-level `if:`.
 
 on:
   issues:
@@ -30,8 +28,6 @@ jobs:
   claude:
     name: Claude Code
     if: >-
-      vars.ANTHROPIC_FEDERATION_RULE_ID != ''
-      && (
       (
         github.event_name == 'issues'
         && github.event.label.name == 'claude'
@@ -49,7 +45,6 @@ jobs:
         && contains(github.event.comment.body, '@claude')
         && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
       )
-      )
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -59,23 +54,31 @@ jobs:
       actions: read
       id-token: write
     steps:
+      - name: Check that the OAuth token secret exists
+        id: token
+        env:
+          HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          echo "present=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_TOKEN" != "true" ]; then echo "::notice::CLAUDE_CODE_OAUTH_TOKEN is not set; skipping."; fi
       - uses: actions/checkout@v5
+        if: steps.token.outputs.present == 'true'
         with:
           fetch-depth: 1
       - uses: actions/setup-node@v6
+        if: steps.token.outputs.present == 'true'
         with:
           node-version-file: frontend/.nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install page dependencies
+        if: steps.token.outputs.present == 'true'
         working-directory: frontend
         run: npm ci
       - uses: anthropics/claude-code-action@v1
+        if: steps.token.outputs.present == 'true'
         with:
-          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          anthropic_workspace_id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           label_trigger: claude
           trigger_phrase: "@claude"
           additional_permissions: |
