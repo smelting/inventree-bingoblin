@@ -73,6 +73,7 @@ import { newReceiveId } from './receiveId';
 import { receivedLinks } from './receiveOutcomePresentation';
 import {
   attemptCanQueueReceive,
+  attemptWithQuantityCarriedOver,
   attemptsWithReceiveAnswered,
   attemptsWithReceiveFormChanged,
   attemptsWithReceiveQueued,
@@ -513,6 +514,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
   const [expandedOverrides, setExpandedOverrides] = useState<Record<number, boolean>>({});
   const [manualSupplier, setManualSupplier] = useState<string | null>('DigiKey');
   const [manualSku, setManualSku] = useState('');
+  const [manualEntryCarriedQuantity, setManualEntryCarriedQuantity] = useState<number | null>(null);
   const manualSkuInputRef = useRef<HTMLInputElement>(null);
   const decodeRequestInFlight = useRef(false);
   const identifyRequestInFlight = useRef(false);
@@ -572,11 +574,18 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     };
   }, [returnFocusToScanInputWhenIdle]);
 
-  const enqueueScan = useCallback((typedText: string, requestBody: ScanRequestBody) => {
-    const attemptId = nextAttemptId.current++;
-    const mode = scanModeForNewScans.current;
-    setAttempts((previous) => [newScanAttempt(attemptId, typedText, requestBody, mode), ...previous]);
-  }, []);
+  const enqueueScan = useCallback(
+    (typedText: string, requestBody: ScanRequestBody, carriedLabelQuantity: number | null = null) => {
+      const attemptId = nextAttemptId.current++;
+      const mode = scanModeForNewScans.current;
+      const attempt = attemptWithQuantityCarriedOver(
+        newScanAttempt(attemptId, typedText, requestBody, mode),
+        carriedLabelQuantity,
+      );
+      setAttempts((previous) => [attempt, ...previous]);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (decodeRequestInFlight.current) return;
@@ -747,8 +756,9 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
 
   const submitManualEntry = () => {
     if (!manualSupplier || manualSku.trim() === '') return;
-    enqueueScan(manualSku, { supplier: manualSupplier, supplier_sku: manualSku });
+    enqueueScan(manualSku, { supplier: manualSupplier, supplier_sku: manualSku }, manualEntryCarriedQuantity);
     setManualSku('');
+    setManualEntryCarriedQuantity(null);
     focusScanInput();
   };
 
@@ -760,6 +770,17 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     retry: () => {
       setAttempts((previous) => attemptsWithLookupRequeued(previous, attemptId));
       focusScanInput();
+    },
+    enterManually: () => {
+      const label = attempts.find((each) => each.attemptId === attemptId)?.lookup?.response?.label;
+      if (!label?.supplier_sku) return;
+      setManualSupplier(SUPPLIER_CHOICES.includes(label.supplier) ? label.supplier : 'DigiKey');
+      setManualSku(label.supplier_sku);
+      setManualEntryCarriedQuantity(label.quantity);
+      window.setTimeout(() => {
+        manualSkuInputRef.current?.focus();
+        manualSkuInputRef.current?.scrollIntoView({ block: 'center' });
+      }, 0);
     },
     forgetRememberedManufacturer: (digikeyManufacturerId: number, supplierName: string) => {
       const lookUpAgainEveryScanThatUsedIt = () =>
@@ -834,6 +855,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
 
   const typePartNumberInstead = (hint: ManualEntryHint) => {
     if (hint.suggestedSupplier) setManualSupplier(hint.suggestedSupplier);
+    setManualEntryCarriedQuantity(null);
     manualSkuInputRef.current?.focus();
   };
 
@@ -908,7 +930,13 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
           ref={manualSkuInputRef}
           label='Or type a supplier part number'
           value={manualSku}
+          description={
+            manualEntryCarriedQuantity !== null
+              ? `From the blocked scan; its quantity ${manualEntryCarriedQuantity} is kept. Edit the number if needed.`
+              : undefined
+          }
           onChange={(event) => setManualSku(event.currentTarget.value)}
+          data-manual-sku-input='true'
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();

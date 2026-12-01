@@ -17,6 +17,7 @@ import type {
   InvenTreeManufacturerPart,
   InvenTreePart,
   InvenTreeSupplierPart,
+  RecordedConflictResolution,
 } from './identifyEndpoint.ts';
 import { supplierQueryOf } from './supplierWording.ts';
 
@@ -220,6 +221,8 @@ export type ReceiveResponse = {
   parameters_left_out_empty?: ParameterLeftOutEmpty[];
   previous_receipts?: PreviousReceipt[];
   missing_permissions?: string[];
+  /** received: the label-versus-DigiKey overrides recorded with the stock item. */
+  identity_conflict_resolutions?: RecordedConflictResolution[];
 };
 
 export type PartCategoriesResponse = { categories: PartCategoryListing[] };

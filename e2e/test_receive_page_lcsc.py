@@ -98,14 +98,31 @@ def test_an_lcsc_bag_is_received_with_lcsc_as_its_supplier(lcsc_catalog, receive
     assert stock_items[0]['location'] == lcsc_catalog['location']['pk']
 
 
-def test_an_lcsc_label_whose_mpn_lcsc_does_not_confirm_is_blocked(lcsc_catalog, receive_page):
+def test_an_lcsc_label_whose_mpn_lcsc_does_not_confirm_waits_for_a_confirmed_choice(lcsc_catalog, receive_page):
     scan(receive_page, LCSC_SCAN_WITH_ANOTHER_MPN)
-    card = receive_page.wait_for_outcome(1, 'identity_conflict')
-    card_text = card.inner_text().lower()
-    assert 'blocked: the label and lcsc disagree' in card_text
-    assert 'lcsc says' in card_text
-    assert card.locator('[data-receive-panel]').count() == 0
+    result = receive_page.wait_for_outcome(1, 'identity_conflict')
     assert receive_page.summary_badge(1).lower() == 'blocked: label vs lcsc'
+    assert result.locator('[data-receive-panel]').count() == 0
+    row = result.locator('[data-conflict-row="manufacturer_part_number_differs"]')
+    row_text = row.inner_text()
+    assert '0402WGF1000TCE' in row_text and LCSC_MANUFACTURER_PART_NUMBER in row_text
+    assert 'but LCSC has' in row_text
+    assert 'may be a different component' in row_text.lower()
+    assert "Use LCSC's value" in row_text
+    assert row.locator('[data-packaging-variant]').count() == 0
+    submit = result.locator('button[data-conflict-resolution-submit]')
+    assert submit.is_disabled()
+
+    row.locator(f'input[data-conflict-choice="digikey:{LCSC_MANUFACTURER_PART_NUMBER}"]').check()
+    assert submit.is_disabled()
+    row.locator('input[data-conflict-bag-checked]').check()
+    assert f'I checked the bag and the part is {LCSC_MANUFACTURER_PART_NUMBER}' in row.inner_text()
+    submit.click()
+
+    card = receive_page.wait_for_outcome(1, 'choose_manufacturer')
+    resolved = card.page.locator('[data-scan-attempt="1"] [data-resolved-conflicts]').inner_text()
+    assert 'The label and LCSC disagreed' in resolved
+    assert f"LCSC's {LCSC_MANUFACTURER_PART_NUMBER}" in resolved
     assert lcsc_catalog['rest_api'].supplier_parts_with_sku(LCSC_PART_NUMBER) == []
 
 

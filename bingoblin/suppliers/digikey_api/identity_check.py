@@ -5,6 +5,7 @@ no punctuation removal, no prefix or suffix tolerance. Any disagreement is a con
 the label is never "corrected" and no candidate is ever chosen on the user's behalf.
 """
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -31,6 +32,40 @@ class ConflictKind(StrEnum):
     MANUFACTURER_PART_NUMBER_DIFFERS = 'manufacturer_part_number_differs'
 
 
+class ConflictField(StrEnum):
+    """The label field a conflict is about, as the card names its row."""
+
+    DIGIKEY_PART_NUMBER = 'digikey_part_number'
+    MANUFACTURER_PART_NUMBER = 'manufacturer_part_number'
+
+
+CONFLICT_FIELD_BY_KIND = {
+    ConflictKind.SKU_NOT_AMONG_PRODUCT_VARIATIONS: ConflictField.DIGIKEY_PART_NUMBER,
+    ConflictKind.MANUFACTURER_PART_NUMBER_DIFFERS: ConflictField.MANUFACTURER_PART_NUMBER,
+}
+
+
+@dataclass(frozen=True)
+class DigiKeyPackagingSuffix:
+    """One of DigiKey's packaging suffixes "-<code>-ND" on a part number; package_type_name is DigiKey's own name for it
+    (as in ProductVariations PackageType.Name), short_name the card's wording."""
+
+    code: str
+    short_name: str
+    package_type_name: str
+
+
+DIGIKEY_PACKAGING_SUFFIXES = {
+    each.code: each
+    for each in (
+        DigiKeyPackagingSuffix('1', 'Cut Tape', 'Cut Tape (CT)'),
+        DigiKeyPackagingSuffix('2', 'Tape & Reel', 'Tape & Reel (TR)'),
+        DigiKeyPackagingSuffix('6', 'Digi-Reel', 'Digi-Reel®'),
+    )
+}
+DIGIKEY_PACKAGING_SUFFIXED_PART_NUMBER = re.compile(r'^(?P<base>.+)-(?P<code>[0-9]+)-ND$')
+
+
 @dataclass(frozen=True)
 class LabelIdentityClaim:
     """digikey_sku comes from 30P (or P in -ND form), manufacturer_part_number from 1P; None when not on the label."""
@@ -41,13 +76,56 @@ class LabelIdentityClaim:
 
 
 @dataclass(frozen=True)
+class PackagingVariantDifference:
+    """The label's DigiKey part number and DigiKey's listed one name the same product in two packagings: same base,
+    each with a known packaging suffix, and the label MPN exactly DigiKey's. usual_choice is the label's number, the
+    packaging that was actually bought."""
+
+    label_packaging: DigiKeyPackagingSuffix
+    digikey_part_number: str
+    digikey_packaging: DigiKeyPackagingSuffix
+
+    @property
+    def explanation(self) -> str:
+        return (
+            f'Same part in a different packaging ({self.label_packaging.short_name} vs '
+            f'{self.digikey_packaging.short_name}). DigiKey no longer lists the label\'s packaging.'
+        )
+
+
+@dataclass(frozen=True)
 class IdentityConflict:
-    """Both values verbatim; digikey_values lists every DigiKey value the label value was compared with."""
+    """Both values verbatim; digikey_values lists every value of the label's supplier (DigiKey or LCSC, named by
+    supplier) the label value was compared with.
+
+    packaging_variant is set only for a DigiKey part number conflict that is just another packaging of the same part
+    (packaging_variant_difference); LCSC part numbers have no packaging suffixes. An MPN conflict is serious for every
+    supplier: resolving it needs the user to confirm they checked the bag, and it alone may be resolved with a typed
+    value.
+    """
 
     kind: ConflictKind
     label_value: str
     digikey_values: tuple[str, ...]
     message: str
+    packaging_variant: PackagingVariantDifference | None = None
+    supplier: Supplier = Supplier.DIGIKEY
+
+    @property
+    def field(self) -> ConflictField:
+        return CONFLICT_FIELD_BY_KIND[self.kind]
+
+    @property
+    def is_serious(self) -> bool:
+        return self.kind is ConflictKind.MANUFACTURER_PART_NUMBER_DIFFERS
+
+    @property
+    def needs_bag_check_confirmation(self) -> bool:
+        return self.is_serious
+
+    @property
+    def allows_typed_value(self) -> bool:
+        return self.kind is ConflictKind.MANUFACTURER_PART_NUMBER_DIFFERS
 
 
 @dataclass(frozen=True)
@@ -163,11 +241,44 @@ def manufacturer_part_number_conflict(label_mpn: str, product: DigiKeyProduct) -
         kind=ConflictKind.MANUFACTURER_PART_NUMBER_DIFFERS,
         label_value=label_mpn,
         digikey_values=(product.manufacturer_product_number,),
+        supplier=product.supplier,
         message=(
             f'The label says manufacturer part number "{label_mpn}" but {product.supplier.value} has '
-            f'"{product.manufacturer_product_number}" ({product.manufacturer.name}).'
+            f'"{product.manufacturer_product_number}" ({product.manufacturer.name}). These may be different '
+            'components: check the bag.'
         ),
     )
+
+
+def digikey_packaging_of(digikey_part_number: str) -> tuple[str, DigiKeyPackagingSuffix] | None:
+    """(base, packaging) when the part number ends in one of DIGIKEY_PACKAGING_SUFFIXES, else None."""
+    parsed = DIGIKEY_PACKAGING_SUFFIXED_PART_NUMBER.match(digikey_part_number.strip())
+    if parsed is None or parsed['code'] not in DIGIKEY_PACKAGING_SUFFIXES:
+        return None
+    return parsed['base'], DIGIKEY_PACKAGING_SUFFIXES[parsed['code']]
+
+
+def packaging_variant_difference(
+    label_sku: str, label_mpn: str | None, product: DigiKeyProduct
+) -> PackagingVariantDifference | None:
+    """Conservative: the label MPN must be present and exactly DigiKey's, the label number must carry a known
+    packaging suffix, and one of DigiKey's numbers must have the same base with another known suffix. DigiKey only."""
+    if product.supplier is not Supplier.DIGIKEY:
+        return None
+    if label_mpn is None or present_or_none(product.manufacturer_product_number) != label_mpn:
+        return None
+    label_parsed = digikey_packaging_of(label_sku)
+    if label_parsed is None:
+        return None
+    label_base, label_packaging = label_parsed
+    for each in product.digikey_product_numbers:
+        listed_parsed = digikey_packaging_of(each)
+        if listed_parsed is None:
+            continue
+        listed_base, listed_packaging = listed_parsed
+        if listed_base == label_base and listed_packaging.code != label_packaging.code:
+            return PackagingVariantDifference(label_packaging, each.strip(), listed_packaging)
+    return None
 
 
 def refusal_or_nothing_to_look_up(claim: LabelIdentityClaim) -> IdentityCheckResult | None:
@@ -223,11 +334,13 @@ def cross_check_sku_lookup(
                 kind=ConflictKind.SKU_NOT_AMONG_PRODUCT_VARIATIONS,
                 label_value=label_sku,
                 digikey_values=product.digikey_product_numbers,
+                supplier=product.supplier,
                 message=(
                     f'{supplier_name} answered the lookup of "{label_sku}" with {product.manufacturer.name} '
                     f'{product.manufacturer_product_number}, whose {supplier_name} part numbers are '
                     f'{", ".join(product.digikey_product_numbers) or "(none)"}; none is exactly "{label_sku}".'
                 ),
+                packaging_variant=packaging_variant_difference(label_sku, label_mpn, product),
             )
         )
     if label_mpn is not None and (mpn_conflict := manufacturer_part_number_conflict(label_mpn, product)):
@@ -242,7 +355,7 @@ def cross_check_sku_lookup(
             digikey_product=product,
             conflicts=tuple(conflicts),
             lifecycle_notices=lifecycle_notices,
-            explanation=f'The label and {supplier_name} disagree; resolve the conflicts by hand.',
+            explanation=f'The label and {supplier_name} disagree; choose for each difference which value is right.',
         )
     return IdentityCheckResult(
         outcome=IdentityCheckOutcome.VERIFIED,

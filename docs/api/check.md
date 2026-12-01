@@ -14,7 +14,7 @@ The JSON examples below were produced by the backend code in the test environmen
 
 ## LCSC
 
-Check mode works the same for an LCSC bag: identity goes by the LCSC supplier part whose SKU is the C-number, then MPN plus manufacturer; the part check compares the part with LCSC's parameters and photo (host `assets.lcsc.com`), and the bag's own stock items are found by the LCSC receipt fields (C-number, label quantity, `on`, `pbn`; see [receive.md](receive.md#lcsc-bags)). Where this page says DigiKey, read the label's supplier.
+Check mode works the same for an LCSC bag: identity goes by the LCSC supplier part whose SKU is the C-number, then MPN plus manufacturer; the part check compares the part with LCSC's parameters and photo (host `assets.lcsc.com`), and the bag's own stock items are found by the LCSC receipt fields (the bag id `pdi` when the label has one, else C-number, label quantity, `on`, `pbn`; see [receive.md](receive.md#lcsc-bags)). A label-versus-LCSC conflict is resolved as for DigiKey. Where this page says DigiKey, read the label's supplier.
 
 ## Identity
 
@@ -175,6 +175,8 @@ Request: the identify request of the scan (`barcode` or `supplier` + `supplier_s
 
 The server decodes the scan again, asks DigiKey again and builds the plan again inside one transaction that locks the plugin's row; nothing the client sends about the part is trusted. The count goes through InvenTree's own `StockItem.stocktake`, which records a **Stock counted** tracking entry (also when the count equals the quantity) and stamps the stocktake date and user. The entry's note says *Counted by the BinGoblin plugin (bingoblin) for &lt;user&gt;* with the bag's label details and the quantity before. The check is recorded in the stock item's metadata under `bingoblin_stock_checks`.
 
+A check resolves a label-versus-DigiKey conflict exactly as a receive does: the request carries `identity_conflict_resolutions` (see [identify.md](identify.md#resolving-identity_conflict)), `check_plan` is only checkable once every conflict has a valid choice, and the server checks the choices again. The chosen values are recorded with the check, `[{field, conflict_kind, label_value, digikey_values, choice, chosen_value, bag_checked, resolved_by_username, resolved_at}]`: in the stock check record and `count.identity_conflict_resolutions` (also on a replayed `check_id`), and on the stock count's tracking note.
+
 ```json
 {
   "outcome": "counted",
@@ -185,7 +187,8 @@ The server decodes the scan again, asks DigiKey again and builds the plan again 
     "quantity_before": 100,
     "quantity_after": 85,
     "checked_at": "2026-11-30T05:44:46.666025",
-    "checked_by_username": "testuser"
+    "checked_by_username": "testuser",
+    "identity_conflict_resolutions": []
   },
   "notices": []
 }
@@ -201,7 +204,7 @@ Request: the identify request of the scan (with any `parameter_template_choices`
 | `photo_action` | no | `"add"` or `"replace"` when the photo was ticked; must equal `photo.status`. |
 | `check_id`, `expected_part_id` | recommended | As for a stock check. |
 
-Only ticked rows whose status is `fill`, `reformat` or `different` are written, and only while the part's value is still `expected_current_value`; otherwise the row is listed in `parameters_not_changed` with the reason "changed since it was shown". A selection for a template DigiKey does not fill is ignored with a notice. Each parameter is written in its own savepoint, so a value InvenTree refuses skips only that row. Template picks are remembered, as on a receive. The photo is downloaded after the commit with the same safety rules as a receive (https, allowed host, size limit, re-encoded), and only while the part's image state is still what was ticked; a photo problem is a notice and never undoes the parameters. The check is recorded in the part's metadata under `bingoblin_part_checks`.
+Only ticked rows whose status is `fill`, `reformat` or `different` are written, and only while the part's value is still `expected_current_value`; otherwise the row is listed in `parameters_not_changed` with the reason "changed since it was shown". A selection for a template DigiKey does not fill is ignored with a notice. Each parameter is written in its own savepoint, so a value InvenTree refuses skips only that row. Template picks are remembered, as on a receive. The photo is downloaded after the commit with the same safety rules as a receive (https, allowed host, size limit, re-encoded), and only while the part's image state is still what was ticked; a photo problem is a notice and never undoes the parameters. The check is recorded in the part's metadata under `bingoblin_part_checks`, with the label-versus-DigiKey choices it was made with; the response's `identity_conflict_resolutions` lists them (`[]` when there were none).
 
 ```json
 {
@@ -216,6 +219,7 @@ Only ticked rows whose status is `fill`, `reformat` or `different` are written, 
   "parameters_not_changed": [],
   "photo_action": "add",
   "photo_attached": true,
+  "identity_conflict_resolutions": [],
   "notices": []
 }
 ```

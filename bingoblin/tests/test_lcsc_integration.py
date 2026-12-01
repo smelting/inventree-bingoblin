@@ -397,3 +397,81 @@ class LcscCategoryPathTest(LcscTestCase):
         PartCategory.objects.filter(pk=self.resistors.pk).update(structural=True)
         self.lcsc_answers(recorded_lcsc_response('C17168'))
         self.assertEqual(self.receive_lcsc()['outcome'], 'category_needed')
+
+
+LABEL_MPN_LCSC_DOES_NOT_CONFIRM = '0402WGF1000TCE'
+SITE_LCSC_WITH_ANOTHER_MPN = payloads.SITE_LCSC.replace('0402WGF0000TCE', LABEL_MPN_LCSC_DOES_NOT_CONFIRM)
+MPN_CONFLICT_KIND = 'manufacturer_part_number_differs'
+
+
+def label_mpn_resolution(bag_checked: bool) -> dict:
+    return {
+        'conflict_kind': MPN_CONFLICT_KIND,
+        'choice': 'label',
+        'value': LABEL_MPN_LCSC_DOES_NOT_CONFIRM,
+        'bag_checked': bag_checked,
+    }
+
+
+class LcscConflictResolutionTest(LcscTestCase):
+    """A label whose pm LCSC does not confirm is resolved row by row like a DigiKey one, in LCSC's words: the MPN row
+    is serious and needs the bag check; LCSC part numbers have no packaging-variant rule."""
+
+    def test_the_blocked_card_offers_one_serious_mpn_row_in_lcsc_words(self):
+        self.lcsc_answers(recorded_lcsc_response('C17168'))
+        data = self.identify_lcsc(SITE_LCSC_WITH_ANOTHER_MPN)
+        self.assertEqual(data['outcome'], 'identity_conflict')
+        self.assertIn('The label and LCSC disagree', data['message'])
+        (conflict,) = data['identity_conflicts']
+        self.assertEqual(conflict['kind'], MPN_CONFLICT_KIND)
+        self.assertEqual(conflict['label_value'], LABEL_MPN_LCSC_DOES_NOT_CONFIRM)
+        self.assertEqual(conflict['digikey_values'], ['0402WGF0000TCE'])
+        self.assertIn('but LCSC has "0402WGF0000TCE"', conflict['message'])
+        self.assertTrue(conflict['is_serious'])
+        self.assertTrue(conflict['needs_bag_check_confirmation'])
+        self.assertTrue(conflict['allows_typed_value'])
+        self.assertIsNone(conflict['packaging_variant'])
+
+    def test_a_resolution_without_the_bag_check_stays_blocked(self):
+        self.lcsc_answers(recorded_lcsc_response('C17168'))
+        data = self.identify_lcsc(
+            SITE_LCSC_WITH_ANOTHER_MPN, identity_conflict_resolutions=[label_mpn_resolution(bag_checked=False)]
+        )
+        self.assertEqual(data['outcome'], 'identity_conflict')
+        self.assertIsNone(data['receive_plan'])
+        self.assertIn('Confirm that you checked the bag', data['rejected_choices'][-1]['message'])
+
+    def test_a_resolved_mpn_is_received_and_recorded_in_lcsc_words(self):
+        self.lcsc_answers(recorded_lcsc_response('C17168'))
+        data = self.receive_lcsc(
+            SITE_LCSC_WITH_ANOTHER_MPN,
+            quantity=10000,
+            identity_conflict_resolutions=[label_mpn_resolution(bag_checked=True)],
+        )
+        self.assertEqual(data['outcome'], 'received', data['message'])
+        part = Part.objects.get(name=LABEL_MPN_LCSC_DOES_NOT_CONFIRM)
+        supplier_part = SupplierPart.objects.get(part=part)
+        self.assertEqual(supplier_part.SKU, 'C17168')
+        self.assertEqual(supplier_part.supplier.name, 'LCSC')
+        stock_item = StockItem.objects.get(pk=data['stock_item']['stock_item_id'])
+        (recorded,) = stock_item.metadata['bingoblin']['identity_conflict_resolutions']
+        self.assertEqual(recorded['choice'], 'label')
+        self.assertEqual(recorded['chosen_value'], LABEL_MPN_LCSC_DOES_NOT_CONFIRM)
+        self.assertTrue(recorded['bag_checked'])
+        notes = ' '.join(each.notes or '' for each in self.stock_tracking_entries(stock_item))
+        self.assertIn(
+            f'label and LCSC disagreed, chosen: MPN the label\'s "{LABEL_MPN_LCSC_DOES_NOT_CONFIRM}" '
+            '(LCSC: 0402WGF0000TCE, bag checked)',
+            notes,
+        )
+
+    def test_a_resolution_for_a_label_lcsc_confirms_is_rejected_in_lcsc_words(self):
+        self.lcsc_answers(recorded_lcsc_response('C17168'))
+        data = self.identify_lcsc(
+            identity_conflict_resolutions=[{**label_mpn_resolution(bag_checked=True), 'value': '0402WGF0000TCE'}]
+        )
+        self.assertEqual(data['outcome'], 'new_part', data['message'])
+        self.assertEqual(
+            data['rejected_choices'][-1]['message'],
+            'The label and LCSC do not disagree here, so there is nothing to resolve.',
+        )
