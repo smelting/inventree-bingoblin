@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from ..receiving.identify_label import IdentifyOutcome, IdentifyResult
+from ..scanner.scanned_label import Supplier
 from ..receiving.inventree_catalog import ManufacturerPartRecord, SupplierPartRecord
 
 CHECKABLE_OR_ANSWERABLE_OUTCOMES = (
@@ -69,9 +70,17 @@ def _not_checkable(reason: str, *, offer_receive: bool = False) -> CheckedPartId
 
 
 def digikey_part_number_naming_the_part(result: IdentifyResult) -> str:
-    """The label's DigiKey part number, or DigiKey's listed one when the user resolved a conflict in DigiKey's favour."""
+    """The label's DigiKey part number, or DigiKey's listed one when the user resolved a conflict in DigiKey's favour.
+    A Mouser label usually names no Mouser part number; the one Mouser's lookup verified stands in for it."""
     resolution = result.lookup.digikey_part_number_resolution if result.lookup is not None else None
-    return resolution.chosen_value if resolution is not None else _trimmed(result.label.supplier_sku)
+    if resolution is not None:
+        return resolution.chosen_value
+    label_number = _trimmed(result.label.supplier_sku)
+    if label_number or result.label.supplier is not Supplier.MOUSER or result.lookup is None:
+        return label_number
+    verified_identity = result.lookup.identity_check.verified_identity
+    matched_variation = verified_identity.matched_variation if verified_identity is not None else None
+    return _trimmed(matched_variation.digikey_product_number) if matched_variation is not None else ''
 
 
 def digikey_supplier_parts_with_label_number(result: IdentifyResult) -> tuple[SupplierPartRecord, ...]:

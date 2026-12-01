@@ -1,13 +1,16 @@
 """POST /identify/ without Django: from the server's own decode of a label to one IdentifyOutcome.
 
 Checks run in this order, the first that stops the scan deciding the outcome: garbled scan, a supplier BinGoblin does
-not identify (Mouser), the supplier's lookup being impossible (no DigiKey credentials, LCSC lookups switched off), the
+not identify, the supplier's lookup being impossible (no DigiKey credentials, LCSC or Mouser lookups switched off, no
+Mouser API key), the
 supplier's lookup (errors become distinct outcomes, never exceptions), label-versus-supplier identity (blocking until
 the user resolved every conflict explicitly), then matching to InvenTree. Every follow-up answer the user sends,
 conflict resolutions included, is re-validated against a fresh lookup.
 
-DigiKey and LCSC labels take the same path after their lookup: both lookups give a LabelLookupResult whose product says
-which supplier answered (suppliers/lcsc_api/label_lookup.py).
+DigiKey, LCSC and Mouser labels take the same path after their lookup: every lookup gives a LabelLookupResult whose
+product says which supplier answered (suppliers/lcsc_api/label_lookup.py, suppliers/mouser_api/label_lookup.py). A
+Mouser label's 1V manufacturer name goes into the matching as well (inventree_matching.py), which must agree with
+Mouser's manufacturer.
 """
 
 import logging
@@ -44,6 +47,19 @@ from ..suppliers.lcsc_api.errors import (
     LcscTransportError,
 )
 from ..suppliers.lcsc_api.label_lookup import look_up_label_with_lcsc
+from ..suppliers.mouser_api.client import MouserLookupClient
+from ..suppliers.mouser_api.errors import (
+    MouserApiError,
+    MouserApiKeyNotSetError,
+    MouserAuthenticationError,
+    MouserMalformedResponseError,
+    MouserRateLimitedError,
+    MouserRequestRejectedError,
+    MouserServerError,
+    MouserTransportError,
+)
+from ..suppliers.mouser_api.label_lookup import look_up_label_with_mouser
+from ..suppliers.mouser_api.products import mouser_name_id
 from .inventree_catalog import InventreeCatalog
 from .inventree_matching import (
     InventreeMatch,
@@ -60,6 +76,12 @@ CREDENTIALS_NOT_SET_MESSAGE = (
 )
 LCSC_LOOKUPS_OFF_MESSAGE = (
     'LCSC lookups are switched off in Admin Center > Plugins > BinGoblin, so this LCSC bag cannot be identified.'
+)
+MOUSER_LOOKUPS_OFF_MESSAGE = (
+    'Mouser lookups are switched off in Admin Center > Plugins > BinGoblin, so this Mouser bag cannot be identified.'
+)
+MOUSER_API_KEY_NOT_SET_MESSAGE = (
+    'The Mouser Search API key is not set — add it in Admin Center > Plugins > BinGoblin'
 )
 
 
@@ -81,6 +103,15 @@ class IdentifyOutcome(StrEnum):
     LCSC_SERVER_ERROR = 'lcsc_server_error'
     LCSC_MALFORMED_RESPONSE = 'lcsc_malformed_response'
     LCSC_NOT_FOUND = 'lcsc_not_found'
+    MOUSER_LOOKUPS_OFF = 'mouser_lookups_off'
+    MOUSER_API_KEY_NOT_SET = 'mouser_api_key_not_set'
+    MOUSER_AUTHENTICATION_FAILED = 'mouser_authentication_failed'
+    MOUSER_RATE_LIMITED = 'mouser_rate_limited'
+    MOUSER_UNREACHABLE = 'mouser_unreachable'
+    MOUSER_SERVER_ERROR = 'mouser_server_error'
+    MOUSER_REQUEST_REJECTED = 'mouser_request_rejected'
+    MOUSER_MALFORMED_RESPONSE = 'mouser_malformed_response'
+    MOUSER_NOT_FOUND = 'mouser_not_found'
     CHOOSE_DIGIKEY_CANDIDATE = 'choose_digikey_candidate'
     TOO_MANY_MATCHES = 'too_many_matches'
     IDENTITY_CONFLICT = 'identity_conflict'
@@ -147,6 +178,33 @@ LCSC_ERROR_OUTCOMES: tuple[tuple[type[LcscApiError], IdentifyOutcome, str], ...]
     (LcscApiError, IdentifyOutcome.LCSC_SERVER_ERROR, 'The LCSC lookup failed.'),
 )
 
+MOUSER_ERROR_OUTCOMES: tuple[tuple[type[MouserApiError], IdentifyOutcome, str], ...] = (
+    (MouserApiKeyNotSetError, IdentifyOutcome.MOUSER_API_KEY_NOT_SET, MOUSER_API_KEY_NOT_SET_MESSAGE),
+    (
+        MouserAuthenticationError,
+        IdentifyOutcome.MOUSER_AUTHENTICATION_FAILED,
+        'Mouser refused the plugin\'s API key. Check the Mouser Search API key in Admin Center > Plugins > BinGoblin.',
+    ),
+    (
+        MouserRateLimitedError,
+        IdentifyOutcome.MOUSER_RATE_LIMITED,
+        'Too many Mouser lookups (Mouser allows 30 a minute and 1,000 a day). Wait and scan again.',
+    ),
+    (
+        MouserTransportError,
+        IdentifyOutcome.MOUSER_UNREACHABLE,
+        'Mouser did not answer (network error or timeout). Check the server\'s internet connection and scan again.',
+    ),
+    (MouserServerError, IdentifyOutcome.MOUSER_SERVER_ERROR, 'Mouser\'s lookup failed on Mouser\'s side. Scan again later.'),
+    (
+        MouserMalformedResponseError,
+        IdentifyOutcome.MOUSER_MALFORMED_RESPONSE,
+        'Mouser answered with data the plugin cannot read (Mouser may have changed it), so nothing was verified.',
+    ),
+    (MouserRequestRejectedError, IdentifyOutcome.MOUSER_REQUEST_REJECTED, 'Mouser rejected the lookup as invalid.'),
+    (MouserApiError, IdentifyOutcome.MOUSER_SERVER_ERROR, 'The Mouser lookup failed.'),
+)
+
 
 @dataclass(frozen=True)
 class ParameterTemplateChoice:
@@ -196,15 +254,21 @@ class IdentifyResult:
 
 
 def verified_component_from_lookup(lookup: LabelLookupResult, label: ScannedLabel) -> VerifiedComponent:
-    """The manufacturer is always DigiKey's; the MPN is DigiKey's unless the user resolved an MPN conflict otherwise."""
+    """The manufacturer is always the supplier's; the MPN is the supplier's unless the user resolved an MPN conflict
+    otherwise. A Mouser label's 1V name comes along when it is not Mouser's name exactly, with its derived id, so the
+    matching makes the two agree."""
     product = lookup.verified_product
     skus = tuple(dict.fromkeys(each for each in (label.supplier_sku, *product.digikey_product_numbers) if each))
+    label_manufacturer_name = (label.manufacturer_name or '').strip() if product.supplier is Supplier.MOUSER else ''
+    label_name_differs = bool(label_manufacturer_name) and label_manufacturer_name != product.manufacturer.name.strip()
     return VerifiedComponent(
         digikey_manufacturer_id=product.manufacturer.manufacturer_id,
         digikey_manufacturer_name=product.manufacturer.name,
         manufacturer_part_number=lookup.manufacturer_part_number_for_inventree,
         digikey_skus=skus,
         supplier=product.supplier,
+        label_manufacturer_name=label_manufacturer_name if label_name_differs else None,
+        label_manufacturer_id=mouser_name_id(label_manufacturer_name) if label_name_differs else None,
     )
 
 
@@ -254,6 +318,58 @@ def _lcsc_error_result(error: LcscApiError, label: ScannedLabel) -> IdentifyResu
     )
 
 
+def _mouser_error_result(error: MouserApiError, label: ScannedLabel) -> IdentifyResult:
+    outcome, operator_text = next(
+        (outcome, text) for error_class, outcome, text in MOUSER_ERROR_OUTCOMES if isinstance(error, error_class)
+    )
+    retry_after = error.retry_after_seconds if isinstance(error, MouserRateLimitedError) else None
+    if retry_after is not None:
+        operator_text = f'{operator_text} Wait {retry_after} s.'
+    if not isinstance(error, MouserApiKeyNotSetError):
+        logger.warning('bingoblin: Mouser lookup failed (%s): %s', type(error).__name__, error)
+    return IdentifyResult(
+        outcome=outcome,
+        message=operator_text,
+        label=label,
+        digikey_error=DigiKeyErrorReport(
+            error_type=type(error).__name__,
+            error_text=str(error),
+            http_status=error.status_code,
+            request_id=None,
+            retry_after_seconds=retry_after,
+        ),
+    )
+
+
+def _lookup_request_of(request: IdentifyRequest) -> LabelLookupRequest:
+    return LabelLookupRequest(
+        claim=label_identity_claim_from_scanned_label(request.label),
+        typed_manufacturer_part_number=request.typed_manufacturer_part_number,
+        chosen_candidate_key=request.digikey_candidate_key,
+        manufacturer_name_filter=request.narrow_by_manufacturer_name,
+        conflict_resolutions=request.conflict_resolutions,
+    )
+
+
+def _look_up_mouser_label(
+    request: IdentifyRequest, mouser_client: MouserLookupClient | None
+) -> IdentifyResult | LabelLookupResult:
+    label = request.label
+    if mouser_client is None:
+        return IdentifyResult(IdentifyOutcome.MOUSER_LOOKUPS_OFF, MOUSER_LOOKUPS_OFF_MESSAGE, label)
+    try:
+        lookup = look_up_label_with_mouser(_lookup_request_of(request), mouser_client)
+    except MouserApiError as error:
+        return _mouser_error_result(error, label)
+    if lookup.outcome is LabelLookupOutcome.NOT_FOUND:
+        return IdentifyResult(IdentifyOutcome.MOUSER_NOT_FOUND, lookup.identity_check.explanation, label, lookup=lookup)
+    if lookup.outcome is not LabelLookupOutcome.VERIFIED:
+        return IdentifyResult(
+            LOOKUP_OUTCOME_TO_IDENTIFY_OUTCOME[lookup.outcome], lookup.identity_check.explanation, label, lookup=lookup
+        )
+    return lookup
+
+
 def _look_up_lcsc_label(request: IdentifyRequest, lcsc_client: LcscApiClient | None) -> IdentifyResult | LabelLookupResult:
     label = request.label
     if lcsc_client is None:
@@ -283,11 +399,13 @@ def look_up_label_for_identify(
     credentials: DigiKeyCredentials | None,
     client_provider: DigiKeyClientProvider,
     lcsc_client: LcscApiClient | None = None,
+    mouser_client: MouserLookupClient | None = None,
 ) -> IdentifyResult | LabelLookupResult:
     """Every check before matching to InvenTree: the finished IdentifyResult when one stops the scan, otherwise the
     VERIFIED supplier lookup. POST /receive/ runs matching separately, inside its database lock.
 
-    lcsc_client is None while LCSC lookups are switched off (the LCSC_LOOKUPS plugin setting)."""
+    lcsc_client is None while LCSC lookups are switched off (the LCSC_LOOKUPS plugin setting), mouser_client while
+    Mouser lookups are (MOUSER_LOOKUPS); a Mouser client without a key answers mouser_api_key_not_set."""
     label = request.label
     if label.scan_is_garbled:
         return IdentifyResult(
@@ -297,10 +415,12 @@ def look_up_label_for_identify(
         )
     if label.supplier is Supplier.LCSC:
         return _look_up_lcsc_label(request, lcsc_client)
+    if label.supplier is Supplier.MOUSER:
+        return _look_up_mouser_label(request, mouser_client)
     if label.supplier is not Supplier.DIGIKEY:
         return IdentifyResult(
             IdentifyOutcome.SUPPLIER_NOT_SUPPORTED,
-            f'{label.supplier.value} lookups are not supported yet; only DigiKey and LCSC parts are identified.',
+            f'{label.supplier.value} lookups are not supported; only DigiKey, LCSC and Mouser parts are identified.',
             label,
         )
     if credentials is None:
@@ -367,9 +487,10 @@ def identify_label(
     catalog: InventreeCatalog,
     now_iso8601: str,
     lcsc_client: LcscApiClient | None = None,
+    mouser_client: MouserLookupClient | None = None,
 ) -> IdentifyResult:
     """catalog must be the one of the label's supplier (its supplier company and remembered manufacturers)."""
-    looked_up = look_up_label_for_identify(request, credentials, client_provider, lcsc_client)
+    looked_up = look_up_label_for_identify(request, credentials, client_provider, lcsc_client, mouser_client)
     if isinstance(looked_up, IdentifyResult):
         return looked_up
     return match_verified_lookup_to_inventree(request, looked_up, catalog, now_iso8601)

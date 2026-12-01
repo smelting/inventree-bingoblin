@@ -26,7 +26,9 @@ remembered only here, so only a receive that commits remembers them.
 An LCSC bag is written the same way with everything named after LCSC instead (supplier_profiles.py): the "LCSC"
 supplier company and its LCSC_SUPPLIER_COMPANY setting, the LCSC supplier part, and receipt metadata with
 lcsc_product_number in place of digikey_product_number, plus the label's pick batch (pbn) next to its sales order (on),
-and its bag id (pdi) as lcsc_bag_id, by which the same bag is found again.
+and its bag id (pdi) as lcsc_bag_id, by which the same bag is found again. A Mouser bag records mouser_product_number
+(the Mouser part number of its supplier part) and order_line (the label's 14K, the line of the customer's purchase
+order); its receipt_key finds the same bag again.
 """
 
 from dataclasses import dataclass, field
@@ -42,6 +44,7 @@ from stock.models import StockItem, StockLocation
 
 from .. import PLUGIN_VERSION
 from ..scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
+from ..scanner.mouser import mouser_order_line_of
 from ..scanner.scanned_label import Supplier
 from ..suppliers.supplier_profiles import profile_of
 from ..suppliers.digikey_api.conflict_resolution import conflict_resolutions_note_text, recorded_conflict_resolution_json
@@ -113,12 +116,14 @@ def _validated_and_saved(instance, **save_arguments):
 
 def stock_tracking_note(plan: ReceivePlan, username: str) -> str:
     label = plan.label
+    supplier_sku = plan.supplier_part_sku if label.supplier is Supplier.MOUSER else label.supplier_sku
     details = [
-        f'{label.supplier.value} {label.supplier_sku}' if label.supplier_sku else None,
+        f'{label.supplier.value} {supplier_sku}' if supplier_sku else None,
         f'lot {label.lot_code}' if label.lot_code else None,
         f'date code {label.date_code}' if label.date_code else None,
         f'country of origin {label.country_of_origin}' if label.country_of_origin else None,
         f'sales order {label.supplier_sales_order}' if label.supplier_sales_order else None,
+        f'order line {mouser_order_line_of(label)}' if mouser_order_line_of(label) else None,
         f'invoice {label.supplier_invoice}' if label.supplier_invoice else None,
         f'pick batch {lcsc_pick_batch_of(label)}' if lcsc_pick_batch_of(label) else None,
         f'bag id {lcsc_bag_id_of(label)}' if lcsc_bag_id_of(label) else None,
@@ -172,15 +177,19 @@ def receipt_metadata(
     label = plan.label
     license_plate = prepack_license_plate_of(label)
     profile = profile_of(label.supplier)
-    supplier_specific = (
-        {
+    if label.supplier is Supplier.LCSC:
+        supplier_specific = {
             'lcsc_product_number': (label.supplier_sku or '').strip() or None,
             'pick_batch': lcsc_pick_batch_of(label),
             'lcsc_bag_id': lcsc_bag_id_of(label),
         }
-        if label.supplier is Supplier.LCSC
-        else {'digikey_product_number': (label.supplier_sku or '').strip() or None}
-    )
+    elif label.supplier is Supplier.MOUSER:
+        supplier_specific = {
+            'mouser_product_number': plan.supplier_part_sku,
+            'order_line': mouser_order_line_of(label),
+        }
+    else:
+        supplier_specific = {'digikey_product_number': (label.supplier_sku or '').strip() or None}
     return {
         'part_parameters': {
             'filled': parameters_written.filled,

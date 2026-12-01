@@ -29,6 +29,10 @@ alone cannot tell two bags of the same part apart). A label without pdi falls ba
 and pbn; a previous receipt then has the same LCSC part number and label quantity, differs in neither on nor pbn where
 both scans have it, and shares at least one of them, so two such bags of one order may be flagged as one: a warning
 the user overrides, never a missed duplicate.
+A Mouser bag has neither a bag id nor (usually) a lot, but its label names Mouser's sales order (11K), the line of the
+customer's purchase order (14K) and the MPN (1P): its key is "mouser:line:<11K>|<14K>|<1P>", null unless the label has
+all three, and a previous receipt is one whose recorded receipt_key is the same. One order line normally ships as one
+bag; when Mouser splits a line into several bags, the second bag is flagged too and the user receives it anyway.
 
 Every message names the label's supplier (supplier_profiles.py), whose supplier company and supplier parts the match
 already holds; DigiKey's wording is unchanged.
@@ -59,6 +63,7 @@ from part.models import PartCategory
 from stock.models import StockItem
 
 from ..scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
+from ..scanner.mouser import mouser_order_line_of
 from ..scanner.scanned_label import ScannedLabel, Supplier
 from ..suppliers.digikey_api.conflict_resolution import AppliedConflictResolution
 from ..suppliers.digikey_api.products import DigiKeyCategory, DigiKeyProduct, DigiKeyProductVariation
@@ -193,9 +198,20 @@ def _lcsc_receipt_key_for_label(label: ScannedLabel) -> str | None:
     return 'lcsc:picked:' + '|'.join((_trimmed(label.supplier_sku), sales_order, pick_batch, str(label.quantity)))
 
 
+def _mouser_receipt_key_for_label(label: ScannedLabel) -> str | None:
+    parts = (
+        _trimmed(label.supplier_sales_order),
+        _trimmed(mouser_order_line_of(label)),
+        _trimmed(label.manufacturer_part_number),
+    )
+    return 'mouser:line:' + '|'.join(parts) if all(parts) else None
+
+
 def receipt_key_for_label(label: ScannedLabel) -> str | None:
     if label.supplier is Supplier.LCSC:
         return _lcsc_receipt_key_for_label(label)
+    if label.supplier is Supplier.MOUSER:
+        return _mouser_receipt_key_for_label(label)
     license_plate = prepack_license_plate_of(label)
     if license_plate:
         return f'digikey:prepack:{license_plate}'
@@ -244,10 +260,19 @@ def _previous_lcsc_receipts_for(label: ScannedLabel) -> tuple[StockItem, ...]:
 
 
 def previous_receipts_for(label: ScannedLabel) -> tuple[StockItem, ...]:
-    """LCSC: see the module docstring. Prepack: the same J license plate. Picked: the same DigiKey part number, lot and label quantity, and the same
+    """LCSC and Mouser: see the module docstring. Prepack: the same J license plate. Picked: the same DigiKey part number, lot and label quantity, and the same
     sales order unless one of the two scans lacks it (a scan whose separators were lost has no sales order)."""
     if label.supplier is Supplier.LCSC:
         return _previous_lcsc_receipts_for(label)
+    if label.supplier is Supplier.MOUSER:
+        receipt_key = _mouser_receipt_key_for_label(label)
+        if receipt_key is None:
+            return ()
+        return tuple(
+            StockItem.objects.filter(**{_receipt_metadata_lookup('receipt_key'): receipt_key})
+            .select_related('location')
+            .order_by('pk')
+        )
     license_plate = prepack_license_plate_of(label)
     if license_plate:
         rows = StockItem.objects.filter(**{_receipt_metadata_lookup('prepack_license_plate'): license_plate})

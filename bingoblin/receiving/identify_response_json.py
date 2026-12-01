@@ -202,7 +202,7 @@ def digikey_section_json(lookup: LabelLookupResult | None, outcome: IdentifyOutc
             if lookup.searched_manufacturer_part_number_source
             else None
         ),
-        'manual_mpn_entry_offered': outcome is IdentifyOutcome.DIGIKEY_NOT_FOUND,
+        'manual_mpn_entry_offered': outcome in (IdentifyOutcome.DIGIKEY_NOT_FOUND, IdentifyOutcome.MOUSER_NOT_FOUND),
         'product': digikey_product_json(check.digikey_product) if check.digikey_product else None,
         'matched_digikey_product_number': matched_variation.digikey_product_number if matched_variation else None,
         'matched_package_type_name': matched_variation.package_type_name if matched_variation else None,

@@ -22,9 +22,19 @@ does not exist yet. Milestone 3 records it with remember_choice_for_created_manu
 An LCSC-verified component takes the same steps against the LCSC supplier company, with LCSC's part numbers and
 manufacturer ids; the catalog it is matched in is the LCSC one (remembered manufacturers by LCSC's brand id). The
 "digikey_" names stand for the verifying supplier, and every message names it.
+
+A Mouser label also names the manufacturer itself (1V, often short: "TI"); Mouser's own name ("Texas Instruments") is
+the one resolved above, and label_manufacturer_name is set only when the two differ. They must then agree, never by
+similarity: the label's name stands for the company its remembered pick names (Mouser's store, keyed by mouser_name_id
+of the label's name), else the only manufacturer named exactly so. Same company: agreed. Otherwise the user is asked
+to confirm, with only the company the other name resolved to on offer and no new manufacturer, and the confirmation is
+remembered for the label's name (or, through the usual pick, for Mouser's). When neither name resolves, the usual
+question is asked and its answer is remembered for both names; a new manufacturer is named as Mouser names it and is
+remembered for both once created. A pick or a new manufacturer contradicting what the label's name stands for is
+rejected.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from ..scanner.scanned_label import Supplier
@@ -72,6 +82,8 @@ class VerifiedComponent:
     manufacturer_part_number: str
     digikey_skus: tuple[str, ...]
     supplier: Supplier = Supplier.DIGIKEY
+    label_manufacturer_name: str | None = None
+    label_manufacturer_id: int | None = None
 
     @property
     def supplier_name(self) -> str:
@@ -154,16 +166,21 @@ def remember_choice_for_created_manufacturer(
     username: str | None,
     now_iso8601: str,
 ) -> None:
-    """For milestone 3: after creating a company for a "new manufacturer" pick, remember it for DigiKey's id."""
-    catalog.remember_manufacturer_choice(
-        RememberedManufacturerChoice(
-            digikey_manufacturer_id=component.digikey_manufacturer_id,
-            digikey_manufacturer_name=component.digikey_manufacturer_name,
-            company_id=created_company_id,
-            chosen_by_username=username,
-            chosen_at_iso8601=now_iso8601,
+    """After creating a company for a "new manufacturer" pick, remember it for the supplier's manufacturer id, and for
+    the label's own manufacturer name when a Mouser label's differs."""
+    names = [(component.digikey_manufacturer_id, component.digikey_manufacturer_name)]
+    if component.label_manufacturer_name is not None and component.label_manufacturer_id is not None:
+        names.append((component.label_manufacturer_id, component.label_manufacturer_name))
+    for manufacturer_id, manufacturer_name in names:
+        catalog.remember_manufacturer_choice(
+            RememberedManufacturerChoice(
+                digikey_manufacturer_id=manufacturer_id,
+                digikey_manufacturer_name=manufacturer_name,
+                company_id=created_company_id,
+                chosen_by_username=username,
+                chosen_at_iso8601=now_iso8601,
+            )
         )
-    )
 
 
 class _Matcher:
@@ -190,6 +207,7 @@ class _Matcher:
         self.manufacturer: CompanyRecord | None = None
         self.remembered_choice: RememberedManufacturerChoice | None = None
         self.choice_to_remember: RememberedManufacturerChoice | None = None
+        self.label_name_choice_to_remember: RememberedManufacturerChoice | None = None
 
     def match(self, outcome: InventreeMatchOutcome, explanation: str, **fields) -> InventreeMatch:
         return InventreeMatch(
@@ -234,14 +252,18 @@ class _Matcher:
             return self.conflict_match(conflicts)
 
         if (unresolved_match := self.resolve_manufacturer()) is not None:
-            return unresolved_match
+            return self.unresolved_match_with_label_manufacturer_name(unresolved_match)
+
+        if (label_name_question := self.agree_with_label_manufacturer_name()) is not None:
+            return label_name_question
 
         if conflicts := self.supplier_part_manufacturer_conflicts():
             return self.conflict_match(conflicts)
 
         match = self.part_match()
-        if self.choice_to_remember is not None:
-            self.catalog.remember_manufacturer_choice(self.choice_to_remember)
+        for choice in (self.choice_to_remember, self.label_name_choice_to_remember):
+            if choice is not None:
+                self.catalog.remember_manufacturer_choice(choice)
         return match
 
     def conflict_match(self, conflicts: list[InventreeConflict]) -> InventreeMatch:
@@ -415,6 +437,112 @@ class _Matcher:
                 ManufacturerOption(company, score, score >= SIMILAR_NAME_SCORE_THRESHOLD, False)
                 for company, score in ranked
             ),
+        )
+
+    def label_name_company(self) -> CompanyRecord | None:
+        """The manufacturer the label's own name stands for: its remembered pick, else the only one named so exactly."""
+        component = self.component
+        remembered = self.catalog.remembered_manufacturer_choice(component.label_manufacturer_id)
+        if remembered is not None:
+            company = self.catalog.company(remembered.company_id)
+            if company is not None and company.is_manufacturer:
+                return company
+        label_name = _trimmed(component.label_manufacturer_name)
+        exact = [each for each in self.catalog.manufacturers() if _trimmed(each.name) == label_name]
+        return exact[0] if len(exact) == 1 else None
+
+    def remember_label_name_as(self, company: CompanyRecord) -> None:
+        self.label_name_choice_to_remember = RememberedManufacturerChoice(
+            digikey_manufacturer_id=self.component.label_manufacturer_id,
+            digikey_manufacturer_name=self.component.label_manufacturer_name,
+            company_id=company.company_id,
+            chosen_by_username=self.username,
+            chosen_at_iso8601=self.now_iso8601,
+        )
+
+    def both_names_text(self) -> str:
+        component = self.component
+        return (
+            f'The label names the manufacturer "{component.label_manufacturer_name}", {component.supplier_name} '
+            f'"{component.digikey_manufacturer_name}"'
+        )
+
+    def confirmation_match(self, company: CompanyRecord, explanation: str) -> InventreeMatch:
+        self.manufacturer_resolution = ManufacturerResolution.UNRESOLVED
+        self.manufacturer = None
+        self.remembered_choice = None
+        self.choice_to_remember = None
+        return self.match(
+            InventreeMatchOutcome.CHOOSE_MANUFACTURER,
+            explanation,
+            manufacturer_options=(ManufacturerOption(company, 1.0, True, False),),
+            new_manufacturer_allowed=False,
+        )
+
+    def label_company_confirmation(self, label_company: CompanyRecord) -> InventreeMatch:
+        component = self.component
+        return self.confirmation_match(
+            label_company,
+            f'{self.both_names_text()}. "{component.label_manufacturer_name}" is InvenTree manufacturer '
+            f'"{label_company.name}"; confirm that it is also {component.supplier_name}\'s '
+            f'"{component.digikey_manufacturer_name}". The confirmation is remembered.',
+        )
+
+    def unresolved_match_with_label_manufacturer_name(self, match: InventreeMatch) -> InventreeMatch:
+        if self.component.label_manufacturer_name is None:
+            return match
+        label_company = self.label_name_company()
+        if label_company is not None and match.new_manufacturer_allowed:
+            return self.label_company_confirmation(label_company)
+        return replace(
+            match, explanation=f'{match.explanation} {self.both_names_text()}; the pick is remembered for both names.'
+        )
+
+    def agree_with_label_manufacturer_name(self) -> InventreeMatch | None:
+        """None when the label's 1V name agrees with the resolved manufacturer, or a pick just made it agree; the
+        confirmation question otherwise."""
+        component = self.component
+        if component.label_manufacturer_name is None:
+            return None
+        label_company = self.label_name_company()
+        if self.manufacturer_resolution is ManufacturerResolution.NEW_MANUFACTURER:
+            if label_company is None:
+                return None
+            self.reject_manufacturer_choice(
+                f'"{component.label_manufacturer_name}" is already InvenTree manufacturer "{label_company.name}", '
+                'so a new manufacturer would contradict the label.'
+            )
+            return self.label_company_confirmation(label_company)
+        resolved = self.manufacturer
+        if label_company is not None and label_company.company_id == resolved.company_id:
+            self.notices.append(f'{self.both_names_text()}: both are InvenTree manufacturer "{resolved.name}".')
+            return None
+        if self.choice_to_remember is not None:
+            if label_company is None:
+                self.remember_label_name_as(resolved)
+                return None
+            self.reject_manufacturer_choice(
+                f'"{component.label_manufacturer_name}" is InvenTree manufacturer "{label_company.name}", not the '
+                'one picked.'
+            )
+            return self.label_company_confirmation(label_company)
+        choice = self.manufacturer_choice
+        if choice is not None and choice.company_id == resolved.company_id:
+            self.remember_label_name_as(resolved)
+            self.notices.append(
+                f'{self.both_names_text()}; you confirmed both are InvenTree manufacturer "{resolved.name}".'
+            )
+            return None
+        label_side = (
+            f'"{component.label_manufacturer_name}" is InvenTree manufacturer "{label_company.name}", but'
+            if label_company is not None
+            else f'"{component.label_manufacturer_name}" is not yet known to be any InvenTree manufacturer;'
+        )
+        return self.confirmation_match(
+            resolved,
+            f'{self.both_names_text()}. {label_side} {component.supplier_name}\'s '
+            f'"{component.digikey_manufacturer_name}" is InvenTree manufacturer "{resolved.name}". Confirm that the '
+            f'bag is "{resolved.name}"; the confirmation is remembered for "{component.label_manufacturer_name}".',
         )
 
     def part_match(self) -> InventreeMatch:
