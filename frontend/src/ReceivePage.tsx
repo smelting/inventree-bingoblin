@@ -49,6 +49,17 @@ import { RememberedCategoriesTab } from './RememberedCategoriesTab';
 import { StarterCategoriesTab } from './StarterCategoriesTab';
 import { RememberedManufacturersTab } from './RememberedManufacturersTab';
 import { ScannerSetupTab } from './ScannerSetupTab';
+import {
+  type PageTab,
+  SCAN_PAGE_TAB,
+  SETTINGS_SUB_TABS,
+  type SettingsSubTab,
+  formatPageTabHash,
+  initialPageTab,
+  isSettingsSubTab,
+  parsePageTab,
+  settingsPageTab,
+} from './pageTabs';
 import { identifyRequestBodyForMode, parameterTemplateChoicesWithPick } from './identifyAnswers';
 import { IDENTIFY_ENDPOINT, type IdentifyAnswers, rememberedManufacturerEndpoint } from './identifyEndpoint';
 import { isOutcomeAQuestion, scanAttemptSummary } from './identifyOutcomePresentation';
@@ -125,12 +136,6 @@ import {
 import { SupplierNameContext, supplierNameOfLabel } from './supplierWording';
 
 const SUPPLIER_CHOICES = ['DigiKey', 'Mouser', 'LCSC'];
-const RECEIVE_TAB = 'receive';
-const SCANNER_SETUP_TAB = 'scanner-setup';
-const REMEMBERED_MANUFACTURERS_TAB = 'remembered-manufacturers';
-const REMEMBERED_CATEGORIES_TAB = 'remembered-categories';
-const PARAMETER_MAPPING_TAB = 'parameter-mapping';
-const STARTER_CATEGORIES_TAB = 'starter-categories';
 
 const BARCODE_FORMAT_DESCRIPTIONS: Record<string, string> = {
   iso15434: '2D label',
@@ -991,40 +996,72 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
 }
 
 function ReceivePage({ context }: { context: InvenTreePluginContext }) {
-  const [activeTab, setActiveTab] = useState<string | null>(RECEIVE_TAB);
+  const [pageTab, setPageTab] = useState<PageTab>(() => initialPageTab(window.location.hash, browserLocalStorage()));
+  const showPageTab = useCallback((tab: PageTab) => {
+    setPageTab(tab);
+    try {
+      window.history.replaceState(window.history.state, '', formatPageTabHash(tab));
+    } catch {
+      return;
+    }
+  }, []);
+  useEffect(() => {
+    const followHashLink = () => {
+      const linkedTab = parsePageTab(window.location.hash);
+      if (linkedTab) setPageTab(linkedTab);
+    };
+    window.addEventListener('hashchange', followHashLink);
+    return () => window.removeEventListener('hashchange', followHashLink);
+  }, []);
+  const isSettingsSubTabActive = (subTab: SettingsSubTab) =>
+    pageTab.top === 'settings' && pageTab.settingsSubTab === subTab;
   return (
     <Stack gap='md' p='md' maw={1000}>
-      <Title order={2}>Scan &amp; Receive</Title>
-      <Tabs value={activeTab} onChange={setActiveTab}>
+      <Title order={2}>BinGoblin</Title>
+      <Tabs
+        value={pageTab.top}
+        onChange={(value) => showPageTab(value === 'settings' ? settingsPageTab(pageTab.settingsSubTab) : SCAN_PAGE_TAB)}
+      >
         <Tabs.List>
-          <Tabs.Tab value={RECEIVE_TAB}>Receive</Tabs.Tab>
-          <Tabs.Tab value={SCANNER_SETUP_TAB}>Scanner setup</Tabs.Tab>
-          <Tabs.Tab value={REMEMBERED_MANUFACTURERS_TAB}>Remembered manufacturers</Tabs.Tab>
-          <Tabs.Tab value={REMEMBERED_CATEGORIES_TAB}>Remembered categories</Tabs.Tab>
-          <Tabs.Tab value={PARAMETER_MAPPING_TAB}>Parameter mapping</Tabs.Tab>
-          <Tabs.Tab value={STARTER_CATEGORIES_TAB}>Starter categories</Tabs.Tab>
+          <Tabs.Tab value='scan'>Scan</Tabs.Tab>
+          <Tabs.Tab value='settings'>Settings</Tabs.Tab>
         </Tabs.List>
-        <Tabs.Panel value={RECEIVE_TAB}>
-          <ReceiveTab context={context} isActive={activeTab === RECEIVE_TAB} />
+        <Tabs.Panel value='scan'>
+          <ReceiveTab context={context} isActive={pageTab.top === 'scan'} />
         </Tabs.Panel>
-        <Tabs.Panel value={SCANNER_SETUP_TAB}>
-          <ScannerSetupTab
-            context={context}
-            profile={NETUM_C750_SETUP_PROFILE}
-            isActive={activeTab === SCANNER_SETUP_TAB}
-          />
-        </Tabs.Panel>
-        <Tabs.Panel value={REMEMBERED_MANUFACTURERS_TAB}>
-          <RememberedManufacturersTab context={context} isActive={activeTab === REMEMBERED_MANUFACTURERS_TAB} />
-        </Tabs.Panel>
-        <Tabs.Panel value={REMEMBERED_CATEGORIES_TAB}>
-          <RememberedCategoriesTab context={context} isActive={activeTab === REMEMBERED_CATEGORIES_TAB} />
-        </Tabs.Panel>
-        <Tabs.Panel value={PARAMETER_MAPPING_TAB}>
-          <ParameterMappingTab context={context} isActive={activeTab === PARAMETER_MAPPING_TAB} />
-        </Tabs.Panel>
-        <Tabs.Panel value={STARTER_CATEGORIES_TAB}>
-          <StarterCategoriesTab context={context} isActive={activeTab === STARTER_CATEGORIES_TAB} />
+        <Tabs.Panel value='settings'>
+          <Tabs
+            value={pageTab.settingsSubTab}
+            onChange={(value) => isSettingsSubTab(value) && showPageTab(settingsPageTab(value))}
+            mt='sm'
+          >
+            <Tabs.List>
+              {SETTINGS_SUB_TABS.map((subTab) => (
+                <Tabs.Tab key={subTab.value} value={subTab.value}>
+                  {subTab.title}
+                </Tabs.Tab>
+              ))}
+            </Tabs.List>
+            <Tabs.Panel value='scanner-setup'>
+              <ScannerSetupTab
+                context={context}
+                profile={NETUM_C750_SETUP_PROFILE}
+                isActive={isSettingsSubTabActive('scanner-setup')}
+              />
+            </Tabs.Panel>
+            <Tabs.Panel value='remembered-manufacturers'>
+              <RememberedManufacturersTab context={context} isActive={isSettingsSubTabActive('remembered-manufacturers')} />
+            </Tabs.Panel>
+            <Tabs.Panel value='remembered-categories'>
+              <RememberedCategoriesTab context={context} isActive={isSettingsSubTabActive('remembered-categories')} />
+            </Tabs.Panel>
+            <Tabs.Panel value='parameter-mapping'>
+              <ParameterMappingTab context={context} isActive={isSettingsSubTabActive('parameter-mapping')} />
+            </Tabs.Panel>
+            <Tabs.Panel value='starter-categories'>
+              <StarterCategoriesTab context={context} isActive={isSettingsSubTabActive('starter-categories')} />
+            </Tabs.Panel>
+          </Tabs>
         </Tabs.Panel>
       </Tabs>
     </Stack>

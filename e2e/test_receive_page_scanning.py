@@ -1,4 +1,4 @@
-"""Keyboard-wedge scans typed into the real Scan & Receive page of a running InvenTree 1.7.4, checked at the
+"""Keyboard-wedge scans typed into the real BinGoblin page of a running InvenTree 1.7.4, checked at the
 decode request the page posts and the label the server returns."""
 
 import dataclasses
