@@ -8,6 +8,7 @@ plugin wrote is deleted afterwards.
 
 import pytest
 from inventree_rest_api import server_process_answers_digikey_from_recordings
+from playwright.sync_api import expect
 from test_receive_page_receive import (
     choose_page_location,
     pick_category,
@@ -114,3 +115,21 @@ def test_an_lcsc_that_does_not_answer_blocks_the_card_with_a_retry(lcsc_catalog,
     assert 'lcsc did not answer' in card.inner_text().lower()
     assert card.get_by_role('button', name='Retry').is_visible()
     assert card.locator('[data-receive-panel]').count() == 0
+
+
+def test_an_lcsc_reel_code_offers_typing_the_lcsc_part_number_instead(receive_page):
+    page = receive_page.page
+    supplier_select = page.get_by_role('combobox', name='Supplier', exact=True)
+    assert supplier_select.input_value() == 'DigiKey'
+    scan(receive_page, barcode_payloads.LCSC_REEL_X_CODE)
+    card = receive_page.scan_card(1)
+    type_part_number_button = card.locator('button[data-type-part-number="LCSC"]')
+    type_part_number_button.wait_for(state='visible', timeout=15_000)
+    card_text = card.inner_text()
+    assert 'Not a supplier label' in card_text
+    assert 'type the part number (e.g. LCSC C-number) instead' in card_text
+    assert receive_page.identify_exchanges == []
+
+    type_part_number_button.click()
+    expect(supplier_select).to_have_value('LCSC')
+    expect(page.get_by_label('Or type a supplier part number')).to_be_focused()

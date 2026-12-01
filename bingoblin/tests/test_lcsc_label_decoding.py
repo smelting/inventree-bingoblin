@@ -6,7 +6,7 @@ Every order and pick number here is a dummy; real labels carry the customer's ow
 import unittest
 
 from bingoblin.scanner.identify import decode_scanned_barcode, label_from_manually_entered_sku
-from bingoblin.scanner.lcsc import lcsc_pick_batch_of
+from bingoblin.scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
 from bingoblin.scanner.scanned_label import BarcodeFormat, Supplier, UnrecognizedBarcodeError
 from bingoblin.tests import barcode_payloads as payloads
 
@@ -72,6 +72,89 @@ class IntactLcscLabelTest(unittest.TestCase):
     def test_same_key_twice_with_the_same_value_is_fine(self):
         label = decode_scanned_barcode('{pc:C17168,qty:10,pc:C17168}')
         self.assertFalse(label.scan_is_garbled)
+
+
+class RealLcscLabelTest(unittest.TestCase):
+    """The bench's real LCSC labels (order, pick and bag numbers replaced by dummies)."""
+
+    EXPECTED_PART_NUMBER_MPN_AND_QUANTITY = [
+        ('C25105', '0402WGF330JTCE', 10000),
+        ('C17168', '0402WGF0000TCE', 10000),
+        ('C1592', 'CL10A105KO8NNNC', 1000),
+        ('C15195', 'CL05B103KB5NNNC', 2000),
+        ('C307331', 'CL05B104KB54PNC', 1500),
+        ('C307342', 'CL05C220JB51PNC', 500),
+        ('C307339', 'CL05B473KB5VPNC', 1000),
+        ('C17819', '0805W8F7502T5E', 1000),
+    ]
+
+    def test_every_real_label_decodes_clean(self):
+        labels = [decode_scanned_barcode(each + '\r\n') for each in payloads.SITE_LCSC_BAGS]
+        self.assertEqual(
+            [(each.supplier_sku, each.manufacturer_part_number, each.quantity) for each in labels],
+            self.EXPECTED_PART_NUMBER_MPN_AND_QUANTITY,
+        )
+        for label in labels:
+            self.assertEqual(label.barcode_format, BarcodeFormat.LCSC_QR_CODE, label.raw_barcode)
+            self.assertFalse(label.scan_is_garbled, label.raw_barcode)
+            self.assertEqual(label.warnings, (), label.raw_barcode)
+
+    def test_sales_orders_of_both_prefixes_and_pick_batches_are_read(self):
+        labels = [decode_scanned_barcode(each) for each in payloads.SITE_LCSC_BAGS]
+        self.assertEqual(labels[0].supplier_sales_order, 'GB0000000011')
+        self.assertEqual(labels[1].supplier_sales_order, 'SO00000000012')
+        self.assertEqual(lcsc_pick_batch_of(labels[5]), 'PICK0000000016')
+
+    def test_bags_sharing_an_order_and_pick_batch_have_their_own_bag_id(self):
+        labels = [decode_scanned_barcode(each) for each in payloads.SITE_LCSC_BAGS]
+        self.assertEqual(
+            (labels[1].supplier_sales_order, lcsc_pick_batch_of(labels[1])),
+            (labels[3].supplier_sales_order, lcsc_pick_batch_of(labels[3])),
+        )
+        self.assertEqual([lcsc_bag_id_of(each) for each in labels], [f'1000000{n}' for n in range(11, 19)])
+
+    def test_hp_null_is_kept_verbatim_and_is_no_error(self):
+        label = decode_scanned_barcode(payloads.SITE_LCSC_BAGS[5])
+        fields = {each.identifier: each.value for each in label.data_identifier_fields}
+        self.assertEqual(fields['hp'], 'null')
+        self.assertEqual(fields['wc'], 'ZH')
+        self.assertEqual(fields['mc'], '')
+        self.assertFalse(label.scan_is_garbled)
+        self.assertEqual(label.warnings, ())
+
+    def test_older_labels_without_hp_and_wc_are_complete(self):
+        fields = {each.identifier for each in decode_scanned_barcode(payloads.SITE_LCSC_BAGS[1]).data_identifier_fields}
+        self.assertNotIn('hp', fields)
+        self.assertNotIn('wc', fields)
+
+    def test_a_label_without_pdi_has_no_bag_id(self):
+        self.assertIsNone(lcsc_bag_id_of(decode_scanned_barcode('{pbn:PICK0000000001,pc:C17168,qty:10}')))
+
+    def test_shifted_characters_in_the_bag_id_mark_the_scan_garbled(self):
+        label = decode_scanned_barcode(payloads.SITE_LCSC.replace('pdi:10000001', 'pdi:!))))))!'))
+        self.assertTrue(label.scan_is_garbled)
+
+
+class ReelOneDimensionalCodeTest(unittest.TestCase):
+    """The X and AL codes on an LCSC reel without a QR code are reel codes, never part numbers."""
+
+    def test_reel_codes_are_refused_as_not_a_supplier_label_with_lcsc_suggested(self):
+        for code in (payloads.LCSC_REEL_X_CODE, payloads.LCSC_REEL_AL_CODE):
+            with self.assertRaises(UnrecognizedBarcodeError) as raised:
+                decode_scanned_barcode(code + '\r\n')
+            self.assertIn('This barcode is not a supplier label; type the part number', str(raised.exception))
+            self.assertTrue(raised.exception.not_a_supplier_label)
+            self.assertIs(raised.exception.suggested_manual_supplier, Supplier.LCSC)
+
+    def test_other_short_codes_suggest_no_supplier(self):
+        for code in ('100', 'X1234', 'AL1000001', 'C17168', '595-TCAN332DR'):
+            with self.assertRaises(UnrecognizedBarcodeError) as raised:
+                decode_scanned_barcode(code)
+            self.assertTrue(raised.exception.not_a_supplier_label, code)
+            self.assertIsNone(raised.exception.suggested_manual_supplier, code)
+
+    def test_a_digikey_part_number_barcode_is_still_read(self):
+        self.assertEqual(decode_scanned_barcode('296-1395-5-ND').supplier, Supplier.DIGIKEY)
 
 
 class ShiftOutOfStepLcscLabelTest(unittest.TestCase):

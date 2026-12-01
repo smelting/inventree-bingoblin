@@ -1,11 +1,15 @@
 """LCSC bag labels: the QR code, a brace-wrapped list of comma-separated key:value pairs.
 
     {pbn:PICK0000000001,on:SO00000000001,pc:C17168,pm:0402WGF0000TCE,qty:10000,mc:,cc:1,pdi:10000001}
+    {pbn:PICK0000000011,on:GB0000000011,pc:C25105,pm:0402WGF330JTCE,qty:10000,mc:,cc:1,pdi:100000011,hp:0,wc:ZH}
 
-pc is the LCSC part number (C followed by digits) and the only key a label must carry; pm is the manufacturer part
-number, qty the quantity in pieces, on the LCSC sales order and pbn the pick batch. Every pair is also kept verbatim in
-data_identifier_fields (the key as identifier), so the pick batch and the keys whose meaning is not known (mc, cc, pdi,
-hp, wc) reach the receipt metadata unchanged. An unknown key is kept with a soft warning.
+(Order, pick and bag numbers here are dummies.) pc is the LCSC part number (C followed by digits) and the only key a
+label must carry; pm is the manufacturer part number, qty the quantity in pieces, on the LCSC sales order (SO or GB
+plus digits on the labels seen), pbn the pick batch (PICK plus digits) and pdi a number unique to the bag: one order
+and one pick batch hold many bags, each with its own pdi, so pdi is what tells two bags apart. Every pair is also kept
+verbatim in data_identifier_fields (the key as identifier), so the keys whose meaning is not known (mc, empty so far;
+cc, 1 so far; hp, absent on older labels, else a number or the text "null"; wc, ZH so far) reach the receipt metadata
+unchanged and are never judged. An unknown key is kept with a soft warning.
 
 A keyboard-wedge scanner whose Shift is out of step changes the structure characters, and only those whose reading is
 unambiguous are mapped back, each with a warning: '[' and ']' for the braces, ';' for a colon between a key and its
@@ -27,6 +31,7 @@ LCSC_MANUFACTURER_PART_NUMBER_KEY = 'pm'
 LCSC_QUANTITY_KEY = 'qty'
 LCSC_SALES_ORDER_KEY = 'on'
 LCSC_PICK_BATCH_KEY = 'pbn'
+LCSC_BAG_ID_KEY = 'pdi'
 KNOWN_LCSC_LABEL_KEYS = frozenset(
     {
         LCSC_PART_NUMBER_KEY,
@@ -34,9 +39,9 @@ KNOWN_LCSC_LABEL_KEYS = frozenset(
         LCSC_QUANTITY_KEY,
         LCSC_SALES_ORDER_KEY,
         LCSC_PICK_BATCH_KEY,
+        LCSC_BAG_ID_KEY,
         'mc',
         'cc',
-        'pdi',
         'hp',
         'wc',
     }
@@ -50,6 +55,9 @@ LCSC_SALES_ORDER_RULE = FieldCharacterRule(
 )
 LCSC_PICK_BATCH_RULE = FieldCharacterRule(
     'LCSC pick batch', re.compile(LCSC_ORDER_REFERENCE_CHARACTER.pattern + '+'), LCSC_ORDER_REFERENCE_CHARACTER
+)
+LCSC_BAG_ID_RULE = FieldCharacterRule(
+    'LCSC bag id', re.compile(LCSC_ORDER_REFERENCE_CHARACTER.pattern + '+'), LCSC_ORDER_REFERENCE_CHARACTER
 )
 
 LCSC_QR_START = re.compile(r'[{\[][A-Za-z]{1,12}[:;]')
@@ -71,17 +79,22 @@ def looks_like_lcsc_qr_code(normalized_scan: str) -> bool:
     return LCSC_QR_START.match(normalized_scan) is not None
 
 
-def lcsc_pick_batch_of(label: ScannedLabel) -> str | None:
+def _lcsc_label_value_of(label: ScannedLabel, key: str) -> str | None:
     if label.supplier is not Supplier.LCSC:
         return None
     return next(
-        (
-            each.value.strip()
-            for each in label.data_identifier_fields
-            if each.identifier == LCSC_PICK_BATCH_KEY and each.value.strip()
-        ),
+        (each.value.strip() for each in label.data_identifier_fields if each.identifier == key and each.value.strip()),
         None,
     )
+
+
+def lcsc_pick_batch_of(label: ScannedLabel) -> str | None:
+    return _lcsc_label_value_of(label, LCSC_PICK_BATCH_KEY)
+
+
+def lcsc_bag_id_of(label: ScannedLabel) -> str | None:
+    """The label's pdi, unique to the bag (see the module docstring); None when the label has none."""
+    return _lcsc_label_value_of(label, LCSC_BAG_ID_KEY)
 
 
 def _unwrapped_pairs_text(normalized_scan: str, audit: ScanAudit) -> str | None:
@@ -156,6 +169,7 @@ def parse_lcsc_qr_code(normalized_scan: str) -> ScannedLabel:
     quantity = _checked_quantity(pairs.get(LCSC_QUANTITY_KEY), audit)
     sales_order = audit.checked_value(LCSC_SALES_ORDER_RULE, _present(pairs.get(LCSC_SALES_ORDER_KEY)))
     audit.checked_value(LCSC_PICK_BATCH_RULE, _present(pairs.get(LCSC_PICK_BATCH_KEY)))
+    audit.checked_value(LCSC_BAG_ID_RULE, _present(pairs.get(LCSC_BAG_ID_KEY)))
     return ScannedLabel(
         raw_barcode=normalized_scan,
         supplier=Supplier.LCSC,

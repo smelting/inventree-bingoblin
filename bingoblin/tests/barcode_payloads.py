@@ -62,6 +62,23 @@ SITE_MOUSER_PART_NUMBER_ONLY = '595-TCAN332DR'
 
 SITE_LCSC = '{pbn:PICK0000000001,on:SO00000000001,pc:C17168,pm:0402WGF0000TCE,qty:10000,mc:,cc:1,pdi:10000001}'
 
+# Real LCSC labels scanned on the bench (Windows Chrome, the usual scanner profile): pc, pm and qty as printed, every
+# on, pbn and pdi replaced by a dummy. Bags 2 and 4 share an order and pick batch, as bags 6 and 7 do.
+SITE_LCSC_BAGS = (
+    '{pbn:PICK0000000011,on:GB0000000011,pc:C25105,pm:0402WGF330JTCE,qty:10000,mc:,cc:1,pdi:100000011,hp:0,wc:ZH}',
+    '{pbn:PICK0000000012,on:SO00000000012,pc:C17168,pm:0402WGF0000TCE,qty:10000,mc:,cc:1,pdi:100000012}',
+    '{pbn:PICK0000000013,on:SO0000000013,pc:C1592,pm:CL10A105KO8NNNC,qty:1000,mc:,cc:1,pdi:100000013}',
+    '{pbn:PICK0000000012,on:SO00000000012,pc:C15195,pm:CL05B103KB5NNNC,qty:2000,mc:,cc:1,pdi:100000014}',
+    '{pbn:PICK0000000015,on:SO0000000015,pc:C307331,pm:CL05B104KB54PNC,qty:1500,mc:,cc:1,pdi:100000015}',
+    '{pbn:PICK0000000016,on:GB0000000016,pc:C307342,pm:CL05C220JB51PNC,qty:500,mc:,cc:1,pdi:100000016,hp:null,wc:ZH}',
+    '{pbn:PICK0000000016,on:GB0000000016,pc:C307339,pm:CL05B473KB5VPNC,qty:1000,mc:,cc:1,pdi:100000017,hp:12,wc:ZH}',
+    '{pbn:PICK0000000016,on:GB0000000017,pc:C17819,pm:0805W8F7502T5E,qty:1000,mc:,cc:1,pdi:100000018,hp:11,wc:ZH}',
+)
+
+# The two one-dimensional barcodes on an LCSC reel that had no QR code (shapes as seen, values dummies).
+LCSC_REEL_X_CODE = 'X10000001'
+LCSC_REEL_AL_CODE = 'AL100001'
+
 SITE_ROHM_ESR10_FIELDS = (
     'P846-ESR10EZPF1R20CT-ND',
     '1PESR10EZPF1R20',

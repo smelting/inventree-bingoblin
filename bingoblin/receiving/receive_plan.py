@@ -19,9 +19,13 @@ receipt metadata on each stock item: the same J license plate for a prepack labe
 part number, lot and label quantity, and the same sales order unless one scan lacks it (separator-less scans lose it).
 receipt_key names the bag ("digikey:prepack:<J>" or "digikey:picked:<DigiKey part number>|<sales order>|<lot>|
 <quantity>") and is null when the label lacks part number, lot or quantity; then no duplicate can be detected.
-An LCSC bag has no lot: its key is "lcsc:picked:<LCSC part number>|<sales order on>|<pick batch pbn>|<quantity>",
-null unless the label has part number, quantity and at least one of on and pbn; a previous receipt has the same LCSC
-part number and label quantity, differs in neither on nor pbn where both scans have it, and shares at least one of them.
+An LCSC bag has no lot but a bag id (pdi) of its own: its key is "lcsc:bag:<pdi>" and a previous receipt is one whose
+recorded bag id is the same, whatever else the labels say (one order and pick batch hold many bags, so on and pbn
+alone cannot tell two bags of the same part apart). A label without pdi falls back to "lcsc:picked:<LCSC part number>|
+<sales order on>|<pick batch pbn>|<quantity>", null unless the label has part number, quantity and at least one of on
+and pbn; a previous receipt then has the same LCSC part number and label quantity, differs in neither on nor pbn where
+both scans have it, and shares at least one of them, so two such bags of one order may be flagged as one: a warning
+the user overrides, never a missed duplicate.
 
 Every message names the label's supplier (supplier_profiles.py), whose supplier company and supplier parts the match
 already holds; DigiKey's wording is unchanged.
@@ -46,7 +50,7 @@ from enum import StrEnum
 from part.models import PartCategory
 from stock.models import StockItem
 
-from ..scanner.lcsc import lcsc_pick_batch_of
+from ..scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
 from ..scanner.scanned_label import ScannedLabel, Supplier
 from ..suppliers.digikey_api.products import DigiKeyCategory, DigiKeyProduct, DigiKeyProductVariation
 from ..suppliers.product_photos import ProductPhotoSource, photo_url_is_downloadable, product_photo_source_for
@@ -168,6 +172,9 @@ def prepack_license_plate_of(label: ScannedLabel) -> str | None:
 
 
 def _lcsc_receipt_key_for_label(label: ScannedLabel) -> str | None:
+    bag_id = _trimmed(lcsc_bag_id_of(label))
+    if bag_id:
+        return f'lcsc:bag:{bag_id}'
     sales_order, pick_batch = _trimmed(label.supplier_sales_order), _trimmed(lcsc_pick_batch_of(label))
     if not (_trimmed(label.supplier_sku) and label.quantity and (sales_order or pick_batch)):
         return None
@@ -198,6 +205,13 @@ def _recorded_receipt_field(stock_item: StockItem, field_name: str) -> str:
 def _previous_lcsc_receipts_for(label: ScannedLabel) -> tuple[StockItem, ...]:
     if _lcsc_receipt_key_for_label(label) is None:
         return ()
+    bag_id = _trimmed(lcsc_bag_id_of(label))
+    if bag_id:
+        return tuple(
+            StockItem.objects.filter(**{_receipt_metadata_lookup('lcsc_bag_id'): bag_id})
+            .select_related('location')
+            .order_by('pk')
+        )
     rows = StockItem.objects.filter(
         **{
             _receipt_metadata_lookup('lcsc_product_number'): _trimmed(label.supplier_sku),

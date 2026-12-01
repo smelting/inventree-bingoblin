@@ -85,10 +85,7 @@ def decoded_label_or_error_response(attributes: dict) -> ScannedLabel | Response
             return decode_scanned_barcode(attributes['barcode'])
         return label_from_manually_entered_sku(Supplier(attributes['supplier']), attributes['supplier_sku'])
     except UnrecognizedBarcodeError as error:
-        return Response(
-            {'error': str(error), 'raw_barcode': attributes.get('barcode', attributes.get('supplier_sku', ''))},
-            status=400,
-        )
+        return Response(error.response_body(attributes.get('barcode', attributes.get('supplier_sku', ''))), status=400)
 
 
 def identify_request_from_attributes(attributes: dict, label: ScannedLabel, username: str) -> IdentifyRequest:

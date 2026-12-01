@@ -25,9 +25,13 @@ UNI_ROYAL = 'UNI-ROYAL'
 UNI_ROYAL_LCSC_ID = 99
 CHIP_RESISTOR_LCSC_CATEGORY_ID = 1199
 RESISTANCE_LCSC_PARAMETER_ID = 11205
-SECOND_BAG_OF_C17168 = payloads.SITE_LCSC.replace('PICK0000000001', 'PICK0000000002').replace(
-    'SO00000000001', 'SO00000000002'
+SECOND_BAG_OF_C17168 = (
+    payloads.SITE_LCSC.replace('PICK0000000001', 'PICK0000000002')
+    .replace('SO00000000001', 'SO00000000002')
+    .replace('pdi:10000001', 'pdi:10000002')
 )
+ANOTHER_BAG_OF_C17168_FROM_THE_SAME_PICK = payloads.SITE_LCSC.replace('pdi:10000001', 'pdi:10000003')
+SITE_LCSC_WITHOUT_BAG_ID = payloads.SITE_LCSC.replace(',pdi:10000001', '')
 
 
 class LcscTestCase(ReceiveTestCase):
@@ -79,7 +83,7 @@ class LcscIdentifyTest(LcscTestCase):
         self.assertEqual(plan['supplier_part']['packaging'], 'Tape & Reel (TR)')
         self.assertEqual(plan['digikey_supplier'], {'company': None, 'will_create': True, 'name': 'LCSC'})
         self.assertEqual(plan['category']['digikey_category']['digikey_category_id'], CHIP_RESISTOR_LCSC_CATEGORY_ID)
-        self.assertEqual(plan['receipt_key'], 'lcsc:picked:C17168|SO00000000001|PICK0000000001|10000')
+        self.assertEqual(plan['receipt_key'], 'lcsc:bag:10000001')
         self.assertIsNone(plan['batch'])
         self.assertTrue(plan['photo_will_be_added'])
         self.assertEqual(len(self.lcsc_transport.sent_requests), 1)
@@ -90,6 +94,15 @@ class LcscIdentifyTest(LcscTestCase):
         self.assertEqual(data['outcome'], 'identity_conflict')
         self.assertIn('LCSC', data['message'])
         self.assertIsNone(data['receive_plan'])
+
+    def test_every_real_bag_is_verified_by_its_recorded_lcsc_answer(self):
+        for barcode in payloads.SITE_LCSC_BAGS:
+            label_part_number = barcode.split('pc:')[1].split(',')[0]
+            self.lcsc_answers(recorded_lcsc_response(label_part_number))
+            data = self.identify_lcsc(barcode)
+            self.assertNotEqual(data['outcome'], 'identity_conflict', label_part_number)
+            self.assertTrue(data['digikey']['verified'], label_part_number)
+            self.assertEqual(data['label']['manufacturer_part_number'], data['digikey']['product']['manufacturer_part_number'])
 
     def test_garbled_scan_asks_lcsc_nothing(self):
         data = self.identify_lcsc(payloads.SITE_LCSC.replace('pm:', 'PM:'))
@@ -226,7 +239,8 @@ class LcscReceiveTest(LcscTestCase):
         self.assertEqual(receipt['sales_order'], 'SO00000000001')
         self.assertEqual(receipt['pick_batch'], 'PICK0000000001')
         self.assertEqual(receipt['label_quantity'], 10000)
-        self.assertEqual(receipt['receipt_key'], 'lcsc:picked:C17168|SO00000000001|PICK0000000001|10000')
+        self.assertEqual(receipt['lcsc_bag_id'], '10000001')
+        self.assertEqual(receipt['receipt_key'], 'lcsc:bag:10000001')
         self.assertEqual(receipt['raw_barcode'], payloads.SITE_LCSC)
 
         self.assertEqual(
@@ -301,8 +315,39 @@ class LcscReceiveTest(LcscTestCase):
     def test_a_bag_with_another_pick_number_is_another_bag(self):
         self.lcsc_answers(recorded_lcsc_response('C17168'))
         self.assertEqual(self.receive_lcsc()['outcome'], 'received')
-        plan = self.identify_lcsc(payloads.SITE_LCSC.replace('PICK0000000001', 'PICK0000000009'))['receive_plan']
+        plan = self.identify_lcsc(
+            SITE_LCSC_WITHOUT_BAG_ID.replace('PICK0000000001', 'PICK0000000009')
+        )['receive_plan']
         self.assertEqual(plan['previous_receipts'], [])
+
+    def test_a_bag_of_the_same_part_order_and_pick_with_another_bag_id_is_another_bag(self):
+        self.lcsc_answers(recorded_lcsc_response('C17168'))
+        self.assertEqual(self.receive_lcsc()['outcome'], 'received')
+        plan = self.identify_lcsc(ANOTHER_BAG_OF_C17168_FROM_THE_SAME_PICK)['receive_plan']
+        self.assertEqual(plan['receipt_key'], 'lcsc:bag:10000003')
+        self.assertEqual(plan['previous_receipts'], [])
+        self.assertEqual(self.receive_lcsc(ANOTHER_BAG_OF_C17168_FROM_THE_SAME_PICK)['outcome'], 'received')
+
+    def test_the_same_bag_id_is_the_same_bag_whatever_else_the_label_says(self):
+        self.lcsc_answers(recorded_lcsc_response('C17168'))
+        self.assertEqual(self.receive_lcsc()['outcome'], 'received')
+        plan = self.identify_lcsc(payloads.SITE_LCSC.replace('PICK0000000001', 'PICK0000000009'))['receive_plan']
+        self.assertEqual(len(plan['previous_receipts']), 1)
+
+    def test_a_label_without_bag_id_falls_back_to_order_pick_and_quantity(self):
+        self.lcsc_answers(recorded_lcsc_response('C17168'))
+        self.assertEqual(self.receive_lcsc(SITE_LCSC_WITHOUT_BAG_ID)['outcome'], 'received')
+        plan = self.identify_lcsc(SITE_LCSC_WITHOUT_BAG_ID)['receive_plan']
+        self.assertEqual(plan['receipt_key'], 'lcsc:picked:C17168|SO00000000001|PICK0000000001|10000')
+        self.assertEqual(len(plan['previous_receipts']), 1)
+
+    def test_real_bags_of_one_order_and_pick_are_received_separately(self):
+        self.lcsc_answers(recorded_lcsc_response('C17168'), recorded_lcsc_response('C15195'))
+        self.assertEqual(self.receive_lcsc(payloads.SITE_LCSC_BAGS[1])['outcome'], 'received')
+        data = self.identify_lcsc(payloads.SITE_LCSC_BAGS[3], manufacturer_choice={'new_manufacturer': True})
+        self.assertEqual(data['label']['supplier_sku'], 'C15195')
+        self.assertEqual(data['receive_plan']['receipt_key'], 'lcsc:bag:100000014')
+        self.assertEqual(data['receive_plan']['previous_receipts'], [])
 
     def test_lcsc_categories_never_answer_for_digikey_ids(self):
         self.lcsc_answers(recorded_lcsc_response('C17168'))

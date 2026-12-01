@@ -87,7 +87,9 @@ import {
   SCAN_ENDPOINT,
   type ScanRequestBody,
   type ScannedLabel,
+  type ManualEntryHint,
   errorMessageFromFailedRequest,
+  manualEntryHintFromFailedRequest,
 } from './scanEndpoint';
 import {
   type ScanAttempt,
@@ -239,15 +241,40 @@ function DecodedLabelCard({ label, typedText }: { label: ScannedLabel; typedText
   );
 }
 
-function ScanDecodeView({ attempt }: { attempt: ScanAttempt }) {
+/**
+ * A refused scan shows why. A short one-dimensional code (a reel or warehouse code) is "Not a supplier label" and
+ * offers a button to the manual entry, with the supplier the code hints at (LCSC for its reel codes) preselected.
+ */
+function ScanDecodeView({
+  attempt,
+  typePartNumberInstead,
+}: {
+  attempt: ScanAttempt;
+  typePartNumberInstead: (hint: ManualEntryHint) => void;
+}) {
   if (attempt.state === 'waiting') {
     return <Text c='dimmed'>Decoding {withControlCharactersVisible(attempt.typedText)}</Text>;
   }
   if (attempt.state === 'failed') {
+    const manualEntryHint = attempt.manualEntryHint ?? null;
     return (
-      <Alert color='red' title='Scan not recognized'>
+      <Alert color='red' title={manualEntryHint ? 'Not a supplier label' : 'Scan not recognized'}>
         <Stack gap='xs'>
           <Text>{attempt.errorMessage}</Text>
+          {manualEntryHint && (
+            <Group>
+              <Button
+                size='xs'
+                variant='light'
+                onClick={() => typePartNumberInstead(manualEntryHint)}
+                data-type-part-number={manualEntryHint.suggestedSupplier ?? ''}
+              >
+                {manualEntryHint.suggestedSupplier
+                  ? `Type the ${manualEntryHint.suggestedSupplier} part number`
+                  : 'Type the part number'}
+              </Button>
+            </Group>
+          )}
           <Code block>{withControlCharactersVisible(attempt.typedText)}</Code>
         </Stack>
       </Alert>
@@ -279,6 +306,7 @@ type ReceiveContext = {
   parameterTemplates: ParameterTemplate[] | null;
   listings: PickerListings;
   focusScanInput: () => void;
+  typePartNumberInstead: (hint: ManualEntryHint) => void;
 };
 
 /** A click that ends a drag-select inside the summary line selects its text; it does not fold or unfold the card. */
@@ -421,7 +449,7 @@ function ScanAttemptCard({
               }
             />
           )}
-          <ScanDecodeView attempt={attempt} />
+          <ScanDecodeView attempt={attempt} typePartNumberInstead={receiveContext.typePartNumberInstead} />
         </Stack>
         </SupplierNameContext.Provider>
       )}
@@ -485,6 +513,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
   const [expandedOverrides, setExpandedOverrides] = useState<Record<number, boolean>>({});
   const [manualSupplier, setManualSupplier] = useState<string | null>('DigiKey');
   const [manualSku, setManualSku] = useState('');
+  const manualSkuInputRef = useRef<HTMLInputElement>(null);
   const decodeRequestInFlight = useRef(false);
   const identifyRequestInFlight = useRef(false);
   const receiveRequestInFlight = useRef(false);
@@ -563,7 +592,12 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
       .catch((error: any) => {
         decodeRequestInFlight.current = false;
         setAttempts((previous) =>
-          attemptsWithDecodeFailed(previous, oldestWaiting.attemptId, errorMessageFromFailedRequest(error)),
+          attemptsWithDecodeFailed(
+            previous,
+            oldestWaiting.attemptId,
+            errorMessageFromFailedRequest(error),
+            manualEntryHintFromFailedRequest(error),
+          ),
         );
       });
   }, [attempts, context.api]);
@@ -798,6 +832,11 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     },
   });
 
+  const typePartNumberInstead = (hint: ManualEntryHint) => {
+    if (hint.suggestedSupplier) setManualSupplier(hint.suggestedSupplier);
+    manualSkuInputRef.current?.focus();
+  };
+
   const receiveContext: ReceiveContext = {
     pageLocationId,
     locations,
@@ -805,6 +844,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     parameterTemplates,
     listings,
     focusScanInput,
+    typePartNumberInstead,
   };
   const summaryOfSession = sessionSummary(attempts);
 
@@ -865,6 +905,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
           w={140}
         />
         <TextInput
+          ref={manualSkuInputRef}
           label='Or type a supplier part number'
           value={manualSku}
           onChange={(event) => setManualSku(event.currentTarget.value)}

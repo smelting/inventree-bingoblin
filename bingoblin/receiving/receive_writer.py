@@ -25,7 +25,8 @@ remembered only here, so only a receive that commits remembers them.
 
 An LCSC bag is written the same way with everything named after LCSC instead (supplier_profiles.py): the "LCSC"
 supplier company and its LCSC_SUPPLIER_COMPANY setting, the LCSC supplier part, and receipt metadata with
-lcsc_product_number in place of digikey_product_number, plus the label's pick batch (pbn) next to its sales order (on).
+lcsc_product_number in place of digikey_product_number, plus the label's pick batch (pbn) next to its sales order (on),
+and its bag id (pdi) as lcsc_bag_id, by which the same bag is found again.
 """
 
 from dataclasses import dataclass, field
@@ -40,7 +41,7 @@ from part.models import Part, PartCategory
 from stock.models import StockItem, StockLocation
 
 from .. import PLUGIN_VERSION
-from ..scanner.lcsc import lcsc_pick_batch_of
+from ..scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
 from ..scanner.scanned_label import Supplier
 from ..suppliers.supplier_profiles import profile_of
 from .django_catalog import DjangoInventreeCatalog
@@ -118,6 +119,7 @@ def stock_tracking_note(plan: ReceivePlan, username: str) -> str:
         f'sales order {label.supplier_sales_order}' if label.supplier_sales_order else None,
         f'invoice {label.supplier_invoice}' if label.supplier_invoice else None,
         f'pick batch {lcsc_pick_batch_of(label)}' if lcsc_pick_batch_of(label) else None,
+        f'bag id {lcsc_bag_id_of(label)}' if lcsc_bag_id_of(label) else None,
     ]
     note = f'Received by the BinGoblin plugin (bingoblin) for {username}: ' + ', '.join(
         each for each in details if each
@@ -163,7 +165,11 @@ def receipt_metadata(
     license_plate = prepack_license_plate_of(label)
     profile = profile_of(label.supplier)
     supplier_specific = (
-        {'lcsc_product_number': (label.supplier_sku or '').strip() or None, 'pick_batch': lcsc_pick_batch_of(label)}
+        {
+            'lcsc_product_number': (label.supplier_sku or '').strip() or None,
+            'pick_batch': lcsc_pick_batch_of(label),
+            'lcsc_bag_id': lcsc_bag_id_of(label),
+        }
         if label.supplier is Supplier.LCSC
         else {'digikey_product_number': (label.supplier_sku or '').strip() or None}
     )
