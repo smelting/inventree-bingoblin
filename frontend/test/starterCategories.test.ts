@@ -6,6 +6,10 @@ import {
   type StarterLeafPlan,
   type StarterLeafTemplate,
   type StarterPlanResponse,
+  STARTER_APPLY_MAXIMUM_ATTEMPTS,
+  STARTER_APPLY_OUTCOME_UNKNOWN_MESSAGE,
+  applyOutcomeIsUnknown,
+  applyWithRetries,
   confirmQuestion,
   everyLeafPath,
   familySelection,
@@ -266,5 +270,83 @@ describe('parents hold only categories', () => {
     assert.equal(leafStatus(structuralLeaf), 'conflict');
     const summary = selectionSummary(plan([family('Diodes', [structuralLeaf], { status: 'exists' })]), new Set(['Diodes/Zener']));
     assert.deepEqual(summary.categories, { create: 0, exists: 1, conflict: 1 });
+  });
+});
+
+describe('applying with retries', () => {
+  const body = { apply_id: 'apply-1', parent_category_id: null, selected_leaf_paths: ['Resistors/SMD'], make_structural_category_ids: [] };
+  const answer = { data: { outcome: 'applied', apply_id: 'apply-1' } as any };
+  const timeout = () => Object.assign(new Error('timeout of 5000ms exceeded'), { code: 'ECONNABORTED' });
+  const refusal = (status: number) => Object.assign(new Error('refused'), { response: { status, data: { error: 'no' } } });
+  const noWait = async () => {};
+
+  it('treats a timeout, a lost connection and a gateway timeout as an unknown outcome', () => {
+    assert.equal(applyOutcomeIsUnknown(timeout()), true);
+    assert.equal(applyOutcomeIsUnknown(Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })), true);
+    assert.equal(applyOutcomeIsUnknown(refusal(504)), true);
+    assert.equal(applyOutcomeIsUnknown(refusal(502)), true);
+  });
+
+  it('treats a real refusal from the server as a failure', () => {
+    for (const status of [400, 403, 500]) assert.equal(applyOutcomeIsUnknown(refusal(status)), false);
+  });
+
+  it('returns the answer of a first try without sending again', async () => {
+    const sent: unknown[] = [];
+    const outcome = await applyWithRetries(async (each) => (sent.push(each), answer), body, noWait);
+    assert.deepEqual(outcome, { kind: 'answered', data: answer.data });
+    assert.equal(sent.length, 1);
+  });
+
+  it('sends the same body again after a timeout and returns the replayed answer', async () => {
+    const sent: unknown[] = [];
+    const waits: number[] = [];
+    const outcome = await applyWithRetries(
+      async (each) => {
+        sent.push(each);
+        if (sent.length < 3) throw timeout();
+        return answer;
+      },
+      body,
+      async (milliseconds) => void waits.push(milliseconds),
+      4,
+      10,
+    );
+    assert.equal(outcome.kind, 'answered');
+    assert.equal(sent.length, 3);
+    assert.ok(sent.every((each) => each === body));
+    assert.deepEqual(waits, [10, 10]);
+  });
+
+  it('gives up with the reload message after the maximum attempts and does not wait after the last', async () => {
+    let attempts = 0;
+    const waits: number[] = [];
+    const outcome = await applyWithRetries(
+      async () => {
+        attempts += 1;
+        throw timeout();
+      },
+      body,
+      async (milliseconds) => void waits.push(milliseconds),
+    );
+    assert.deepEqual(outcome, { kind: 'outcome_unknown', message: STARTER_APPLY_OUTCOME_UNKNOWN_MESSAGE });
+    assert.match(STARTER_APPLY_OUTCOME_UNKNOWN_MESSAGE, /reload this tab to see what exists/);
+    assert.equal(attempts, STARTER_APPLY_MAXIMUM_ATTEMPTS);
+    assert.equal(waits.length, STARTER_APPLY_MAXIMUM_ATTEMPTS - 1);
+  });
+
+  it('does not retry a real refusal', async () => {
+    let attempts = 0;
+    const failure = refusal(400);
+    const outcome = await applyWithRetries(
+      async () => {
+        attempts += 1;
+        throw failure;
+      },
+      body,
+      noWait,
+    );
+    assert.deepEqual(outcome, { kind: 'refused', error: failure });
+    assert.equal(attempts, 1);
   });
 });

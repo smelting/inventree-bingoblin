@@ -31,7 +31,7 @@ import {
   tickableRowIds,
 } from './duplicateParameters.ts';
 import { parameterTemplateLabel } from './partParameterPresentation.ts';
-import { errorMessageFromFailedRequest } from './scanEndpoint.ts';
+import { LONG_RUNNING_REQUEST_TIMEOUT_MILLISECONDS, errorMessageFromFailedRequest } from './scanEndpoint.ts';
 
 const ACTION_COLOR = { move: 'blue', remove_same: 'teal', remove_empty: 'gray', conflict: 'orange', unreadable: 'red' };
 
@@ -206,7 +206,9 @@ export function DuplicateParametersTab({ context, isActive }: { context: InvenTr
     if (!preview) return;
     setMerging(true);
     context.api
-      .post(DUPLICATE_PARAMETERS_MERGE_ENDPOINT, mergeRequestBody(preview, ticked))
+      .post(DUPLICATE_PARAMETERS_MERGE_ENDPOINT, mergeRequestBody(preview, ticked), {
+        timeout: LONG_RUNNING_REQUEST_TIMEOUT_MILLISECONDS,
+      })
       .then((response: any) => {
         const answer: MergeAnswer = response.data;
         setNotice({ color: answer.outcome === 'merged' ? 'green' : 'orange', text: mergeAnswerLine(answer) });
