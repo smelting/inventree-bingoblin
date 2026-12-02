@@ -269,14 +269,36 @@ class StarterTreeFileTest(InvenTreeTestCase):
         self.assertEqual(
             collapsed,
             {
+                'Contact Rating (Current)': 'Current Rating (Amps)',
+                'Number of Circuits': 'Number of Channels',
                 'Pitch - Mating': 'Pitch',
-                'Power Dissipation (Max)': 'Power - Max',
+                'Power - Max': 'Power (Watts)',
+                'Power Dissipation (Max)': 'Power (Watts)',
                 'Voltage - Output': 'Voltage - Output (Min/Fixed)',
                 'Voltage - Supply (Vcc/Vdd)': 'Voltage - Supply',
                 'Voltage - Supply, Single/Dual (±)': 'Voltage - Supply',
                 'Voltage Rating': 'Voltage - Rated',
             },
         )
+
+    def test_the_three_merged_pairs_have_one_template_each_and_the_duplicate_names_resolve_to_it(self):
+        merged = {
+            'Power (Watts)': ('Power - Max', 'Power Dissipation (Max)', 'Power(Watts)', 'Pd - Power Dissipation'),
+            'Number of Channels': ('Number of Circuits',),
+            'Current Rating (Amps)': ('Contact Rating (Current)', 'Switching Current(Max)', 'Current Rating (Max)'),
+        }
+        template_names = {template.name for template in self.tree.templates}
+        for canonical, duplicate_names in merged.items():
+            for duplicate_name in duplicate_names:
+                with self.subTest(canonical=canonical, duplicate=duplicate_name):
+                    self.assertEqual(self.tree.template_of_quantity_named(duplicate_name).name, canonical)
+                    self.assertEqual(duplicate_name in template_names, duplicate_name == canonical)
+        self.assertEqual(self.tree.template_named('Power (Watts)').units, 'W')
+        self.assertEqual(self.tree.template_named('Current Rating (Amps)').units, 'A')
+        self.assertEqual(self.tree.template_named('Number of Channels').units, '')
+        for leaf in self.tree.leaves:
+            with self.subTest(leaf=leaf.path):
+                self.assertFalse({'Power - Max', 'Number of Circuits', 'Contact Rating (Current)'} & set(leaf.template_names))
 
     def test_every_leaf_has_parameters_to_pick_a_part_by(self):
         for leaf in self.tree.leaves:
@@ -286,7 +308,7 @@ class StarterTreeFileTest(InvenTreeTestCase):
         thermistors = self.tree.leaves_by_path()['Resistors/Thermistors']
         self.assertEqual(thermistors.template_names[:2], ('Resistance', 'Tolerance'))
         self.assertIn('B25/50', thermistors.template_names)
-        self.assertIn('Power - Max', thermistors.template_names)
+        self.assertIn('Power (Watts)', thermistors.template_names)
 
     def test_no_shipped_alias_collides_with_a_name_or_another_alias_of_the_same_supplier(self):
         names = {comparable_supplier_name(template.name) for template in self.tree.templates}
@@ -364,7 +386,7 @@ class StarterTreeFileTest(InvenTreeTestCase):
 
     def test_the_shipped_supplier_names_cover_the_common_suppliers(self):
         self.assertEqual(set(self.tree.supplier_name_sources), set(SUPPLIER_KEYS))
-        self.assertEqual(self.tree.template_for_supplier_alias('lcsc', 'Pd - Power Dissipation').name, 'Power - Max')
+        self.assertEqual(self.tree.template_for_supplier_alias('lcsc', 'Pd - Power Dissipation').name, 'Power (Watts)')
         self.assertEqual(
             [leaf.path for leaf in self.tree.leaves_listing_supplier_category('digikey', 'chip resistor - surface mount')],
             ['Resistors/SMD'],

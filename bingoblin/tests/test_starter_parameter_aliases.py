@@ -46,6 +46,11 @@ DIGIKEY_ALIAS_CASES = (
     AliasCase('Screws, Bolts', 'Head Style', 'Pan Head', 'Head Type'),
     AliasCase('Screws, Bolts', 'Drive Type', 'Phillips', 'Drive Style'),
     AliasCase('Multiple Conductor Cables', 'Jacket Color', 'Gray', 'Color'),
+    AliasCase('Single Zener Diodes', 'Power - Max', '500mW', 'Power (Watts)'),
+    AliasCase('Single FETs, MOSFETs', 'Power Dissipation (Max)', '2.5W', 'Power (Watts)'),
+    AliasCase('Gates and Inverters', 'Number of Circuits', '4', 'Number of Channels'),
+    AliasCase('Fuseholders', 'Number of Circuits', '2', 'Number of Channels'),
+    AliasCase('Signal Relays, Up to 2 Amps', 'Contact Rating (Current)', '2A', 'Current Rating (Amps)'),
 )
 
 LCSC_ALIAS_CASES = (
@@ -54,7 +59,11 @@ LCSC_ALIAS_CASES = (
     AliasCase('PTC Thermistors', 'Resistance Tolerance', '±50%', 'Tolerance'),
     AliasCase('PTC Resettable Fuses', 'Resistance @ 25℃', '4.7Ω', None),
     AliasCase('PTC Resettable Fuses', 'Resistance Tolerance', '±20%', None),
-    AliasCase('NTC Thermistors', 'Power(Watts)', '100mW', 'Power - Max'),
+    AliasCase('NTC Thermistors', 'Power(Watts)', '100mW', 'Power (Watts)'),
+    AliasCase('PTC Thermistors', 'Power(Watts)', '250mW', 'Power (Watts)'),
+    AliasCase('Single Zener Diodes', 'Pd - Power Dissipation', '500mW', 'Power (Watts)'),
+    AliasCase('Power Relays, Over 2 Amps', 'Switching Current(Max)', '10A', 'Current Rating (Amps)'),
+    AliasCase('Power Relays, Over 2 Amps', 'Current Rating', '8A', 'Current Rating (Amps)'),
     AliasCase('Chip Resistor - Surface Mount', 'Power(Watts)', '62.5mW', 'Power (Watts)'),
     AliasCase('NTC Thermistors', 'B Constant (25℃/50℃)', '3380K', 'B25/50'),
     AliasCase('NTC Thermistors', 'B Constant (25℃/75℃)', '3410K', 'B25/75'),
@@ -81,6 +90,9 @@ LCSC_ALIAS_CASES = (
 )
 
 MOUSER_ALIAS_CASES = (
+    AliasCase('Zener Diodes', 'Pd - Power Dissipation', '500 mW', 'Power (Watts)'),
+    AliasCase('MOSFET', 'Pd - Power Dissipation', '2.5 W', 'Power (Watts)'),
+    AliasCase('NTC Thermistors', 'Pd - Power Dissipation', '100 mW', 'Power (Watts)'),
     AliasCase('NTC Thermistors', 'Case Code - in', '0402', 'Package / Case'),
     AliasCase('Resettable Fuses - PPTC', 'Holding Current', '250 mA', 'Current - Hold (Ih) (Max)'),
     AliasCase('CAN Interface IC', 'Supply Voltage - Max', '3.6 V', 'Voltage - Supply'),
@@ -174,7 +186,7 @@ class LcscStarterAliasTest(StarterAliasCaseAssertions, LcscTestCase):
         self.assertEqual(
             (planned['Resistance @ 25℃']['template']['name'], planned['Resistance @ 25℃']['value']), ('Resistance', '10k')
         )
-        self.assertEqual((planned['Power(Watts)']['template']['name'], planned['Power(Watts)']['value']), ('Power - Max', '100m'))
+        self.assertEqual((planned['Power(Watts)']['template']['name'], planned['Power(Watts)']['value']), ('Power (Watts)', '100m'))
 
         self.lcsc_provider.forget_client()
         self.lcsc_answers(
