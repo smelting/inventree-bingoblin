@@ -33,6 +33,12 @@ lcsc_product_number in place of digikey_product_number, plus the label's pick ba
 and its bag id (pdi) as lcsc_bag_id, by which the same bag is found again. A Mouser bag records mouser_product_number
 (the Mouser part number of its supplier part) and order_line (the label's 14K, the line of the customer's purchase
 order); its receipt_key finds the same bag again.
+
+A manufacturer part number search (receiving/mpn_search.py) has no supplier origin: the stock item gets no supplier
+part, only the options the user ticked become supplier parts of the part (each with its supplier company, created and
+pointed at by its setting when InvenTree has none), and the receipt metadata carries mpn_search: the typed MPN, the
+data source, every source's status, the supplier parts added and the manufacturer part, by which a replayed receive
+finds it again. The tracking note says the part was identified by MPN search and from which source.
 """
 
 from dataclasses import dataclass, field
@@ -54,9 +60,11 @@ from ..suppliers.supplier_profiles import profile_of
 from ..suppliers.digikey_api.conflict_resolution import conflict_resolutions_note_text, recorded_conflict_resolution_json
 from .django_catalog import DjangoInventreeCatalog
 from .inventree_matching import remember_choice_for_created_manufacturer
+from .mpn_search_report import PlannedSupplierPartOption
 from .receive_plan import (
     PART_DESCRIPTION_MAXIMUM_LENGTH,
     RECEIPT_METADATA_KEY,
+    SUPPLIER_PART_PACKAGING_MAXIMUM_LENGTH,
     ReceivePlan,
     prepack_license_plate_of,
 )
@@ -86,8 +94,8 @@ class ReceivedRecords:
 
     stock_item: StockItem
     part: Part
-    manufacturer_part: ManufacturerPart
-    supplier_part: SupplierPart
+    manufacturer_part: ManufacturerPart | None
+    supplier_part: SupplierPart | None
     created_manufacturer: Company | None = None
     created_part: Part | None = None
     created_manufacturer_part: ManufacturerPart | None = None
@@ -101,6 +109,8 @@ class ReceivedRecords:
     parameters_left_out_empty: list[dict] = field(default_factory=list)
     identity_conflict_resolutions: list[dict] = field(default_factory=list)
     category_parameters: list[dict] = field(default_factory=list)
+    created_supplier_parts: list[SupplierPart] = field(default_factory=list)
+    created_supplier_companies: list[Company] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -124,8 +134,32 @@ def _validated_and_saved(instance, **save_arguments):
     return instance
 
 
+def mpn_search_note_text(plan: ReceivePlan) -> str | None:
+    report = plan.mpn_search
+    if report is None:
+        return None
+    source = report.data_source_product
+    if source is None:
+        origin = 'manufacturer typed by hand, no supplier data'
+    else:
+        skus = ' / '.join(each.digikey_product_number for each in source.variations if each.digikey_product_number)
+        origin = f'data from {source.supplier.value}' + (f' {skus}' if skus else '')
+    return f'identified by manufacturer part number search for "{report.typed_manufacturer_part_number}" ({origin})'
+
+
 def stock_tracking_note(plan: ReceivePlan, username: str) -> str:
     label = plan.label
+    if plan.is_mpn_search:
+        details = [
+            mpn_search_note_text(plan),
+            *(
+                f'added {each.option.supplier.value} supplier part {each.option.sku}'
+                for each in plan.mpn_supplier_parts_to_create
+            ),
+            digikey_fallback_note_text(plan.category_parameters),
+        ]
+        note = f'Received by the BinGoblin plugin (bingoblin) for {username}: ' + ', '.join(each for each in details if each)
+        return note[:TRACKING_NOTE_MAXIMUM_LENGTH]
     supplier_sku = plan.supplier_part_sku if label.supplier is Supplier.MOUSER else label.supplier_sku
     details = [
         f'{label.supplier.value} {supplier_sku}' if supplier_sku else None,
@@ -184,6 +218,38 @@ def recorded_category_parameters_of(stock_item: StockItem) -> list[dict]:
     return [each for each in recorded if isinstance(each, dict)] if isinstance(recorded, list) else []
 
 
+def recorded_mpn_search_of(stock_item: StockItem) -> dict | None:
+    """The mpn_search block of the receive that wrote stock_item; None for a scanned or typed supplier label."""
+    recorded = ((stock_item.metadata or {}).get(RECEIPT_METADATA_KEY) or {}).get('mpn_search')
+    return recorded if isinstance(recorded, dict) else None
+
+
+def _mpn_search_metadata(plan: ReceivePlan, manufacturer_part: ManufacturerPart | None, records_created: dict) -> dict:
+    report = plan.mpn_search
+    source = report.data_source_product
+
+    def ids_of(key: str) -> list[int]:
+        return [each.pk for each in records_created.get(key) or ()]
+
+    return {
+        'typed_manufacturer_part_number': report.typed_manufacturer_part_number,
+        'data_source': {
+            'supplier': source.supplier.value,
+            'skus': [each.digikey_product_number for each in source.variations],
+        }
+        if source is not None
+        else None,
+        'typed_manufacturer_name': report.typed_manufacturer_name,
+        'sources': [{'supplier': each.supplier.value, 'status': each.status.value} for each in report.sources],
+        'supplier_parts_added': [
+            {'supplier': each.option.supplier.value, 'sku': each.option.sku} for each in plan.mpn_supplier_parts_to_create
+        ],
+        'created_supplier_part_ids': ids_of('mpn_supplier_parts'),
+        'created_supplier_company_ids': ids_of('mpn_supplier_companies'),
+        'manufacturer_part_id': manufacturer_part.pk if manufacturer_part is not None else None,
+    }
+
+
 def receipt_metadata(
     plan: ReceivePlan,
     username: str,
@@ -191,11 +257,17 @@ def receipt_metadata(
     receive_id: str | None,
     records_created: dict,
     parameters_written: PartParametersWritten | None = None,
+    manufacturer_part: ManufacturerPart | None = None,
 ) -> dict:
     label = plan.label
     license_plate = prepack_license_plate_of(label)
     profile = profile_of(label.supplier)
-    if label.supplier is Supplier.LCSC:
+    if plan.is_mpn_search:
+        supplier_specific = {
+            'supplier': plan.mpn_search.data_source_supplier.value if plan.mpn_search.data_source_supplier else None,
+            'mpn_search': _mpn_search_metadata(plan, manufacturer_part, records_created),
+        }
+    elif label.supplier is Supplier.LCSC:
         supplier_specific = {
             'lcsc_product_number': (label.supplier_sku or '').strip() or None,
             'pick_batch': lcsc_pick_batch_of(label),
@@ -261,6 +333,50 @@ def _supplier_company(plan: ReceivePlan, plugin, user, records_created: dict) ->
     return company
 
 
+def _mpn_supplier_company(option: PlannedSupplierPartOption, plugin, user, records_created: dict) -> Company:
+    if option.supplier_company is not None:
+        return Company.objects.get(pk=option.supplier_company.company_id)
+    already_created = next(
+        (
+            each
+            for each in records_created.setdefault('mpn_supplier_companies', [])
+            if each.name == profile_of(option.option.supplier).company_name
+        ),
+        None,
+    )
+    if already_created is not None:
+        return already_created
+    profile = profile_of(option.option.supplier)
+    company = _validated_and_saved(
+        Company(name=profile.company_name, website=profile.company_website, is_supplier=True, is_manufacturer=False)
+    )
+    plugin.set_supplier_company_setting(profile.supplier, company, user)
+    records_created['mpn_supplier_companies'].append(company)
+    records_created.setdefault('digikey_supplier', company)
+    return company
+
+
+def _write_mpn_supplier_parts(
+    plan: ReceivePlan, part: Part, manufacturer_part: ManufacturerPart, plugin, user, records_created: dict
+) -> None:
+    """The ticked "Also add" options; the first created is also recorded as 'supplier_part' for the created ids."""
+    for each in plan.mpn_supplier_parts_to_create:
+        product = each.option.product
+        supplier_part = _validated_and_saved(
+            SupplierPart(
+                part=part,
+                supplier=_mpn_supplier_company(each, plugin, user, records_created),
+                SKU=each.option.sku,
+                manufacturer_part=manufacturer_part,
+                packaging=(each.option.packaging or '')[:SUPPLIER_PART_PACKAGING_MAXIMUM_LENGTH] or None,
+                link=absolute_url_or_none(product.product_url),
+                description=(product.product_description or '')[:PART_DESCRIPTION_MAXIMUM_LENGTH] or None,
+            )
+        )
+        records_created.setdefault('mpn_supplier_parts', []).append(supplier_part)
+        records_created.setdefault('supplier_part', supplier_part)
+
+
 def _manufacturer_company(
     plan: ReceivePlan, catalog: DjangoInventreeCatalog, username: str, now_iso8601: str, records_created: dict
 ) -> Company:
@@ -321,7 +437,7 @@ def write_received_bag(
     notices: list[str] = []
     parameters_written = None
 
-    digikey_supplier = _supplier_company(plan, plugin, user, created)
+    digikey_supplier = None if plan.is_mpn_search else _supplier_company(plan, plugin, user, created)
     manufacturer = _manufacturer_company(plan, catalog, username, now_iso8601, created)
 
     if plan.creates_part:
@@ -359,7 +475,10 @@ def write_received_bag(
         )
         part = manufacturer_part.part
 
-    if plan.existing_supplier_part is not None:
+    if plan.is_mpn_search:
+        supplier_part = None
+        _write_mpn_supplier_parts(plan, part, manufacturer_part, plugin, user, created)
+    elif plan.existing_supplier_part is not None:
         supplier_part = SupplierPart.objects.get(pk=plan.existing_supplier_part.supplier_part_id)
     else:
         supplier_part = _validated_and_saved(
@@ -383,10 +502,11 @@ def write_received_bag(
         location=stock_location,
         quantity=quantity,
         batch=plan.label.lot_code or '',
-        packaging=supplier_part.packaging or '',
+        packaging=(supplier_part.packaging if supplier_part is not None else None) or '',
     )
     stock_item.set_metadata(
-        RECEIPT_METADATA_KEY, receipt_metadata(plan, username, now_iso8601, receive_id, created, parameters_written),
+        RECEIPT_METADATA_KEY,
+        receipt_metadata(plan, username, now_iso8601, receive_id, created, parameters_written, manufacturer_part),
         commit=False,
     )
     stock_item.full_clean()
@@ -418,4 +538,6 @@ def write_received_bag(
         parameters_left_out_empty=parameters_written.left_out_empty if parameters_written is not None else [],
         identity_conflict_resolutions=recorded_identity_conflict_resolutions_of(stock_item),
         category_parameters=recorded_category_parameters_of(stock_item),
+        created_supplier_parts=list(created.get('mpn_supplier_parts') or ([supplier_part] if 'supplier_part' in created else [])),
+        created_supplier_companies=list(created.get('mpn_supplier_companies') or ()),
     )

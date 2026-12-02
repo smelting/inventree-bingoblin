@@ -40,4 +40,8 @@ export function errorMessageFromFailedRequest(error: any): string {
   return error?.message ?? 'The scan request failed.';
 }
 
-export type ScanRequestBody = { barcode: string } | { supplier: string; supplier_sku: string };
+/** A scanned barcode, a typed supplier part number, or a typed manufacturer part number searched at every supplier. */
+export type ScanRequestBody =
+  | { barcode: string }
+  | { supplier: string; supplier_sku: string }
+  | { manufacturer_part_number: string };

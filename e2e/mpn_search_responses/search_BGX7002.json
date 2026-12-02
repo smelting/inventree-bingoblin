@@ -1,0 +1,47 @@
+{
+  "_fixture_provenance": "Hand-written for the manufacturer part number search browser tests and wiki screenshots: dummy manufacturers, part numbers and supplier part numbers, shaped like the recorded answers.",
+  "status_code": 200,
+  "body": {
+    "Errors": [],
+    "SearchResults": {
+      "NumberOfResult": 1,
+      "Parts": [
+        {
+          "Availability": "1000 In Stock",
+          "DataSheetUrl": "",
+          "Description": "Thick Film Resistor 47 Ohm 1% 0805 (test)",
+          "ImagePath": "https://www.mouser.com/images/dummy/BGX7002.jpg",
+          "Category": "RS-422/RS-485 Interface IC",
+          "LeadTime": "42 Days",
+          "LifecycleStatus": null,
+          "Manufacturer": "Globex Devices",
+          "ManufacturerPartNumber": "BGX7002",
+          "Min": "1",
+          "Mult": "1",
+          "MouserPartNumber": "998-BGX7002",
+          "ProductAttributes": [
+            {
+              "AttributeName": "Packaging",
+              "AttributeValue": "Tube"
+            },
+            {
+              "AttributeName": "Package / Case",
+              "AttributeValue": "DFN-12"
+            },
+            {
+              "AttributeName": "Data Rate",
+              "AttributeValue": "20 Mb/s"
+            },
+            {
+              "AttributeName": "Supply Voltage - Max",
+              "AttributeValue": "5.5 V"
+            }
+          ],
+          "ProductDetailUrl": "https://www.mouser.com/ProductDetail/dummy/BGX7002",
+          "ROHSStatus": "RoHS Compliant",
+          "IsDiscontinued": "false"
+        }
+      ]
+    }
+  }
+}

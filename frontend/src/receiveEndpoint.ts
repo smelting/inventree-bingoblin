@@ -216,6 +216,27 @@ export type ReceivePlan = {
   category_parameters?: CategoryParameterPlan | null;
   /** add_stock only, and null without the stock.view permission. */
   existing_stock?: ExistingStock | null;
+  /** Null unless the card came from a manufacturer part number search. */
+  mpn_search?: ReceivePlanMpnSearch | null;
+};
+
+export type ReceivePlanMpnSupplierPartOption = {
+  key: string;
+  supplier: string;
+  sku: string;
+  packaging: string | null;
+  ticked: boolean;
+  status: 'will_create' | 'exists' | 'blocked';
+  will_be_created: boolean;
+  supplier_company: InvenTreeCompany | null;
+  existing: InvenTreeSupplierPart | null;
+  message: string;
+};
+
+export type ReceivePlanMpnSearch = {
+  data_source: { supplier: string; skus: string[] } | null;
+  identified_by_hand: boolean;
+  supplier_part_options: ReceivePlanMpnSupplierPartOption[];
 };
 
 export type ReceiveRequestBody = IdentifyRequestBody & {
@@ -247,6 +268,9 @@ export type CreatedRecords = {
   manufacturer_part: InvenTreeManufacturerPart | null;
   supplier_part: InvenTreeSupplierPart | null;
   digikey_supplier: InvenTreeCompany | null;
+  /** Manufacturer part number search: every supplier part and supplier company the ticked options created. */
+  supplier_parts?: InvenTreeSupplierPart[];
+  supplier_companies?: InvenTreeCompany[];
 };
 
 export type ReceiveResponse = {

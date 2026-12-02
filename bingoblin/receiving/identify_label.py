@@ -11,13 +11,17 @@ DigiKey, LCSC and Mouser labels take the same path after their lookup: every loo
 product says which supplier answered (suppliers/lcsc_api/label_lookup.py, suppliers/mouser_api/label_lookup.py). A
 Mouser label's 1V manufacturer name goes into the matching as well (inventree_matching.py), which must agree with
 Mouser's manufacturer.
+
+A typed manufacturer part number (BarcodeFormat.MPN_SEARCH) is looked up by receiving/mpn_search.py instead: every
+configured supplier is searched, the user picks the manufacturer and the data source, and the request then carries the
+search report (mpn_search) and a label naming the data source's supplier. Its matching never looks at supplier parts.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
-from ..scanner.scanned_label import ScannedLabel, Supplier
+from ..scanner.scanned_label import BarcodeFormat, ScannedLabel, Supplier
 from ..suppliers.digikey_api.client_provider import DigiKeyClientProvider
 from ..suppliers.digikey_api.credentials import DigiKeyCredentials
 from ..suppliers.digikey_api.errors import (
@@ -68,6 +72,7 @@ from .inventree_matching import (
     VerifiedComponent,
     match_component_to_inventree,
 )
+from .mpn_search_report import MpnSearchReport
 
 logger = logging.getLogger('bingoblin')
 
@@ -121,6 +126,8 @@ class IdentifyOutcome(StrEnum):
     CHOOSE_EXISTING_PART = 'choose_existing_part'
     ADD_STOCK_TO_EXISTING_PART = 'add_stock_to_existing_part'
     NEW_PART = 'new_part'
+    MPN_SEARCH_CHOOSE_MANUFACTURER = 'mpn_search_choose_manufacturer'
+    MPN_SEARCH_NO_MATCH = 'mpn_search_no_match'
 
 
 LOOKUP_OUTCOME_TO_IDENTIFY_OUTCOME = {
@@ -220,7 +227,11 @@ class IdentifyRequest:
     """label is the server's own decode; everything else is the user's follow-up answers, all re-validated.
     part_category_id is the category picked on the card, as sent; category_parameter_values are the values typed for
     the category's parameter templates as (template id, text), '' clearing a proposed value
-    (receiving/category_parameters.py)."""
+    (receiving/category_parameters.py).
+
+    The mpn_* answers belong to a manufacturer part number search: the manufacturer group picked, the product whose
+    data fills the card, a manufacturer typed by hand when no supplier knows the MPN, and the supplier parts ticked to
+    be added. mpn_search is the server's own search report, set by receiving/mpn_search.py, never by the client."""
 
     label: ScannedLabel
     typed_manufacturer_part_number: str | None = None
@@ -235,6 +246,11 @@ class IdentifyRequest:
     part_category_id: object = None
     category_parameter_values: tuple[tuple[int, str], ...] = ()
     leave_missing_parameters_empty: bool = False
+    mpn_manufacturer_key: str | None = None
+    mpn_data_source_key: str | None = None
+    mpn_typed_manufacturer_name: str | None = None
+    mpn_supplier_part_keys: tuple[str, ...] = ()
+    mpn_search: MpnSearchReport | None = None
 
 
 @dataclass(frozen=True)
@@ -257,6 +273,7 @@ class IdentifyResult:
     match: InventreeMatch | None = None
     digikey_error: DigiKeyErrorReport | None = None
     rate_limit: RateLimitStatus | None = None
+    mpn_search: MpnSearchReport | None = None
 
 
 def verified_component_from_lookup(lookup: LabelLookupResult, label: ScannedLabel) -> VerifiedComponent:
@@ -275,6 +292,7 @@ def verified_component_from_lookup(lookup: LabelLookupResult, label: ScannedLabe
         supplier=product.supplier,
         label_manufacturer_name=label_manufacturer_name if label_name_differs else None,
         label_manufacturer_id=mouser_name_id(label_manufacturer_name) if label_name_differs else None,
+        found_by_manufacturer_part_number_search=label.barcode_format is BarcodeFormat.MPN_SEARCH,
     )
 
 
@@ -483,6 +501,7 @@ def match_verified_lookup_to_inventree(
         lookup=lookup,
         match=match,
         rate_limit=lookup.rate_limit,
+        mpn_search=request.mpn_search,
     )
 
 

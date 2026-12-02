@@ -26,6 +26,7 @@ from .inventree_catalog import (
     SupplierPartRecord,
 )
 from .inventree_matching import InventreeConflict, InventreeMatch, MatchRejectedChoice
+from .mpn_search_report import MpnSearchReport, data_source_key_for
 
 
 def digikey_product_json(product: DigiKeyProduct) -> dict:
@@ -272,7 +273,11 @@ def identify_result_json(result: IdentifyResult) -> dict:
         'notices': [*(lookup.notices if lookup else ()), *(match.notices if match else ())],
         'rejected_choices': [
             rejected_choice_json(each)
-            for each in (*(lookup.rejected_choices if lookup else ()), *(match.rejected_choices if match else ()))
+            for each in (
+                *(lookup.rejected_choices if lookup else ()),
+                *(match.rejected_choices if match else ()),
+                *(result.mpn_search.rejected_choices if result.mpn_search else ()),
+            )
         ],
         'digikey_error': None
         if error is None
@@ -284,4 +289,60 @@ def identify_result_json(result: IdentifyResult) -> dict:
             'retry_after_seconds': error.retry_after_seconds,
         },
         'rate_limit': rate_limit_json(result.rate_limit),
+        'mpn_search': mpn_search_json(result.mpn_search),
+    }
+
+
+def mpn_search_product_json(product: DigiKeyProduct) -> dict:
+    return {
+        **digikey_product_json(product),
+        'supplier': product.supplier.value,
+        'data_source_key': data_source_key_for(product),
+    }
+
+
+def mpn_search_json(report: MpnSearchReport | None) -> dict | None:
+    """Null unless the scan was a manufacturer part number search (docs/api/identify.md, "Manufacturer part number
+    search")."""
+    if report is None:
+        return None
+    return {
+        'typed_manufacturer_part_number': report.typed_manufacturer_part_number,
+        'sources': [
+            {
+                'supplier': each.supplier.value,
+                'status': each.status.value,
+                'message': each.message,
+                'returned_every_match': each.returned_every_match,
+                'products': [mpn_search_product_json(product) for product in each.products],
+            }
+            for each in report.sources
+        ],
+        'every_source_answered_without_doubt': report.every_source_answered_without_doubt,
+        'manufacturers': [
+            {
+                'key': group.key,
+                'name': group.manufacturer_name,
+                'company': company_json(group.company),
+                'inventree_parts': [manufacturer_part_json(each) for each in group.inventree_parts],
+                'products': [mpn_search_product_json(each) for each in group.products_in_data_source_order],
+            }
+            for group in report.groups
+        ],
+        'chosen_manufacturer_key': report.chosen_group.key if report.chosen_group else None,
+        'manufacturer_chosen_by_user': report.group_chosen_by_user,
+        'data_source_key': data_source_key_for(report.data_source_product) if report.data_source_product else None,
+        'data_source_supplier': report.data_source_supplier.value if report.data_source_supplier else None,
+        'typed_manufacturer_name': report.typed_manufacturer_name,
+        'identified_by_hand': report.identified_by_hand,
+        'supplier_part_options': [
+            {
+                'key': each.key,
+                'supplier': each.supplier.value,
+                'sku': each.sku,
+                'packaging': each.packaging,
+                'ticked': each.ticked,
+            }
+            for each in report.supplier_part_options
+        ],
     }

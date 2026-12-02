@@ -41,6 +41,7 @@ CONTRACT_TOP_LEVEL_KEYS = {
     'notices',
     'rejected_choices',
     'digikey_error',
+    'mpn_search',
     'rate_limit',
 }
 STACKPOLE_DIGIKEY_ID = 738

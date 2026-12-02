@@ -30,6 +30,14 @@ export function supplierQueryOf(supplierName: string = DEFAULT_SUPPLIER_NAME): s
   return supplierName === DEFAULT_SUPPLIER_NAME ? '' : `?supplier=${encodeURIComponent(supplierName)}`;
 }
 
+/**
+ * A supplier's own message, prefixed with its name only when the message does not already start with it: "LCSC is not
+ * searched: …" stays as it is, "Network error" becomes "Mouser: Network error".
+ */
+export function messageNamingItsSupplier(supplierName: string, message: string): string {
+  return message.trimStart().startsWith(supplierName) ? message : `${supplierName}: ${message}`;
+}
+
 export const SupplierNameContext = createContext<string>(DEFAULT_SUPPLIER_NAME);
 
 export function useSupplierName(): string {

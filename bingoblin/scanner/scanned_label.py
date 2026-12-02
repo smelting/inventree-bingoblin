@@ -16,6 +16,7 @@ class BarcodeFormat(StrEnum):
     SUPPLIER_SKU_ONLY = 'supplier_sku_only'
     LCSC_QR_CODE = 'lcsc_qr_code'
     MANUAL_ENTRY = 'manual_entry'
+    MPN_SEARCH = 'mpn_search'
 
 
 class UnrecognizedBarcodeError(ValueError):

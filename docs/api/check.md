@@ -20,6 +20,10 @@ Check mode works the same for an LCSC bag: identity goes by the LCSC supplier pa
 
 A Mouser bag is checked the same way: identity goes by the Mouser supplier part whose SKU is the Mouser part number Mouser answered with, then MPN plus manufacturer; the part check compares the part with Mouser's attributes and photo (host `www.mouser.com`), and the bag's own stock items are found by its `receipt_key` (`mouser:line:<11K>|<14K>|<1P>`, see [receive.md](receive.md#mouser-bags)).
 
+## Manufacturer part number search
+
+A typed MPN ([identify.md](identify.md#manufacturer-part-number-search)) can be checked too: send `manufacturer_part_number` with `check_mode`. Identity goes by MPN plus the manufacturer decided by the search (or picked, or typed), never by a supplier part. The part check compares the part with the data source the user picked. A stock check has no receipt to find the bag by, so the user picks from the part's countable stock items. `new_part` is not checkable, as always.
+
 ## Identity
 
 A check finds the existing part with the same rules as a receive, and never creates anything:

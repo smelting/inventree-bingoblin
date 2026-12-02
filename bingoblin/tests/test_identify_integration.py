@@ -72,7 +72,7 @@ class IdentifyTestCase(BinGoblinPluginTestCase):
         self.transport.remaining_responses.extend((token_response(), *responses))
 
     def identify(self, expected_code=200, **body):
-        if 'supplier_sku' not in body:
+        if 'supplier_sku' not in body and 'manufacturer_part_number' not in body:
             body.setdefault('barcode', payloads.SITE_DIGIKEY_RMCF_33R0)
         return self.post(reverse(f'plugin:{PLUGIN_SLUG}:identify'), body, format='json', expected_code=expected_code).data
 

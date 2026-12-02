@@ -12,7 +12,7 @@ import {
 } from '../src/partParameterPresentation.ts';
 import { rememberedCategoryEndpoint, rememberedParameterMappingEndpoint } from '../src/receiveEndpoint.ts';
 import { attemptsWithDecodeSucceeded, attemptsWithLookupAnswered, attemptsWithLookupStarted, newScanAttempt } from '../src/scanQueue.ts';
-import { inSupplierWording, supplierNameOfLabel, supplierQueryOf } from '../src/supplierWording.ts';
+import { inSupplierWording, messageNamingItsSupplier, supplierNameOfLabel, supplierQueryOf } from '../src/supplierWording.ts';
 import { UNTOUCHED_RECEIVE_FORM } from '../src/receiveQueue.ts';
 import { identifyResponse, receivePlan, receiveResponse, scannedLabel } from './identifyTestSupport.ts';
 
@@ -152,5 +152,12 @@ describe('remembered-choice endpoints', () => {
       rememberedParameterMappingEndpoint(2, 'LCSC'),
       '/plugin/bingoblin/remembered-parameter-mappings/2/?supplier=LCSC',
     );
+  });
+});
+
+describe('a supplier message on the MPN search card', () => {
+  it('names the supplier once', () => {
+    assert.equal(messageNamingItsSupplier('LCSC', 'LCSC is not searched: type the C-number.'), 'LCSC is not searched: type the C-number.');
+    assert.equal(messageNamingItsSupplier('Mouser', 'Network error'), 'Mouser: Network error');
   });
 });

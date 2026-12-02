@@ -45,7 +45,7 @@ from ..checking.stock_check import (
     stock_item_counted_by_check_id,
     whole_count_or_none,
 )
-from ..receiving.identify_label import IdentifyResult, look_up_label_for_identify, match_verified_lookup_to_inventree
+from ..receiving.identify_label import IdentifyResult, match_verified_lookup_to_inventree
 from ..receiving.identify_response_json import part_json
 from ..receiving.django_catalog import part_record
 from ..receiving.part_photo import attach_product_photo_to_part
@@ -54,9 +54,10 @@ from ..receiving.remembered_parameter_mappings import RememberedParameterMapping
 from ..suppliers.digikey_api.conflict_resolution import recorded_conflict_resolution_json
 from .identify_views import (
     IdentifyRequestSerializer,
+    catalog_for_identify_request,
     decoded_label_or_error_response,
     identify_request_from_attributes,
-    inventree_catalog_for,
+    look_up_identify_request,
     receive_plan_for_request,
 )
 from ..receiving.category_parameters import (
@@ -155,13 +156,7 @@ class _CheckView(APIView):
         if early_refusal is not None:
             return refused_response(None, early_refusal.outcome, early_refusal.message, **early_refusal.extra)
 
-        looked_up = look_up_label_for_identify(
-            identify_request,
-            self.plugin.digikey_credentials(),
-            self.plugin.digikey_client_provider(),
-            self.plugin.lcsc_client(),
-            self.plugin.mouser_client(),
-        )
+        identify_request, looked_up = look_up_identify_request(identify_request, self.plugin)
         if isinstance(looked_up, IdentifyResult):
             identify_json = add_check_plan_to_identify_json(identify_response_json_with_receive_plan(looked_up, None), None)
             return refused_response(identify_json, 'not_checkable', f'This bag cannot be checked yet: {looked_up.message}')
@@ -175,7 +170,7 @@ class _CheckView(APIView):
                     return replayed
                 now_iso8601 = timezone.now().isoformat()
                 result = match_verified_lookup_to_inventree(
-                    identify_request, looked_up, inventree_catalog_for(self.plugin, label.supplier), now_iso8601
+                    identify_request, looked_up, catalog_for_identify_request(self.plugin, identify_request), now_iso8601
                 )
                 receive_plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
                 check_plan = check_plan_for(
@@ -190,7 +185,7 @@ class _CheckView(APIView):
                     identify_response_json_with_receive_plan(result, receive_plan), check_plan
                 )
                 self.check_identified_part(attributes, result, check_plan)
-                written = self.written_check(attributes, check_plan, label, request.user, check_id, now_iso8601)
+                written = self.written_check(attributes, check_plan, result.label, request.user, check_id, now_iso8601)
         except _CheckRefused as refusal:
             return refused_response(identify_json, refusal.outcome, refusal.message, **refusal.extra)
         except CategoryParameterRefused as refusal:

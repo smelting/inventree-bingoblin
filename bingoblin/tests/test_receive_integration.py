@@ -119,7 +119,7 @@ class ReceiveTestCase(IdentifyTestCase):
         self.building = StockLocation.objects.create(name='Building', structural=True)
 
     def receive(self, expected_code=200, **body):
-        if 'supplier_sku' not in body:
+        if 'supplier_sku' not in body and 'manufacturer_part_number' not in body:
             body.setdefault('barcode', PICKED_33R0_WITH_SALES_ORDER)
         body.setdefault('stock_location_id', self.shelf.pk)
         body.setdefault('quantity', 100)
@@ -316,7 +316,14 @@ class ReceiveAddStockTest(ReceiveTestCase):
         before = self.counts()
         data = self.receive(part_category_id=self.electronics.pk)
         self.assertEqual(data['outcome'], 'received', data['message'])
-        self.assertEqual(data['created'], {key: None for key in ('manufacturer', 'part', 'manufacturer_part', 'supplier_part', 'digikey_supplier')})
+        self.assertEqual(
+            data['created'],
+            {
+                **{key: None for key in ('manufacturer', 'part', 'manufacturer_part', 'supplier_part', 'digikey_supplier')},
+                'supplier_parts': [],
+                'supplier_companies': [],
+            },
+        )
         self.assertEqual(self.counts(), {**before, 'StockItem': before['StockItem'] + 1})
         earlier_stock.refresh_from_db()
         self.assertEqual(earlier_stock.quantity, 5)

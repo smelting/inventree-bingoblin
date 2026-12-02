@@ -53,11 +53,7 @@ from users.permissions import check_user_permission, check_user_role
 
 from ..scanner.scanned_label import Supplier
 
-from ..receiving.identify_label import (
-    IdentifyResult,
-    look_up_label_for_identify,
-    match_verified_lookup_to_inventree,
-)
+from ..receiving.identify_label import IdentifyResult, match_verified_lookup_to_inventree
 from ..receiving.category_parameters import (
     CategoryParameterRefused,
     category_parameter_errors_json,
@@ -82,6 +78,7 @@ from ..receiving.receive_writer import (
     created_record_ids_of,
     recorded_category_parameters_of,
     recorded_identity_conflict_resolutions_of,
+    recorded_mpn_search_of,
     recorded_part_parameters_of,
     write_received_bag,
 )
@@ -89,9 +86,10 @@ from ..receiving.remembered_categories import RememberedCategoryChoices
 from ..receiving.remembered_parameter_mappings import RememberedParameterMappings
 from .identify_views import (
     IdentifyRequestSerializer,
+    catalog_for_identify_request,
     decoded_label_or_error_response,
     identify_request_from_attributes,
-    inventree_catalog_for,
+    look_up_identify_request,
     receive_plan_for_request,
 )
 
@@ -151,6 +149,8 @@ def created_records_json(records: ReceivedRecords) -> dict:
         'digikey_supplier': company_json(company_record(records.created_digikey_supplier))
         if records.created_digikey_supplier
         else None,
+        'supplier_parts': [supplier_part_json(supplier_part_record(each)) for each in records.created_supplier_parts],
+        'supplier_companies': [company_json(company_record(each)) for each in records.created_supplier_companies],
     }
 
 
@@ -163,12 +163,19 @@ def received_message(records: ReceivedRecords) -> str:
             ('manufacturer', records.created_manufacturer),
             ('part', records.created_part),
             ('manufacturer part', records.created_manufacturer_part),
-            ('supplier part', records.created_supplier_part),
-            (
-                f'{records.created_digikey_supplier.name} supplier company'
-                if records.created_digikey_supplier is not None
-                else '',
-                records.created_digikey_supplier,
+            *(
+                (f'{each.supplier.name} supplier part', each)
+                for each in (
+                    records.created_supplier_parts
+                    or ([records.created_supplier_part] if records.created_supplier_part else [])
+                )
+            ),
+            *(
+                (f'{each.name} supplier company', each)
+                for each in (
+                    records.created_supplier_companies
+                    or ([records.created_digikey_supplier] if records.created_digikey_supplier else [])
+                )
             ),
         )
         if created is not None
@@ -198,15 +205,32 @@ def records_written_by(stock_item) -> ReceivedRecords:
     supplier_part = stock_item.supplier_part
     created_part = still_existing(Part, 'part')
     recorded_parameters = recorded_part_parameters_of(stock_item)
+    mpn_search = recorded_mpn_search_of(stock_item)
+
+    def still_existing_ids(model, key: str) -> list:
+        recorded_ids = [each for each in (mpn_search or {}).get(key) or () if isinstance(each, int)]
+        return list(model.objects.filter(pk__in=recorded_ids).order_by('pk')) if recorded_ids else []
+
+    if supplier_part is not None:
+        manufacturer_part = supplier_part.manufacturer_part
+    elif isinstance((mpn_search or {}).get('manufacturer_part_id'), int):
+        manufacturer_part = ManufacturerPart.objects.filter(pk=mpn_search['manufacturer_part_id']).first()
+    else:
+        manufacturer_part = None
+    created_supplier_part = still_existing(SupplierPart, 'supplier_part')
     return ReceivedRecords(
         stock_item=stock_item,
         part=stock_item.part,
-        manufacturer_part=supplier_part.manufacturer_part if supplier_part else None,
+        manufacturer_part=manufacturer_part,
+        created_supplier_parts=still_existing_ids(SupplierPart, 'created_supplier_part_ids')
+        if mpn_search is not None
+        else ([created_supplier_part] if created_supplier_part else []),
+        created_supplier_companies=still_existing_ids(Company, 'created_supplier_company_ids'),
         supplier_part=supplier_part,
         created_manufacturer=still_existing(Company, 'manufacturer'),
         created_part=created_part,
         created_manufacturer_part=still_existing(ManufacturerPart, 'manufacturer_part'),
-        created_supplier_part=still_existing(SupplierPart, 'supplier_part'),
+        created_supplier_part=created_supplier_part,
         created_digikey_supplier=still_existing(Company, 'digikey_supplier'),
         part_photo_attached=bool(created_part is not None and created_part.image),
         parameters_filled=recorded_parameters.filled,
@@ -256,13 +280,7 @@ class ReceiveView(APIView):
         if replayed is not None:
             return replayed
 
-        looked_up = look_up_label_for_identify(
-            identify_request,
-            self.plugin.digikey_credentials(),
-            self.plugin.digikey_client_provider(),
-            self.plugin.lcsc_client(),
-            self.plugin.mouser_client(),
-        )
+        identify_request, looked_up = look_up_identify_request(identify_request, self.plugin)
         if isinstance(looked_up, IdentifyResult):
             identify_json = identify_response_json_with_receive_plan(looked_up, None)
             return self.refused(identify_json, 'not_receivable', self.not_receivable_message(looked_up))
@@ -277,7 +295,7 @@ class ReceiveView(APIView):
                 if replayed is not None:
                     return replayed
                 now_iso8601 = timezone.now().isoformat()
-                catalog = inventree_catalog_for(self.plugin, label.supplier)
+                catalog = catalog_for_identify_request(self.plugin, identify_request)
                 result = match_verified_lookup_to_inventree(identify_request, looked_up, catalog, now_iso8601)
                 plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
                 identify_json = identify_response_json_with_receive_plan(result, plan)
@@ -290,8 +308,8 @@ class ReceiveView(APIView):
                     user=request.user,
                     plugin=self.plugin,
                     catalog=catalog,
-                    remembered_categories=RememberedCategoryChoices(self.plugin.SLUG, label.supplier),
-                    remembered_parameter_mappings=RememberedParameterMappings(self.plugin.SLUG, label.supplier),
+                    remembered_categories=RememberedCategoryChoices(self.plugin.SLUG, result.label.supplier),
+                    remembered_parameter_mappings=RememberedParameterMappings(self.plugin.SLUG, result.label.supplier),
                     now_iso8601=now_iso8601,
                     receive_id=receive_id,
                 )
@@ -305,7 +323,9 @@ class ReceiveView(APIView):
                 category_parameter_errors=refusal.errors,
             )
         except Exception as error:
-            logger.exception('bingoblin: receiving %s failed; nothing was written', label.supplier_sku or '')
+            logger.exception(
+                'bingoblin: receiving %s failed; nothing was written', label.supplier_sku or label.manufacturer_part_number or ''
+            )
             return self.refused(
                 identify_json,
                 'receive_failed',
@@ -327,7 +347,7 @@ class ReceiveView(APIView):
         if identify_request.label.supplier is Supplier.DIGIKEY or self.plugin.digikey_credentials() is None:
             return
         try:
-            catalog = inventree_catalog_for(self.plugin, identify_request.label.supplier)
+            catalog = catalog_for_identify_request(self.plugin, identify_request)
             result = match_verified_lookup_to_inventree(identify_request, looked_up, catalog, timezone.now().isoformat())
             receive_plan_for_request(result, identify_request, self.plugin, user)
         except Exception:

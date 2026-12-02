@@ -8,7 +8,8 @@ installed only by scripts/run_inventree_server_with_fake_digikey.py, never by th
 Routes:
 - POST /api/v1/search/partnumber with {"SearchByPartRequest": {"mouserPartNumber": <text>}}: search_<text>.json ("#"
   read as "_"), else search_two_mouser_part_numbers_<text>.json, else Mouser's answer for a text it does not know (no
-  parts). The apiKey must be FAKE_MOUSER_SEARCH_API_KEY; any other key gets search_invalid_api_key.json.
+  parts). e2e/mpn_search_responses/search_<text>.json, hand-written searches of dummy manufacturer part numbers, comes
+  first. The apiKey must be FAKE_MOUSER_SEARCH_API_KEY; any other key gets search_invalid_api_key.json.
 - MOUSER_PART_ANSWERED_WITH_SERVER_ERROR answers 503 and MOUSER_PART_ANSWERED_WITH_NO_RESPONSE raises a connection
   error.
 - GET on Mouser's photo host (MOUSER_PRODUCT_PHOTO_HOSTS): the same small generated JPEG the fake DigiKey photo host
@@ -25,6 +26,7 @@ from fake_digikey_api import fake_product_photo_response, fake_response
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 MOUSER_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'bingoblin' / 'tests' / 'mouser_api_responses'
+MPN_SEARCH_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'e2e' / 'mpn_search_responses'
 MOUSER_API_HOSTS = frozenset({'api.mouser.com'})
 MOUSER_PRODUCT_PHOTO_HOSTS = frozenset({'www.mouser.com'})
 PART_NUMBER_SEARCH_PATH = '/api/v1/search/partnumber'
@@ -46,6 +48,9 @@ def mouser_search_response(searched_text: str, api_key: str, url: str) -> reques
     if searched_text == MOUSER_PART_ANSWERED_WITH_NO_RESPONSE:
         raise requests.ConnectionError('fake Mouser: no response')
     fixture_name = searched_text.replace('#', '_')
+    mpn_search_fixture = MPN_SEARCH_RESPONSES_DIRECTORY / f'search_{fixture_name}.json'
+    if mpn_search_fixture.is_file():
+        return fake_response(200, json.loads(mpn_search_fixture.read_text(encoding='utf-8'))['body'], url)
     for candidate in (fixture_name, f'two_mouser_part_numbers_{fixture_name}'):
         if (MOUSER_RESPONSES_DIRECTORY / f'search_{candidate}.json').is_file():
             return fake_response(200, mouser_fixture_body(candidate), url)

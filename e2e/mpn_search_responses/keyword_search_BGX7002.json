@@ -1,0 +1,200 @@
+{
+  "_fixture_provenance": "Hand-written for the manufacturer part number search browser tests and wiki screenshots: dummy manufacturers, part numbers and supplier part numbers, shaped like the recorded answers.",
+  "status_code": 200,
+  "rate_limit_headers": {
+    "x-ratelimit-limit": "1000",
+    "x-ratelimit-remaining": "998"
+  },
+  "body": {
+    "Products": [
+      {
+        "Description": {
+          "ProductDescription": "RES 47 OHM 1% 1/8W 0805 TEST",
+          "DetailedDescription": "RES 47 OHM 1% 1/8W 0805 TEST (dummy part BGX7002)"
+        },
+        "Manufacturer": {
+          "Id": 90001,
+          "Name": "Acme Semiconductor"
+        },
+        "ManufacturerProductNumber": "BGX7002",
+        "UnitPrice": 0.1,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/dummy/BGX7002/1",
+        "DatasheetUrl": null,
+        "PhotoUrl": "https://mm.digikey.com/Volume0/opasdata/d220001/medias/images/639/0805-RMCF-Series.jpg",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "BGX7002-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 5000,
+                "UnitPrice": 0.00497,
+                "TotalPrice": 24.85
+              },
+              {
+                "BreakQuantity": 10000,
+                "UnitPrice": 0.00439,
+                "TotalPrice": 43.9
+              }
+            ],
+            "MarketPlace": false,
+            "TariffActive": true,
+            "Supplier": {
+              "Id": 738,
+              "Name": "Stackpole Electronics Inc"
+            },
+            "QuantityAvailableforPackageType": 50000,
+            "MaxQuantityForDistribution": 999999999,
+            "MinimumOrderQuantity": 5000,
+            "DigiReelFee": 0.0
+          }
+        ],
+        "QuantityAvailable": 53272,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "BackOrderNotAllowed": false,
+        "NormallyStocking": true,
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Ncnr": false,
+        "PrimaryVideoUrl": "",
+        "Parameters": [
+          {
+            "ParameterId": 2085,
+            "ParameterText": "Resistance",
+            "ParameterType": "UnitOfMeasure",
+            "ValueId": "33 Ohms",
+            "ValueText": "33 Ohms"
+          },
+          {
+            "ParameterId": 3,
+            "ParameterText": "Tolerance",
+            "ParameterType": "String",
+            "ValueId": "1131",
+            "ValueText": "\u00b11%"
+          },
+          {
+            "ParameterId": 2,
+            "ParameterText": "Power (Watts)",
+            "ParameterType": "String",
+            "ValueId": "10879",
+            "ValueText": "0.125W, 1/8W"
+          },
+          {
+            "ParameterId": 174,
+            "ParameterText": "Composition",
+            "ParameterType": "String",
+            "ValueId": "411742",
+            "ValueText": "Thick Film"
+          },
+          {
+            "ParameterId": 5,
+            "ParameterText": "Features",
+            "ParameterType": "String",
+            "ValueId": "316914",
+            "ValueText": "Automotive AEC-Q200"
+          },
+          {
+            "ParameterId": 17,
+            "ParameterText": "Temperature Coefficient",
+            "ParameterType": "String",
+            "ValueId": "1378",
+            "ValueText": "\u00b1100ppm/\u00b0C"
+          },
+          {
+            "ParameterId": 252,
+            "ParameterText": "Operating Temperature",
+            "ParameterType": "String",
+            "ValueId": "242934",
+            "ValueText": "-55\u00b0C ~ 155\u00b0C"
+          },
+          {
+            "ParameterId": 16,
+            "ParameterText": "Package / Case",
+            "ParameterType": "String",
+            "ValueId": "39329",
+            "ValueText": "0805 (2012 Metric)"
+          },
+          {
+            "ParameterId": 1291,
+            "ParameterText": "Supplier Device Package",
+            "ParameterType": "String",
+            "ValueId": "39328",
+            "ValueText": "0805"
+          },
+          {
+            "ParameterId": 707,
+            "ParameterText": "Ratings",
+            "ParameterType": "String",
+            "ValueId": "1",
+            "ValueText": "-"
+          },
+          {
+            "ParameterId": 46,
+            "ParameterText": "Size / Dimension",
+            "ParameterType": "String",
+            "ValueId": "8569",
+            "ValueText": "0.079\" L x 0.049\" W (2.00mm x 1.25mm)"
+          },
+          {
+            "ParameterId": 1500,
+            "ParameterText": "Height - Seated (Max)",
+            "ParameterType": "String",
+            "ValueId": "5511",
+            "ValueText": "0.026\" (0.65mm)"
+          },
+          {
+            "ParameterId": 1127,
+            "ParameterText": "Number of Terminations",
+            "ParameterType": "Double",
+            "ValueId": "2",
+            "ValueText": "2"
+          },
+          {
+            "ParameterId": 1531,
+            "ParameterText": "Failure Rate",
+            "ParameterType": "String",
+            "ValueId": "1",
+            "ValueText": "-"
+          }
+        ],
+        "BaseProductNumber": null,
+        "Category": {
+          "CategoryId": 2,
+          "ParentId": 0,
+          "Name": "Resistors",
+          "ProductCount": 0,
+          "NewProductCount": 0,
+          "ImageUrl": "https://mm.digikey.com/Volume0/opasdata/d220001/derivates/3/002/639/316/FVT%20SERIES_tmb%2864x64%29.jpg",
+          "SeoDescription": "Products within this category include fixed-value (non-adjustable) resistors and related mounting accessories, organized according to their physical form factor or the method by which they are physically and electrically connected within an end application. Adjustable or variable-value resistors (also known as potentiometers or rheostats) are found separately, in a category of their own."
+        },
+        "ManufacturerLeadWeeks": "22",
+        "ManufacturerPublicQuantity": 15000,
+        "Series": {
+          "Id": 18619,
+          "Name": "RMCF"
+        },
+        "Classifications": {
+          "ReachStatus": "REACH Unaffected",
+          "RohsStatus": "ROHS3 Compliant",
+          "MoistureSensitivityLevel": "1  (Unlimited)",
+          "ExportControlClassNumber": "EAR99",
+          "HtsusCode": "8533.21.0030"
+        },
+        "OtherNames": []
+      }
+    ],
+    "ProductsCount": 1,
+    "ExactMatches": [],
+    "SearchLocaleUsed": {
+      "Site": "US",
+      "Language": "en",
+      "Currency": "USD"
+    }
+  }
+}

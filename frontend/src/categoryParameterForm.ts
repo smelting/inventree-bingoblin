@@ -183,6 +183,32 @@ export function inputKindOf(template: ParameterTemplate): CategoryParameterInput
   return 'text';
 }
 
+const EXAMPLE_VALUE_BY_UNIT: Record<string, string> = {
+  ohm: '4.7k',
+  Ohm: '4.7k',
+  'Ω': '4.7k',
+  F: '100n',
+  H: '10u',
+  W: '0.25',
+  V: '50',
+  A: '1.5',
+  Hz: '16M',
+  degC: '85',
+  '°C': '85',
+  '%': '5',
+  mm: '1.6',
+};
+
+/**
+ * The placeholder of a value input in a template's units: an example that fits those units ("for example 0.25" for
+ * W, "for example 4.7k" for ohm), or a neutral "number" for units without a known example (a prefixed unit such as
+ * kohm, where "4.7k" would mean 4.7 megaohm).
+ */
+export function unitsPlaceholderOf(units: string): string {
+  const example = EXAMPLE_VALUE_BY_UNIT[units.trim()];
+  return example ? `for example ${example}` : 'number';
+}
+
 /** "Yes" / "No" / '' for a checkbox row's select; the server takes True/False, yes/no and the like. */
 export const CHECKBOX_CHOICES: readonly { value: string; label: string }[] = [
   { value: 'True', label: 'Yes' },

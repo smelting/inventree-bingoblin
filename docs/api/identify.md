@@ -7,7 +7,7 @@ All endpoints sit under `/plugin/bingoblin/`, need a signed-in InvenTree user (a
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/plugin/bingoblin/scan/` | Decode only, no DigiKey call. |
-| POST | `/plugin/bingoblin/identify/` | Decode, look the part up at its supplier (DigiKey or LCSC), and match it to InvenTree. |
+| POST | `/plugin/bingoblin/identify/` | Decode, look the part up at its supplier (DigiKey, LCSC or Mouser) or search a typed MPN at every configured supplier, and match it to InvenTree. |
 | GET | `/plugin/bingoblin/remembered-manufacturers/` | List remembered manufacturer choices of every supplier. |
 | DELETE | `/plugin/bingoblin/remembered-manufacturers/<digikey_manufacturer_id>/[?supplier=LCSC]` | Forget one remembered choice. |
 | POST | `/plugin/bingoblin/stock-check/`, `/plugin/bingoblin/part-check/` | Check mode writes; see [check.md](check.md). |
@@ -33,7 +33,7 @@ The server never trusts the page. It decodes the scan itself, so the page cannot
 
 | Field | Required | Meaning |
 |---|---|---|
-| `barcode` | one of `barcode`, or `supplier` + `supplier_sku` | The same input `/scan/` takes. With `supplier` (`"DigiKey"`, `"Mouser"`, `"LCSC"`) and `supplier_sku`, a hand-typed part number is used instead. |
+| `barcode` | one of `barcode`, `supplier` + `supplier_sku`, or `manufacturer_part_number` | The same input `/scan/` takes. With `supplier` (`"DigiKey"`, `"Mouser"`, `"LCSC"`) and `supplier_sku`, a hand-typed part number is used instead. With `manufacturer_part_number` (at most 100 characters), the typed MPN is searched at every configured supplier; see [Manufacturer part number search](#manufacturer-part-number-search). |
 | `typed_manufacturer_part_number` | no | The MPN the user typed after `digikey_not_found`. It is used only when DigiKey does not know the label's part number, or the label has none. If the label also has an MPN, the two must match exactly, or the result is `identity_conflict`. Characters an MPN cannot contain give a 400. |
 | `digikey_candidate_key` | no | `candidates[].candidate_key` from `choose_digikey_candidate`. It is valid only if the fresh lookup offers the same candidate. |
 | `narrow_by_manufacturer_name` | no | Narrows `too_many_matches`. It keeps exact matches whose DigiKey manufacturer name contains this text (case-insensitive), and applies only when there are more than 5 exact matches. |
@@ -42,6 +42,7 @@ The server never trusts the page. It decodes the scan itself, so the page cannot
 | `manufacturer_part_choice` | no | Answers `choose_existing_part`: a `manufacturer_part_id` from `inventree.matched_parts`. |
 | `check_mode` | no | `"stock_check"` or `"part_check"`: also answer `check_plan`, what a check of this bag would do. See [check.md](check.md), section 1. Null or absent: `check_plan` is null. |
 | `part_category_id`, `category_parameter_values`, `leave_missing_parameters_empty` | no | The category picked on the card and the values typed for its parameter templates: the plan's `category_parameters` is then that category's. See [receive.md](receive.md), *Category parameters*. |
+| `mpn_manufacturer_key`, `mpn_data_source_key`, `mpn_typed_manufacturer_name`, `mpn_supplier_part_keys` | no | Answers to a manufacturer part number search. See [Manufacturer part number search](#manufacturer-part-number-search). |
 | `digikey_variant_product_number`, `parameter_template_choices` | no | Answers to the receive plan's questions (which DigiKey variant the bag is; which InvenTree parameter template each unmatched DigiKey parameter of a new part fills). See [receive.md](receive.md), section 1. |
 
 Blank strings and `null` mean "not sent".
@@ -70,9 +71,10 @@ Every 200 response has all of these top-level keys. A section that does not appl
 | `inventree` | object or null | Matching InvenTree parts, supplier parts and the DigiKey supplier company. Present once DigiKey verified the part. |
 | `inventree_conflicts` | list | InvenTree supplier parts that disagree with DigiKey, each showing both sides. |
 | `notices` | list of strings | Things the user should know that do not block, for example that a label's DigiKey part number has been renamed. |
-| `rejected_choices` | list | Answers that were sent but not used: `{"choice", "sent_value", "message"}`. `choice` is one of `typed_manufacturer_part_number`, `digikey_candidate_key`, `identity_conflict_resolutions` (one entry per rejected row, `sent_value` like `manufacturer_part_number_differs: label "X"`), `narrow_by_manufacturer_name`, `manufacturer_choice`, `manufacturer_part_choice`, `digikey_variant_product_number`, `parameter_template_choices` (the last two are in [receive.md](receive.md); a rejected parameter pick has the DigiKey ParameterId as `sent_value`, one entry per pick). |
+| `rejected_choices` | list | Answers that were sent but not used: `{"choice", "sent_value", "message"}`. `choice` is one of `typed_manufacturer_part_number`, `digikey_candidate_key`, `identity_conflict_resolutions` (one entry per rejected row, `sent_value` like `manufacturer_part_number_differs: label "X"`), `narrow_by_manufacturer_name`, `manufacturer_choice`, `manufacturer_part_choice`, `digikey_variant_product_number`, `parameter_template_choices`, `mpn_manufacturer_key`, `mpn_data_source_key`, `mpn_typed_manufacturer_name`, `mpn_supplier_part_keys` (one entry per rejected key) (the first two of these are in [receive.md](receive.md); a rejected parameter pick has the DigiKey ParameterId as `sent_value`, one entry per pick). |
 | `receive_plan`, `check_plan` | object or null | What a receive would write ([receive.md](receive.md)) and, with `check_mode`, what a check would do ([check.md](check.md)). |
 | `digikey_error` | object or null | Set for the `digikey_*` failure outcomes: `error_type`, `error_text` (no credentials or tokens, ever), `http_status` (null when no HTTP answer arrived, or when the answer could not be read), `request_id`, `retry_after_seconds`. |
+| `mpn_search` | object or null | Set only for a manufacturer part number search: what every supplier answered, the manufacturers found and the user's picks. See [Manufacturer part number search](#manufacturer-part-number-search). |
 | `rate_limit` | object or null | DigiKey's limit headers from the last call: `daily_limit`, `daily_remaining`, `burst_limit_per_minute`, `burst_remaining`, `retry_after_seconds`. Any of them can be null. |
 
 ### Outcomes
@@ -106,6 +108,8 @@ The outcome decides what the page shows. Those marked **blocks** must not lead t
 | `mouser_request_rejected` | blocks | Mouser reported an error other than a key or limit problem. |
 | `mouser_malformed_response` | blocks | Mouser answered with something unreadable, so nothing was verified. |
 | `mouser_not_found` | asks | Mouser has no part with exactly this MPN (or typed Mouser part number). `digikey.manual_mpn_entry_offered` is true: ask for the MPN from the bag and send it as `typed_manufacturer_part_number`. |
+| `mpn_search_choose_manufacturer` | asks | A typed MPN belongs to several manufacturers, or to one while a supplier failed or cut its list short. Show `mpn_search.manufacturers` with nothing preselected; send the picked `key` as `mpn_manufacturer_key`. |
+| `mpn_search_no_match` | asks | No configured supplier and no InvenTree part has exactly this MPN. Ask for the manufacturer on the bag (`mpn_typed_manufacturer_name`), or offer typing a supplier part number instead. |
 | `digikey_not_found` | asks | `digikey.manual_mpn_entry_offered` is true. Ask the user to type the MPN from the bag, then send it as `typed_manufacturer_part_number`. |
 | `choose_digikey_candidate` | asks | Show `digikey.candidates` (up to 5) and send the chosen `candidate_key`. If `digikey.candidate_list_may_be_incomplete` is true, the search was cut short and the right part may be missing, so offer a rescan or manual MPN as well. |
 | `too_many_matches` | asks | `digikey.exact_match_count` is above 5. Show `digikey.exact_match_manufacturer_names` and send the user's text as `narrow_by_manufacturer_name`. |
@@ -1335,6 +1339,89 @@ The part is looked up with Mouser's Search API, `POST https://api.mouser.com/api
 - A failure is one of the `mouser_*` outcomes, with `digikey_error` filled in as for DigiKey (never the key). Every failure blocks.
 
 BinGoblin waits at most 15 s, asks Mouser at most 30 times in any 60 s and 1,000 times in any 24 h per server process (Mouser's own limits per key), and keeps each answer for an hour. Failures are not kept.
+
+## Manufacturer part number search
+
+A bag with no supplier origin (a loose reel, a sample, a part from a drawer) has no supplier part number to look up. Send `{"manufacturer_part_number": "BGX7001-Q1"}` instead of `barcode` or `supplier` + `supplier_sku`. `label.barcode_format` is `"mpn_search"`, `label.manufacturer_part_number` the trimmed MPN, `label.supplier_sku` null, and `label.supplier` a nominal `"DigiKey"` until a data source is chosen (then the data source's supplier). A blank MPN, or one with characters an MPN cannot contain, gives a 400.
+
+### Where it is searched
+
+| Supplier | How | When |
+|---|---|---|
+| DigiKey | Product Information v4 keyword search, through the client's one-hour cache and DigiKey's rate limit handling | DigiKey credentials are set |
+| Mouser | Search API part number search with `"partSearchOptions": "Exact"`, through the Mouser client's one-hour cache and its 30 a minute and 1,000 a day limits | `MOUSER_LOOKUPS` is on and a key is set |
+| LCSC | **Not searched.** LCSC offers search by MPN only through its partner Open API, which needs an approved key and signed requests. BinGoblin uses only LCSC's public product data by C-number. | never: status `not_searchable` |
+
+DigiKey and Mouser are asked at the same time. Each fails on its own: a timeout, a refused key or a rate limit is that source's `failed` status with its message, and the other source's answer is still used.
+
+### Identity
+
+- **Exact MPN only.** A product counts only when its MPN equals the typed one letter for letter, ignoring case and surrounding spaces. `BG7001IDE#PBF` is not `BG7001IDE`, and `BGX7001-Q1-TR` is not `BGX7001-Q1`. Near misses are never shown.
+- **Grouped by manufacturer.** Each product's manufacturer is resolved as for a scanned bag of its supplier: the InvenTree company with exactly that name, else the company remembered for that supplier's manufacturer id. Products resolving to one company form one group (`key` `"company:<id>"`). A manufacturer InvenTree does not know yet forms a group by its trimmed name (`key` `"name:<name>"`), so two spellings of an unknown manufacturer stay two groups. An InvenTree manufacturer part with this MPN (case aside) adds its manufacturer as a group too.
+- **One manufacturer is used without asking** only when it is the only group and every configured source answered completely (none failed, none cut its list short). Otherwise the outcome is `mpn_search_choose_manufacturer` and nothing is preselected.
+- **No group at all** gives `mpn_search_no_match`. The user types the manufacturer (`mpn_typed_manufacturer_name`), or retries with a supplier part number. A typed manufacturer is accepted only while no supplier matched. It is matched like a new manufacturer name (the exact company name, else `choose_manufacturer`), and nothing is remembered for it.
+
+Once a manufacturer is decided, matching and the receive plan go on as for a scanned bag: `add_stock_to_existing_part` when InvenTree has the part, else `new_part`, with `choose_manufacturer` or `choose_existing_part` as usual.
+
+### Answers
+
+| Field | Answers |
+|---|---|
+| `mpn_manufacturer_key` | A `mpn_search.manufacturers[].key`. A key not among the fresh groups is rejected and the question asked again. |
+| `mpn_data_source_key` | A `data_source_key` of the chosen manufacturer's products: which product fills the description, category, parameters and photo. Default: DigiKey's, else Mouser's (LCSC's once it can be searched). |
+| `mpn_typed_manufacturer_name` | The manufacturer on the bag, after `mpn_search_no_match` (at most 100 printable characters). |
+| `mpn_supplier_part_keys` | The ticked "Also add <supplier> <SKU> as a supplier part" options, as `supplier_part_options[].key` (`"Mouser|999-BGX7001-Q1"`). At most 50. A key the chosen manufacturer does not offer is rejected on its own (one `rejected_choices` entry, `sent_value` the key). |
+
+The data source's supplier becomes the label's supplier for matching: its remembered categories, parameter mappings and the DigiKey parameter fallback work as for a scanned bag of that supplier.
+
+### The `mpn_search` section
+
+| Key | Content |
+|---|---|
+| `typed_manufacturer_part_number` | The MPN searched. |
+| `sources` | One per supplier, DigiKey, Mouser, LCSC: `supplier`, `status` (`matched`, `no_match`, `not_configured`, `not_searchable`, `failed`), `message`, `returned_every_match` (false when the supplier found more than it returned), `products` (exact matches only). |
+| `every_source_answered_without_doubt` | False when a source failed or cut its list short. |
+| `manufacturers` | The groups: `key`, `name`, `company` (null for a name-only group), `inventree_parts` (manufacturer parts with this MPN), `products` (DigiKey's first, then Mouser's). |
+| `chosen_manufacturer_key`, `manufacturer_chosen_by_user` | The decided group, null while the user must pick. |
+| `data_source_key`, `data_source_supplier` | The product whose data fills the card; null when the manufacturer was typed by hand or known only from InvenTree. |
+| `typed_manufacturer_name`, `identified_by_hand` | Set when no supplier knows the MPN. |
+| `supplier_part_options` | `key`, `supplier`, `sku`, `packaging`, `ticked`; one per supplier part number of the chosen manufacturer's products. Nothing is ticked unless the user ticks it. |
+
+Each product is the shape of `digikey.product`, plus `supplier` and `data_source_key` (`"<supplier>|<candidate key>"`).
+
+Receiving such a bag: [receive.md](receive.md#manufacturer-part-number-search). Checking one: [check.md](check.md#manufacturer-part-number-search).
+
+### `mpn_search_choose_manufacturer` (abridged)
+
+```json
+{
+  "outcome": "mpn_search_choose_manufacturer",
+  "message": "2 manufacturer(s) make a part numbered \"BGX7002\". Pick the one on the bag.",
+  "label": {"barcode_format": "mpn_search", "supplier": "DigiKey", "supplier_sku": null, "manufacturer_part_number": "BGX7002"},
+  "mpn_search": {
+    "typed_manufacturer_part_number": "BGX7002",
+    "sources": [
+      {"supplier": "DigiKey", "status": "matched", "message": "…", "returned_every_match": true, "products": ["…"]},
+      {"supplier": "Mouser", "status": "matched", "message": "…", "returned_every_match": true, "products": ["…"]},
+      {"supplier": "LCSC", "status": "not_searchable", "message": "LCSC is not searched: LCSC offers search by manufacturer part number only through its partner API, which needs an approved key. Type the LCSC C-number instead.", "returned_every_match": true, "products": []}
+    ],
+    "every_source_answered_without_doubt": true,
+    "manufacturers": [
+      {"key": "company:41", "name": "Acme Semiconductor", "company": {"company_id": 41, "name": "Acme Semiconductor"}, "inventree_parts": [], "products": ["…DigiKey BGX7002-ND…"]},
+      {"key": "company:42", "name": "Globex Devices", "company": {"company_id": 42, "name": "Globex Devices"}, "inventree_parts": [], "products": ["…Mouser 998-BGX7002…"]}
+    ],
+    "chosen_manufacturer_key": null,
+    "manufacturer_chosen_by_user": false,
+    "data_source_key": null,
+    "data_source_supplier": null,
+    "typed_manufacturer_name": null,
+    "identified_by_hand": false,
+    "supplier_part_options": []
+  }
+}
+```
+
+The next request sends the same `manufacturer_part_number` with `"mpn_manufacturer_key": "company:42"`.
 
 ## Remembered manufacturer choices
 
