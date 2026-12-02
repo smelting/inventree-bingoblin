@@ -194,6 +194,37 @@ class DuplicateListTest(DuplicateParametersTestCase):
         self.assertEqual([each['duplicate']['name'] for each in self.listing()['duplicates']], ['Package'])
 
 
+class MergedStarterPairsListTest(DuplicateParametersTestCase):
+    def test_the_three_merged_pairs_are_listed_so_an_existing_database_can_merge_them(self):
+        canonical_by_duplicate = {
+            'Power - Max': 'Power (Watts)',
+            'Power Dissipation (Max)': 'Power (Watts)',
+            'Number of Circuits': 'Number of Channels',
+            'Contact Rating (Current)': 'Current Rating (Amps)',
+        }
+        for name, units in (('Power (Watts)', 'W'), ('Number of Channels', ''), ('Current Rating (Amps)', 'A')):
+            ParameterTemplate.objects.create(name=name, units=units)
+        for name, units in (
+            ('Power - Max', 'W'),
+            ('Power Dissipation (Max)', 'W'),
+            ('Number of Circuits', ''),
+            ('Contact Rating (Current)', 'A'),
+        ):
+            ParameterTemplate.objects.create(name=name, units=units)
+        listed = {each['duplicate']['name']: each['canonical']['name'] for each in self.listing()['duplicates']}
+        for duplicate_name, canonical_name in canonical_by_duplicate.items():
+            self.assertEqual(listed.get(duplicate_name), canonical_name)
+
+    def test_a_power_max_value_moves_into_power_watts(self):
+        power_watts = ParameterTemplate.objects.create(name='Power (Watts)', units='W')
+        power_max = ParameterTemplate.objects.create(name='Power - Max', units='W')
+        self.set_parameter('Cap A', power_max, '500mW')
+        (row,) = self.preview(power_max)['rows']
+        self.assertEqual(row['action'], 'move')
+        self.merge(power_max, power_watts, [row])
+        self.assertEqual(set(self.values_of('Cap A')), {'Power (Watts)'})
+
+
 class DuplicatePreviewTest(DuplicateParametersTestCase):
     def test_each_part_gets_one_action_and_nothing_is_written(self):
         self.with_every_kind_of_package_row()
