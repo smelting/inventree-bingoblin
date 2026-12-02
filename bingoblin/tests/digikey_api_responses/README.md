@@ -3,3 +3,5 @@ Live DigiKey Product Information v4 responses recorded 2026-11-29 with `scripts/
 `product_details_296-15799-1-ND.json` is the one exception: written by hand (its `_fixture_provenance` says synthetic) for the obsolete cut-tape case, a label whose DigiKey part number DigiKey no longer lists because only the tape-and-reel packaging is left.
 
 `keyword_search_CL05B104KO5NNNC.synthetic.json` is written by hand too (its `_fixture_provenance` says synthetic): the keyword search the DigiKey fallback of an LCSC bag makes for the Samsung MLCC C1525, with two packagings whose parameters agree and no Operating Temperature. The browser tests' fake DigiKey answers from it as well.
+
+`keyword_search_CL05B473KB5VPNC.synthetic.json` is written by hand the same way: the DigiKey fallback's keyword search for the Samsung MLCC C307339, whose LCSC answer names its package "Package" and its voltage "Voltage Rating". Unlike the C1525 listing it has Operating Temperature, so the reproduction test sees DigiKey fill only Mounting Type and Operating Temperature while LCSC's package and voltage stay the one value of Package / Case and Voltage - Rated.

@@ -45,11 +45,13 @@ export type StockCheckPlan = {
 
 export type ParameterCheckStatus = 'fill' | 'same' | 'reformat' | 'different' | 'no_value' | 'no_template';
 
-/** current_value is the part's stored text of that template ('' or null when it has none). */
+/** current_value is the part's stored text of that template ('' or null when it has none); same_quantity_held_in names
+ * another template of the same quantity the part already has a value in (a fill row is then not ticked by default). */
 export type ParameterCheck = ReceivePlanParameter & {
   status: ParameterCheckStatus;
   current_value: string | null;
   ticked_by_default: boolean;
+  same_quantity_held_in?: string | null;
 };
 
 export type PhotoCheckStatus = 'add' | 'replace' | 'unavailable';

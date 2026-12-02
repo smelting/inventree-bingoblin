@@ -4,8 +4,9 @@ Independent of the scan: part_check_plan_for takes a Part and a verified DigiKey
 bulk check can use it as the scan card does. Reading never writes, except that remembered parameter mappings of
 templates that are gone are dropped (as for Receive).
 
-Parameters: which template and which value are decided exactly as for a received part (receiving/part_parameters.py:
-exact name, the user's pick in parameter_template_choices, the remembered mapping; the same value rules). Each row
+Parameters: which template and which value are decided exactly as for a received part (receiving/part_parameters.py,
+with the part's category first; the same value rules). A fill row for a quantity the part already holds in another
+template (same_quantity_held_in) is not ticked by default. Each row
 then compares DigiKey's value with the part's current parameter of that template (ParameterCheckStatus):
 - fill: the part has no parameter of that template, or it is empty. Ticked by default.
 - same: the same value in the same text. Nothing to do.
@@ -55,6 +56,7 @@ from ..receiving.category_parameters import (
     SupplierFilledValue,
     category_parameter_plan_for,
     category_parameter_plan_json,
+    category_template_ids_of,
     recorded_category_parameters_json,
     write_category_parameters,
 )
@@ -64,6 +66,7 @@ from ..receiving.part_parameters import (
     PlannedPartParameter,
     magnitude_inventree_reads,
     magnitude_of_existing_text,
+    parameter_quantities_for,
     part_parameter_plan_for,
     planned_part_parameter_json,
     remember_parameter_picks,
@@ -101,11 +104,14 @@ class PhotoCheckStatus(StrEnum):
 
 @dataclass(frozen=True)
 class ParameterCheck:
-    """current_value is the part's parameter text for the template (None when it has none)."""
+    """current_value is the part's parameter text for the template (None when it has none); same_quantity_held_in
+    names another template of the same quantity the part already has a value in (a fill row is then not ticked by
+    default: ticking it would give the part the quantity twice, which Settings › Duplicate parameters repairs)."""
 
     planned: PlannedPartParameter
     status: ParameterCheckStatus
     current_value: str | None
+    same_quantity_held_in: str | None = None
 
     @property
     def template_id(self) -> int | None:
@@ -113,6 +119,8 @@ class ParameterCheck:
 
     @property
     def ticked_by_default(self) -> bool:
+        if self.status is ParameterCheckStatus.FILL and self.same_quantity_held_in is not None:
+            return False
         return self.status in TICKED_BY_DEFAULT_PARAMETER_STATUSES
 
 
@@ -216,6 +224,7 @@ def with_category_parameters_of_part(
     leave_missing_empty: bool,
     digikey_fallback_for,
     accepted_proposal_template_ids: set[int] | None,
+    quantities=None,
 ) -> PartCheckPlan:
     """The plan with a row for every template of the part's category the part has no value for: filled by a ticked
     fill row of the supplier, else proposed (category default, DigiKey for a non-DigiKey label), typed or missing. A proposal is
@@ -238,6 +247,7 @@ def with_category_parameters_of_part(
         leave_missing_empty=leave_missing_empty,
         digikey_fallback_for=digikey_fallback_for,
         accepted_proposal_template_ids=accepted_proposal_template_ids,
+        quantities=quantities,
     )
     return replace(plan, category_parameters=category_parameters)
 
@@ -258,14 +268,25 @@ def part_check_plan_for(
         remembered_mappings,
         may_write_part_parameters=True,
         supplier_category_name=supplier_category.name if supplier_category is not None else None,
+        category_template_ids=category_template_ids_of(part.category),
     )
     current = current_parameters_by_template_id(part)
+    quantities = parameter_quantities_for(remembered_mappings.plugin_slug)
+    held_template_name_by_quantity: dict[str, str] = {}
+    for template_id, parameter in sorted(current.items()):
+        template = quantities.offered_templates.get(template_id)
+        if template is not None and (parameter.data or '').strip():
+            held_template_name_by_quantity.setdefault(quantities.key_of(template), template.name)
     parameters = tuple(
         ParameterCheck(
             planned,
             compared_status(planned, current.get(planned.template.pk) if planned.template is not None else None),
             current[planned.template.pk].data
             if planned.template is not None and planned.template.pk in current
+            else None,
+            held_template_name_by_quantity.get(quantities.key_of(planned.template))
+            if planned.template is not None
+            and held_template_name_by_quantity.get(quantities.key_of(planned.template)) != planned.template.name
             else None,
         )
         for planned in parameter_plan.entries
@@ -416,6 +437,7 @@ def parameter_check_json(check: ParameterCheck) -> dict:
         'status': check.status.value,
         'current_value': check.current_value,
         'ticked_by_default': check.ticked_by_default,
+        'same_quantity_held_in': check.same_quantity_held_in,
     }
 
 

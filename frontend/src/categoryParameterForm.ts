@@ -1,9 +1,9 @@
 /**
  * Every parameter template of the part's category, each accounted for (docs/api/receive.md, "category_parameters"):
  * the server says which source fills each template (the supplier, the category's default, DigiKey as a fallback for a
- * non-DigiKey bag, the user, or nothing) and is the only judge of a typed value; the card shows an input for every
- * template the supplier did not fill and blocks Receive (or a part check's Apply) while one is blank, until the user
- * ticks "leave the rest empty".
+ * non-DigiKey bag, the user, another template of the same quantity, or nothing) and is the only judge of a typed value;
+ * the card shows an input for every template the supplier did not fill and no other template holds, and blocks Receive
+ * (or a part check's Apply) while one is blank, until the user ticks "leave the rest empty".
  *
  * Inputs: texts holds only what the user typed or cleared, by template id; an untouched row shows the server's proposal
  * (category default or DigiKey value), or what was typed when the server's answer carried it back. A proposal is
@@ -19,6 +19,7 @@ export type CategoryParameterSource =
   | 'digikey_fallback'
   | 'user'
   | 'left_empty'
+  | 'same_quantity'
   | 'missing';
 
 export type DigiKeyFallbackStatus =
@@ -44,6 +45,8 @@ export type CategoryParameterRow = {
   supplier_parameter_name: string | null;
   typed_value: string | null;
   error: string | null;
+  /** source same_quantity: the template that holds this row's quantity instead; nothing is written for this row. */
+  same_quantity_as?: string | null;
 };
 
 export type CategoryParameterPlan = {
@@ -66,6 +69,7 @@ export type RecordedCategoryParameter = {
   source: Exclude<CategoryParameterSource, 'missing'>;
   value: string | null;
   digikey_parameter_name?: string;
+  same_quantity_as?: string;
 };
 
 export type CategoryParameterInputs = {
@@ -79,9 +83,22 @@ export function templateIdOf(row: CategoryParameterRow): number {
   return row.template.parameter_template_id;
 }
 
-/** The rows the card asks about: every template the supplier did not fill, in the server's (name) order. */
+/**
+ * The rows the card asks about: every template the supplier did not fill and whose quantity no other template holds,
+ * in the server's (name) order.
+ */
 export function rowsToAsk(plan: CategoryParameterPlan): CategoryParameterRow[] {
-  return plan.rows.filter((row) => row.source !== 'supplier');
+  return plan.rows.filter((row) => row.source !== 'supplier' && row.source !== 'same_quantity');
+}
+
+/** The rows whose quantity another template of the part holds; one template per quantity, so these stay empty. */
+export function rowsHeldBySameQuantity(plan: CategoryParameterPlan): CategoryParameterRow[] {
+  return plan.rows.filter((row) => row.source === 'same_quantity');
+}
+
+/** "Package: same quantity as Package / Case, which holds it". */
+export function sameQuantityLine(row: Pick<CategoryParameterRow, 'template' | 'same_quantity_as'>): string {
+  return `${row.template.name}: same quantity as ${row.same_quantity_as ?? 'another template'}, which holds it`;
 }
 
 export function rowsFilledBySupplier(plan: CategoryParameterPlan): CategoryParameterRow[] {
@@ -178,10 +195,12 @@ const RECORDED_SOURCE_WORDING: Record<RecordedCategoryParameter['source'], strin
   digikey_fallback: 'from DigiKey',
   user: 'typed',
   left_empty: 'left empty',
+  same_quantity: 'same quantity as another template',
 };
 
 /** "Mounting Type: Surface Mount (from DigiKey)", or "Operating Temperature left empty". */
 export function recordedCategoryParameterLine(row: RecordedCategoryParameter): string {
+  if (row.source === 'same_quantity') return `${row.name}: same quantity as ${row.same_quantity_as ?? 'another template'}`;
   if (row.source === 'left_empty' || row.value === null) return `${row.name} left empty`;
   return `${row.name}: ${row.value} (${RECORDED_SOURCE_WORDING[row.source]})`;
 }

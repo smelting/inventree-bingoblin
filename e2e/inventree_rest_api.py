@@ -21,6 +21,7 @@ FAKE_DIGIKEY_CLIENT_ID = 'fake-e2e-client-id'
 FAKE_DIGIKEY_CLIENT_SECRET = 'fake-e2e-client-secret'
 FAKE_DIGIKEY_SERVER_LAUNCHER_NAME = 'run_inventree_server_with_fake_digikey.py'
 PLUGIN_SETTINGS_PATH = '/api/plugins/bingoblin/settings/'
+DUPLICATE_PARAMETERS_PATH = '/plugin/bingoblin/parameter-duplicates/'
 REMEMBERED_MANUFACTURERS_PATH = '/plugin/bingoblin/remembered-manufacturers/'
 REMEMBERED_CATEGORIES_PATH = '/plugin/bingoblin/remembered-categories/'
 REMEMBERED_PARAMETER_MAPPINGS_PATH = '/plugin/bingoblin/remembered-parameter-mappings/'
@@ -243,6 +244,11 @@ class InvenTreeRestApi:
                 f'{REMEMBERED_CATEGORIES_PATH}{choice["digikey_category_id"]}/{supplier_query_of(choice)}',
                 expected_statuses=(204, 404),
             )
+
+    def forget_every_merged_parameter_template(self) -> None:
+        """Forgets every merge Settings › Duplicate parameters remembers."""
+        for record in self.request('GET', DUPLICATE_PARAMETERS_PATH)['merged']:
+            self.request('POST', f'{DUPLICATE_PARAMETERS_PATH}forget/', json={'duplicate_name': record['duplicate_name']})
 
     def remembered_parameter_mappings(self) -> list[dict]:
         return self.request('GET', REMEMBERED_PARAMETER_MAPPINGS_PATH)['remembered_parameter_mappings']

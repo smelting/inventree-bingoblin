@@ -44,6 +44,7 @@ import {
   PICKER_OPTIONS_SHOWN_AT_ONCE,
   stockLocationOptions,
 } from './ReceivePlanPanel';
+import { DuplicateParametersTab } from './DuplicateParametersTab';
 import { ParameterMappingTab } from './ParameterMappingTab';
 import { RememberedCategoriesTab } from './RememberedCategoriesTab';
 import { StarterCategoriesTab } from './StarterCategoriesTab';
@@ -1066,6 +1067,9 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
             </Tabs.Panel>
             <Tabs.Panel value='starter-categories'>
               <StarterCategoriesTab context={context} isActive={isSettingsSubTabActive('starter-categories')} />
+            </Tabs.Panel>
+            <Tabs.Panel value='duplicate-parameters'>
+              <DuplicateParametersTab context={context} isActive={isSettingsSubTabActive('duplicate-parameters')} />
             </Tabs.Panel>
           </Tabs>
         </Tabs.Panel>

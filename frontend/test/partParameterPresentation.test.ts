@@ -14,6 +14,7 @@ import {
   parameterValueAsInvenTreeShowsIt,
   planParameterGroups,
   plannedParameterResolutionNote,
+  provisionalParametersLine,
   receivedParametersLine,
 } from '../src/partParameterPresentation.ts';
 import type { ParameterTemplate, ReceivePlanParameter } from '../src/receiveEndpoint.ts';
@@ -257,5 +258,29 @@ describe('leftOutEmptyParametersLine', () => {
   it('says nothing when none was left out or the server does not say', () => {
     assert.equal(leftOutEmptyParametersLine(receiveResponse('received', { parameters_left_out_empty: [] })), null);
     assert.equal(leftOutEmptyParametersLine(receiveResponse('received', {})), null);
+  });
+});
+
+describe('one template per quantity', () => {
+  it('a name match outside the category can be remapped, one inside cannot', () => {
+    assert.equal(parameterCanBeMapped(plannedParameter({ in_category: true })), false);
+    assert.equal(parameterCanBeMapped(plannedParameter({ in_category: false })), true);
+  });
+
+  it('notes a merged name and a category template of the same quantity', () => {
+    assert.equal(plannedParameterResolutionNote(plannedParameter({ resolution: 'merged_name' })), 'merged into this template');
+    assert.equal(
+      plannedParameterResolutionNote(plannedParameter({ resolution: 'same_quantity' })),
+      "same quantity, the category's template",
+    );
+    assert.equal(parameterPickerValue({ ...UNMATCHED_CASE, resolution: 'same_quantity', template: PACKAGE_TEMPLATE }), '6');
+  });
+
+  it('says the matches are provisional until a category is picked', () => {
+    const parameters = [plannedParameter()];
+    assert.match(provisionalParametersLine(receivePlan({ parameters, parameters_provisional: true }))!, /Provisional/);
+    assert.equal(provisionalParametersLine(receivePlan({ parameters, parameters_provisional: false })), null);
+    assert.equal(provisionalParametersLine(receivePlan({ parameters: [], parameters_provisional: true })), null);
+    assert.equal(provisionalParametersLine(receivePlan({ kind: 'add_stock', parameters, parameters_provisional: true })), null);
   });
 });

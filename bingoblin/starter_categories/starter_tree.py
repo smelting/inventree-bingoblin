@@ -27,7 +27,8 @@ structural and every leaf is not, so parts can only be filed in leaves. Template
 1.7 copies a parent category's templates to every child category. starter_tree_from_json refuses a file that breaks
 the structural rule, puts templates on a family, names a template it does not define, lists a leaf before its family,
 or repeats a path or a template name (names compare case-insensitively, as InvenTree's do). It also refuses an alias
-that equals a template name, a global alias that equals another global alias of the same supplier, a scoped alias
+that equals a template name (a scoped one may: within its supplier categories it beats the name, as LCSC's
+resistor "Type" is a "Composition"), a global alias that equals another global alias of the same supplier, a scoped alias
 that equals another scoped alias of the same supplier in a shared supplier category (so in any supplier category an
 alias names exactly one template), a scoped alias whose supplier category no leaf lists for that supplier, an unknown
 supplier key, and supplier categories on a family.
@@ -156,6 +157,27 @@ class StarterTree:
             ),
             None,
         )
+
+    def template_of_quantity_named(self, name: str) -> StarterTemplate | None:
+        """The template that name is the template name of, else the one that has it as a global alias of any
+        supplier; None when no template, or more than one, does (names trimmed, case-insensitive). Scoped aliases
+        never count: they name a quantity only in some supplier categories."""
+        return self._templates_by_quantity_name().get(comparable_supplier_name(name))
+
+    @cache
+    def _templates_by_quantity_name(self) -> dict[str, StarterTemplate]:
+        by_name = {comparable_supplier_name(each.name): each for each in self.templates}
+        by_alias: dict[str, set[StarterTemplate]] = {}
+        for template in self.templates:
+            for supplier in SUPPLIER_KEYS:
+                for alias in template.aliases_for(supplier):
+                    by_alias.setdefault(comparable_supplier_name(alias), set()).add(template)
+        unambiguous_aliases = {
+            alias: next(iter(templates))
+            for alias, templates in by_alias.items()
+            if len(templates) == 1 and alias not in by_name
+        }
+        return {**unambiguous_aliases, **by_name}
 
     def leaves_listing_supplier_category(self, supplier: str, category_name: str) -> tuple[StarterCategory, ...]:
         """The leaves whose supplier_categories for supplier include category_name (trimmed, case-insensitive)."""
@@ -292,11 +314,6 @@ def _refuse_ambiguous_aliases(templates: list[StarterTemplate]) -> None:
         for template in templates:
             for alias in template.scoped_aliases_for(supplier):
                 comparable_alias = comparable_supplier_name(alias.name)
-                if comparable_alias in template_names:
-                    raise StarterTreeFileError(
-                        f'template "{template.name}": {supplier} alias "{alias.name}" is a template name, which '
-                        'matches by name'
-                    )
                 for category_name in alias.supplier_category_names:
                     key = (comparable_alias, comparable_supplier_name(category_name))
                     if key in template_by_scoped_alias and template_by_scoped_alias[key] != template.name:

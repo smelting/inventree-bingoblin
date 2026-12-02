@@ -70,7 +70,7 @@ LCSC_ALIAS_CASES = (
     AliasCase('TRIACs', 'Current - Gate Trigger(Igt)', '60mA', 'Current - Gate Trigger (Igt) (Max)'),
     AliasCase('Arrays, Edge Type, Mezzanine (Board to Board)', 'System Fit Height', '0.6mm', 'Mated Stacking Heights'),
     AliasCase('Power Connectors', 'Voltage Rating (Max)', '30V', 'Voltage - Rated'),
-    AliasCase('Arrays, Edge Type, Mezzanine (Board to Board)', 'Voltage Rating (Max)', '50V', 'Voltage Rating'),
+    AliasCase('Arrays, Edge Type, Mezzanine (Board to Board)', 'Voltage Rating (Max)', '50V', 'Voltage - Rated'),
     AliasCase('Alarms, Buzzers, and Sirens', 'Resonant Frequency', '2.7kHz', 'Frequency'),
     AliasCase('Speakers', 'Resonant Frequency', '650Hz', 'Frequency - Self Resonant'),
     AliasCase('Alarms, Buzzers, and Sirens', 'Current Consumption', '30mA', 'Current - Supply'),

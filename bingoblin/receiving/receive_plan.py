@@ -94,7 +94,7 @@ from .part_parameters import (
     part_parameter_plan_for,
     planned_part_parameter_json,
 )
-from .category_parameters import CategoryParameterPlan, category_parameter_plan_json
+from .category_parameters import CategoryParameterPlan, category_parameter_plan_json, category_template_ids_of
 from .remembered_categories import RememberedCategoryChoices, category_json
 from .starter_supplier_names import StarterCategorySuggestion, starter_category_suggestion_for
 from .remembered_parameter_mappings import RememberedParameterMappings
@@ -449,8 +449,10 @@ def receive_plan_for(
     parameter_template_choices: tuple[ParameterTemplateChoice, ...] = (),
     may_write_part_parameters: bool,
     may_view_stock: bool = False,
+    picked_part_category: PartCategory | None = None,
 ) -> ReceivePlan | None:
-    """None unless the identify outcome is new_part or add_stock_to_existing_part; download_part_photos is the
+    """picked_part_category is the category picked on the card (else the remembered one) whose templates the part
+    parameters are matched against first; without either they are provisional. None unless the identify outcome is new_part or add_stock_to_existing_part; download_part_photos is the
     plugin's DOWNLOAD_PART_PHOTOS setting; may_write_part_parameters is whether the user has part.change;
     may_view_stock is whether the user has stock.view, which an add_stock plan needs to carry existing_stock."""
     if result.outcome not in RECEIVABLE_IDENTIFY_OUTCOMES or result.match is None or result.lookup is None:
@@ -477,6 +479,7 @@ def receive_plan_for(
             remembered_parameter_mappings,
             may_write_part_parameters=may_write_part_parameters,
             supplier_category_name=digikey_category.name if digikey_category is not None else None,
+            category_template_ids=category_template_ids_of(picked_part_category or remembered_category),
         )
         if kind is ReceivePlanKind.NEW_PART
         else PartParameterPlan()
@@ -611,6 +614,7 @@ def receive_plan_json(plan: ReceivePlan | None) -> dict | None:
         'blocked_reason': plan.blocked_reason,
         'photo_will_be_added': plan.photo_will_be_added,
         'parameters': [planned_part_parameter_json(each) for each in plan.part_parameters.entries],
+        'parameters_provisional': plan.part_parameters.provisional,
         'category_parameters': category_parameter_plan_json(plan.category_parameters),
         'existing_stock': existing_stock_json(plan.existing_stock),
     }

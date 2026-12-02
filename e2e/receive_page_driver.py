@@ -68,6 +68,7 @@ SETTINGS_SUB_TAB_NAMES = (
     'Remembered categories',
     'Parameter mapping',
     'Starter categories',
+    'Duplicate parameters',
 )
 
 

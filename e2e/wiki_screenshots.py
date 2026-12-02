@@ -818,3 +818,108 @@ def mouser_scenes(receive_page, catalog: WikiCatalog, can_category: dict, screen
 
 def test_take_mouser_screenshots(wiki_catalog, mouser_can_category, wiki_page, screenshot_writer):
     mouser_scenes(wiki_page, wiki_catalog, mouser_can_category, screenshot_writer)
+
+
+QUANTITY_SCAN = '{pbn:PICK0000000031,on:SO00000000031,pc:C307339,pm:CL05B473KB5VPNC,qty:1000,mc:,cc:1,pdi:10000031}'
+QUANTITY_MANUFACTURER_PART_NUMBER = 'CL05B473KB5VPNC'
+QUANTITY_STARTER_TEMPLATE_UNITS_BY_NAME = {
+    'Capacitance': 'F',
+    'Tolerance': '',
+    'Voltage - Rated': 'V',
+    'Temperature Coefficient': '',
+    'Package / Case': '',
+    'Mounting Type': '',
+    'Operating Temperature': '',
+}
+QUANTITY_DUPLICATE_TEMPLATE_UNITS_BY_NAME = {'Package': '', 'Voltage Rating': 'V'}
+DUPLICATE_PACKAGE_PARTS = (
+    ('CAP 100n 0402 X7R', '0402', None),
+    ('CAP 1u 0603 X5R', '0603', '0603'),
+    ('CAP 10u 0805 X5R', '0805', '1206'),
+    ('RES 10k 0402 1%', '0402', None),
+)
+
+
+@pytest.fixture
+def quantity_catalog(screenshot_writer, inventree_test_data, fake_digikey_credentials) -> WikiCatalog:
+    """Capacitors / MLCC with the seven starter templates of the MLCC leaf, Samsung Electro-Mechanics, Shelf A, and
+    the LCSC-named "Package" and "Voltage Rating" beside them, as an earlier receive left them. Four older parts hold a
+    "Package" value: two with "Package / Case" empty, one with the same value in both, one with another value."""
+    rest_api = inventree_test_data
+    delete_everything_the_scenes_may_have_written(rest_api)
+    rest_api.forget_every_merged_parameter_template()
+    rest_api.delete_parts_with_manufacturer_part_number(QUANTITY_MANUFACTURER_PART_NUMBER)
+    rest_api.delete_parameter_templates_named(*QUANTITY_STARTER_TEMPLATE_UNITS_BY_NAME, *QUANTITY_DUPLICATE_TEMPLATE_UNITS_BY_NAME)
+    rest_api.create_company(MLCC_MANUFACTURER_NAME)
+    top_category = rest_api.create('/api/part/category/', {'name': TOP_CATEGORY_NAME, 'description': 'Capacitors'})
+    mlcc_category = rest_api.create(
+        '/api/part/category/', {'name': MLCC_CATEGORY_NAME, 'description': 'MLCC', 'parent': top_category['pk']}
+    )
+    templates_by_name = {
+        name: rest_api.create_part_parameter_template(name, units=units)
+        for name, units in (QUANTITY_STARTER_TEMPLATE_UNITS_BY_NAME | QUANTITY_DUPLICATE_TEMPLATE_UNITS_BY_NAME).items()
+    }
+    for template_name in QUANTITY_STARTER_TEMPLATE_UNITS_BY_NAME:
+        rest_api.create(
+            '/api/part/category/parameters/',
+            {'category': mlcc_category['pk'], 'template': templates_by_name[template_name]['pk'], 'default_value': ''},
+        )
+    for part_name, package, package_case in DUPLICATE_PACKAGE_PARTS:
+        part = rest_api.create_part(part_name)
+        rest_api.create_part_parameter(part['pk'], templates_by_name['Package']['pk'], package)
+        if package_case is not None:
+            rest_api.create_part_parameter(part['pk'], templates_by_name['Package / Case']['pk'], package_case)
+    yield WikiCatalog(
+        rest_api=rest_api,
+        category=mlcc_category,
+        resistor_category=mlcc_category,
+        mlcc_category=mlcc_category,
+        location=rest_api.create('/api/stock/location/', {'name': LOCATION_NAME, 'description': 'Small parts drawers'}),
+        templates_by_name=templates_by_name,
+    )
+    rest_api.delete_parts_with_manufacturer_part_number(QUANTITY_MANUFACTURER_PART_NUMBER)
+    delete_everything_the_scenes_may_have_written(rest_api)
+    rest_api.delete_parameter_templates_named(*QUANTITY_STARTER_TEMPLATE_UNITS_BY_NAME, *QUANTITY_DUPLICATE_TEMPLATE_UNITS_BY_NAME)
+
+
+@pytest.fixture
+def quantity_page(quantity_catalog, browser, inventree_server_url, logged_in_storage_state) -> ReceivePageDriver:
+    context = browser.new_context(
+        storage_state=logged_in_storage_state, viewport=VIEWPORT, device_scale_factor=DEVICE_SCALE_FACTOR
+    )
+    answer_supplier_photos_with_drawings(context)
+    driver = ReceivePageDriver.open(context.new_page(), inventree_server_url)
+    yield driver
+    context.close()
+
+
+def one_template_per_quantity_scene(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
+    """The reported LCSC MLCC card, corrected: LCSC's "Package" and "Voltage Rating" fill the category's "Package /
+    Case" and "Voltage - Rated", not the templates of those names; DigiKey fills only Mounting Type and Operating
+    Temperature."""
+    choose_page_location(receive_page, catalog.location)
+    choose_scan_mode(receive_page, 'Receive', 'receive')
+    scan(receive_page, QUANTITY_SCAN)
+    card = receive_page.wait_for_outcome(1, 'new_part')
+    card.locator('button[data-category-confirm-suggestion]').click()
+    expect(card).to_have_attribute('data-identify-busy', 'false', timeout=20_000)
+    card.locator(f'[data-category-parameters="{catalog.mlcc_category["pk"]}"]').wait_for(state='visible', timeout=20_000)
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 1, 'button[data-receive-submit]', 'one-template-per-quantity-card')
+
+
+def duplicate_parameters_scene(receive_page, screenshot_writer) -> None:
+    """Settings › Duplicate parameters: the list, and the merge preview of "Package" with nothing ticked."""
+    page = receive_page.page
+    receive_page.open_tab('Duplicate parameters', tab_focuses_an_input=False)
+    page.locator('[data-preview-merge="Package"]').click()
+    page.locator('[data-merge-preview]').wait_for()
+    tidy_inventree_page(page)
+    panel = visible_tab_panel(page)
+    panel.scroll_into_view_if_needed()
+    screenshot_writer.save_top_of(panel, panel.locator('[data-merge-preview]'), 'duplicate-parameters-merge-preview')
+
+
+def test_take_one_template_per_quantity_screenshots(quantity_catalog, quantity_page, screenshot_writer):
+    one_template_per_quantity_scene(quantity_page, quantity_catalog, screenshot_writer)
+    duplicate_parameters_scene(quantity_page, screenshot_writer)

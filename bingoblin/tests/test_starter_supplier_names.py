@@ -38,11 +38,12 @@ SMALL_STARTER_TREE = starter_tree_from_json(
 class StarterSupplierNamesTestCase(PartParameterTestCase):
     def setUp(self):
         super().setUp()
-        patcher = mock.patch(
-            'bingoblin.receiving.starter_supplier_names.electronics_starter_tree', return_value=SMALL_STARTER_TREE
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for module in ('starter_supplier_names', 'parameter_template_matching'):
+            patcher = mock.patch(
+                f'bingoblin.receiving.{module}.electronics_starter_tree', return_value=SMALL_STARTER_TREE
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def digikey_answers(self, *responses):
         """The client keeps its bearer token, so only the first scripted lookup of a test needs a token answer."""
@@ -83,12 +84,11 @@ class StarterAliasTest(StarterSupplierNamesTestCase):
         ParameterTemplate.objects.create(name='Power - Max', units='W', enabled=False)
         self.assertEqual(self.planned_power()['resolution'], 'unmatched')
 
-    def test_a_name_match_and_a_pick_beat_an_alias(self):
-        ParameterTemplate.objects.create(name='Power - Max', units='W')
-        same_name = ParameterTemplate.objects.create(name='Power (Watts)', units='W')
+    def test_an_alias_beats_a_template_named_like_it_and_a_pick_beats_an_alias(self):
+        power_max = ParameterTemplate.objects.create(name='Power - Max', units='W')
+        ParameterTemplate.objects.create(name='Power (Watts)', units='W')
         power = self.planned_power()
-        self.assertEqual((power['resolution'], power['template']['parameter_template_id']), ('name_match', same_name.pk))
-        same_name.delete()
+        self.assertEqual((power['resolution'], power['template']['parameter_template_id']), ('starter_alias', power_max.pk))
 
         pick = [{'digikey_parameter_id': POWER_PARAMETER_ID, 'parameter_template_id': self.power.pk}]
         power = self.planned_power(parameter_template_choices=pick)

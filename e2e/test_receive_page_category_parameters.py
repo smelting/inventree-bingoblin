@@ -1,7 +1,7 @@
 """Every parameter template of the new part's category, on the real BinGoblin page: an LCSC MLCC bag (C1525, Samsung
 CL05B104KO5NNNC) received into a category of seven templates. LCSC fills Capacitance, Tolerance, Temperature
-Coefficient and Package / Case; the recorded fake DigiKey (a synthetic keyword search) fills Mounting Type and
-Voltage - Rated as a fallback; Operating Temperature is left for the user, and Receive waits until it is typed in or
+Coefficient, Voltage - Rated (by its alias "Voltage Rating") and Package / Case; the recorded fake DigiKey (a
+synthetic keyword search) fills Mounting Type as a fallback; Operating Temperature is left for the user, and Receive waits until it is typed in or
 "leave the rest empty" is ticked.
 
 LCSC and DigiKey are the recorded fakes (lcsc_is_the_recorded_fake, fake_digikey_credentials). Each test starts without
@@ -32,6 +32,7 @@ MLCC_TEMPLATES = {
     'Operating Temperature': '',
 }
 OPERATING_TEMPERATURE = '-55°C ~ 125°C'
+RIPPLE_CURRENT = 'E2E Ripple Current'
 
 
 def delete_everything_an_mlcc_receive_may_have_written(rest_api) -> None:
@@ -104,8 +105,9 @@ def test_an_lcsc_mlcc_fills_package_from_lcsc_a_gap_from_digikey_and_waits_for_t
     assert mounting.get_attribute('data-category-parameter-source') == 'digikey_fallback'
     assert mounting.locator('[data-category-parameter-badge="digikey_fallback"]').text_content() == 'from DigiKey'
     assert mounting.locator('input').input_value() == 'Surface Mount, MLCC'
-    assert asked_row(section, 'Voltage - Rated').locator('input').input_value() == '16'
-    assert 'DigiKey filled 2 of 3' in section.locator('[data-digikey-fallback-line]').inner_text()
+    assert asked_row(section, 'Voltage - Rated').count() == 0
+    assert card.locator('[data-plan-parameter="Voltage - Rated"]').get_attribute('data-plan-parameter-value') == '16'
+    assert 'DigiKey filled 1 of 2' in section.locator('[data-digikey-fallback-line]').inner_text()
 
     assert receive_button(card).is_disabled()
     assert card.locator('[data-receive-blocker="category_parameters_missing"]').inner_text() == (
@@ -134,12 +136,28 @@ def test_an_lcsc_mlcc_fills_package_from_lcsc_a_gap_from_digikey_and_waits_for_t
     assert recorded_sources['Mounting Type'] == 'digikey_fallback'
     assert recorded_sources['Operating Temperature'] == 'user'
     notes = ' '.join(each.get('notes') or '' for each in rest_api.stock_tracking_entries_of(stock_item['pk']))
-    assert 'from DigiKey: Mounting Type Surface Mount, MLCC; Voltage - Rated 16' in notes
+    assert 'from DigiKey: Mounting Type Surface Mount, MLCC' in notes
+    assert 'Voltage - Rated 16' not in notes
+
+
+@pytest.fixture
+def mlcc_catalog_with_ripple_current(mlcc_catalog) -> dict:
+    """The MLCC category plus a Ripple Current template (A) that no supplier fills, so a typed value can be refused."""
+    rest_api = mlcc_catalog['rest_api']
+    template = rest_api.create_part_parameter_template(RIPPLE_CURRENT, units='A')
+    rest_api.request(
+        'POST',
+        CATEGORY_PARAMETERS_PATH,
+        json={'category': mlcc_catalog['category']['pk'], 'template': template['pk'], 'default_value': ''},
+    )
+    yield mlcc_catalog
+    rest_api.delete_parameter_templates_named(RIPPLE_CURRENT)
 
 
 def test_without_digikey_the_card_says_so_and_receives_only_once_the_rest_is_left_empty(
-    mlcc_catalog, no_digikey_credentials, receive_page
+    mlcc_catalog_with_ripple_current, no_digikey_credentials, receive_page
 ):
+    mlcc_catalog = mlcc_catalog_with_ripple_current
     rest_api = mlcc_catalog['rest_api']
     card, section = scan_the_mlcc_and_pick_its_category(receive_page, mlcc_catalog)
 
@@ -148,20 +166,21 @@ def test_without_digikey_the_card_says_so_and_receives_only_once_the_rest_is_lef
     assert section.get_attribute('data-category-parameters-blank') == '3'
     assert receive_button(card).is_disabled()
 
-    asked_row(section, 'Voltage - Rated').locator('input').fill('sixteen')
+    asked_row(section, RIPPLE_CURRENT).locator('input').fill('lots')
     section.locator('input[data-category-parameters-leave-empty]').check()
     press_receive(receive_page, 1)
     card = wait_for_receive_answer(receive_page, 1, 'category_parameter_values_invalid')
-    voltage_input = asked_row(category_parameters_section(card, mlcc_catalog['category']), 'Voltage - Rated')
-    assert voltage_input.locator('[class*="error"]').count() >= 1
+    ripple_input = asked_row(category_parameters_section(card, mlcc_catalog['category']), RIPPLE_CURRENT)
+    assert ripple_input.locator('[class*="error"]').count() >= 1
     assert rest_api.parts_with_manufacturer_part_number(MLCC_MANUFACTURER_PART_NUMBER) == []
 
-    voltage_input.locator('input').fill('16')
+    ripple_input.locator('input').fill('0.5')
     press_receive(receive_page, 1)
     wait_for_receive_answer(receive_page, 1, 'received')
     values = rest_api.part_parameter_values_by_template_name(mlcc_part(rest_api)['pk'])
     assert values['Package / Case'] == '0402'
     assert values['Voltage - Rated'] == '16'
+    assert values[RIPPLE_CURRENT] == '0.5'
     assert 'Mounting Type' not in values and 'Operating Temperature' not in values
 
 
@@ -179,7 +198,7 @@ def test_a_part_check_offers_the_templates_the_part_still_lacks(mlcc_catalog, no
     check_section = category_parameters_section(panel, mlcc_catalog['category'])
     assert {
         each.get_attribute('data-category-parameter') for each in check_section.locator('[data-category-parameter]').all()
-    } == {'Mounting Type', 'Operating Temperature', 'Voltage - Rated'}
+    } == {'Mounting Type', 'Operating Temperature'}
     assert panel.locator('button[data-check-apply="part_check"]').is_disabled()
     asked_row(check_section, 'Operating Temperature').locator('input').fill(OPERATING_TEMPERATURE)
     check_section.locator('input[data-category-parameters-leave-empty]').check()

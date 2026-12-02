@@ -25,6 +25,7 @@ from ..receiving.category_parameters import (
     usable_part_category_or_none,
 )
 from ..receiving.digikey_parameter_fallback import digikey_fallback_asker
+from ..receiving.part_parameters import parameter_quantities_for
 from ..receiving.django_catalog import DjangoInventreeCatalog, RememberedManufacturerChoices
 from ..receiving.identify_label import IdentifyRequest, IdentifyResult, ParameterTemplateChoice, identify_label
 from ..receiving.identify_response_json import company_json, remembered_choice_json
@@ -201,6 +202,7 @@ def with_category_parameters(plan: ReceivePlan | None, identify_request: Identif
             supplier_manufacturer_name=plan.component.digikey_manufacturer_name,
             inventree_manufacturer_company_id=plan.manufacturer.company_id if plan.manufacturer else None,
         ),
+        quantities=parameter_quantities_for(plugin.SLUG),
     )
     return replace(plan, category_parameters=category_parameters)
 
@@ -218,6 +220,7 @@ def receive_plan_for_request(result: IdentifyResult, identify_request: IdentifyR
         parameter_template_choices=identify_request.parameter_template_choices,
         may_write_part_parameters=may_write_part_parameters,
         may_view_stock=check_user_role(user, 'stock', 'view'),
+        picked_part_category=usable_part_category_or_none(identify_request.part_category_id),
     )
     return with_category_parameters(plan, identify_request, plugin, may_write_part_parameters)
 

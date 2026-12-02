@@ -1,19 +1,17 @@
 """DigiKey's product parameters as InvenTree part parameters of a part the receive creates (never of an existing part).
 
 Which template: only existing templates that are enabled and offered for parts (model type Part, or none) are filled;
-none is ever created. First rule that applies, per DigiKey parameter:
-1. name_match: a template whose name equals DigiKey's ParameterText, case-insensitive and trimmed.
-2. chosen / chosen_skip: the user's pick in this request's parameter_template_choices (a template, or null = skip).
-3. starter_alias: the parameter's name is one of the starter tree's aliases for the label's supplier of a template the
-   user has (starter_supplier_names.py), e.g. DigiKey's "Current - Saturation" fills "Current - Saturation (Isat)",
-   LCSC's "Pd - Power Dissipation" fills "Power - Max". An alias scoped to supplier categories counts only for a part in
-   one of them (supplier_category_name), e.g. LCSC's "Resistance @ 25℃" fills "Resistance" for an NTC thermistor but
-   not for a resettable fuse.
-4. remembered / remembered_skip: the mapping remembered for DigiKey's ParameterId (remembered_parameter_mappings.py).
-5. unmatched: nothing; the card offers a template picker.
-A pick for a parameter that matches by name, that DigiKey did not send, or of a template that is not offered is
-ignored and reported in rejected_choices. A template is filled once: exact name matches claim their template first,
-then picks, starter aliases and mappings in DigiKey's order; a later parameter for a claimed template is skipped and says which one won.
+none is ever created. The automatic match (name_match, merged_name, starter_alias, same_quantity, remembered,
+remembered_skip, or unmatched) and its order, the part's category first, are parameter_template_matching.py's. The
+user's pick on the card (chosen, or chosen_skip = null) beats every automatic match except an exact name in the
+category (or, provisionally, anywhere); a pick for such a parameter, for a parameter the supplier did not send, or of a
+template that is not offered is ignored and reported in rejected_choices.
+
+One template per quantity: a template is filled once, and so is a quantity (ParameterQuantities.key_of). Parameters
+claim in this order: matches in the category before those outside it, then name_match, chosen, merged_name and
+starter_alias, same_quantity, remembered, then the supplier's order; a later parameter for a claimed template or
+quantity is skipped and says which one won. Each entry says whether its template is in the category (in_category;
+None while provisional).
 
 Which value (stored_value_for_template; anything uncertain is skipped with a reason, never guessed):
 - "-", "", "Not Applicable", "N/A" are skipped for every template.
@@ -47,7 +45,6 @@ receive and still empty go; one with a value, filled from DigiKey or by a catego
 import math
 import re
 from dataclasses import dataclass, field
-from enum import StrEnum
 from fractions import Fraction
 
 from django.contrib.contenttypes.models import ContentType
@@ -67,7 +64,14 @@ from .remembered_parameter_mappings import (
     parameter_template_json,
     part_parameter_templates,
 )
-from .starter_supplier_names import starter_alias_template_for
+from .merged_parameter_templates import MergedParameterTemplates
+from .parameter_template_matching import (
+    CLAIM_RANK_BY_RESOLUTION,
+    AutomaticMatch,
+    ParameterQuantities,
+    ParameterResolution,
+    ParameterTemplateMatcher,
+)
 
 PARAMETER_TEMPLATE_CHOICES_ANSWER = 'parameter_template_choices'
 PARAMETER_DATA_MAXIMUM_LENGTH = 500
@@ -114,16 +118,6 @@ CERTAIN_QUANTITY_PATTERN = re.compile(
 RANGE_PATTERN = re.compile(r'~|\bto\b|\d\s*[-–]\s*\.?\d', re.IGNORECASE)
 
 
-class ParameterResolution(StrEnum):
-    NAME_MATCH = 'name_match'
-    CHOSEN = 'chosen'
-    CHOSEN_SKIP = 'chosen_skip'
-    STARTER_ALIAS = 'starter_alias'
-    REMEMBERED = 'remembered'
-    REMEMBERED_SKIP = 'remembered_skip'
-    UNMATCHED = 'unmatched'
-
-
 @dataclass(frozen=True)
 class StoredValueDecision:
     """Exactly one of value (the text to store) and skip_reason is set."""
@@ -143,6 +137,7 @@ class PlannedPartParameter:
     value: str | None
     skip_reason: str | None
     remembered_choice: dict | None = None
+    in_category: bool | None = None
 
     @property
     def will_fill(self) -> bool:
@@ -157,6 +152,7 @@ class PlannedPartParameter:
 class PartParameterPlan:
     entries: tuple[PlannedPartParameter, ...] = ()
     rejected_choices: tuple[MatchRejectedChoice, ...] = ()
+    provisional: bool = True
 
 
 @dataclass
@@ -352,10 +348,6 @@ def stored_value_for(value_text: str, template: ParameterTemplate, supplier_name
     )
 
 
-def _comparable_name(name: str) -> str:
-    return (name or '').strip().casefold()
-
-
 def _checked_choices(
     choices: tuple[ParameterTemplateChoice, ...],
     product_parameters: tuple[DigiKeyProductParameter, ...],
@@ -383,32 +375,6 @@ def _checked_choices(
     return accepted, tuple(rejected)
 
 
-def _resolved_template(
-    parameter: DigiKeyProductParameter,
-    templates_by_name: dict[str, ParameterTemplate],
-    accepted_choices: dict[int, ParameterTemplate | None],
-    remembered: dict,
-    starter_supplier_key: str,
-    supplier_category_name: str | None,
-) -> tuple[ParameterResolution, ParameterTemplate | None, dict | None]:
-    name_matched = templates_by_name.get(_comparable_name(parameter.parameter_text))
-    if name_matched is not None:
-        return ParameterResolution.NAME_MATCH, name_matched, None
-    if parameter.parameter_id in accepted_choices:
-        template = accepted_choices[parameter.parameter_id]
-        return (ParameterResolution.CHOSEN if template else ParameterResolution.CHOSEN_SKIP), template, None
-    alias_matched = starter_alias_template_for(
-        starter_supplier_key, parameter.parameter_text, templates_by_name, supplier_category_name
-    )
-    if alias_matched is not None:
-        return ParameterResolution.STARTER_ALIAS, alias_matched, None
-    mapping = remembered.get(parameter.parameter_id)
-    if mapping is not None:
-        resolution = ParameterResolution.REMEMBERED_SKIP if mapping.skips else ParameterResolution.REMEMBERED
-        return resolution, mapping.template, mapping.entry
-    return ParameterResolution.UNMATCHED, None, None
-
-
 def _unfilled_reason(resolution: ParameterResolution, parameter: DigiKeyProductParameter, supplier_name: str) -> str:
     if resolution is ParameterResolution.CHOSEN_SKIP:
         return 'Skipped, as you picked.'
@@ -419,6 +385,14 @@ def _unfilled_reason(resolution: ParameterResolution, parameter: DigiKeyProductP
     return f'No parameter template is named "{parameter.parameter_text}"; map it to one, or skip it.'
 
 
+def parameter_quantities_for(plugin_slug: str, offered_templates: dict[int, ParameterTemplate] | None = None):
+    """The quantities of the offered templates (all part templates when None), with the plugin's merge records."""
+    return ParameterQuantities(
+        offered_templates if offered_templates is not None else part_parameter_templates().in_bulk(),
+        MergedParameterTemplates(plugin_slug).canonical_template_ids_by_merged_name(),
+    )
+
+
 def part_parameter_plan_for(
     product_parameters: tuple[DigiKeyProductParameter, ...],
     choices: tuple[ParameterTemplateChoice, ...],
@@ -426,66 +400,94 @@ def part_parameter_plan_for(
     *,
     may_write_part_parameters: bool,
     supplier_category_name: str | None = None,
+    category_template_ids: frozenset[int] | None = None,
 ) -> PartParameterPlan:
     """One entry per supplier parameter, in the supplier's order (the supplier is remembered_mappings'); the part's
-    supplier category name decides which scoped starter aliases count. Reading never writes, except that remembered
-    mappings of templates that are gone, disabled or no longer for parts are dropped."""
+    supplier category name decides which scoped starter aliases count; category_template_ids are the templates of the
+    part's InvenTree category (None while no category is known: the matches are then provisional). Reading never
+    writes, except that remembered mappings of templates that are gone, disabled or no longer for parts are dropped."""
     supplier_name = remembered_mappings.supplier.value
-    starter_supplier_key = profile_of(remembered_mappings.supplier).starter_supplier_key
-    offered_templates = part_parameter_templates().in_bulk()
-    templates_by_name = {_comparable_name(each.name): each for each in offered_templates.values()}
-    name_matched_ids = {
+    quantities = parameter_quantities_for(remembered_mappings.plugin_slug)
+    offered_templates = quantities.offered_templates
+    matcher = ParameterTemplateMatcher(
+        quantities,
+        profile_of(remembered_mappings.supplier).starter_supplier_key,
+        supplier_category_name,
+        frozenset(category_template_ids) if category_template_ids is not None else None,
+    )
+    remembered_lookup_ids = {
         each.parameter_id
         for each in product_parameters
-        if each.parameter_id is not None and _comparable_name(each.parameter_text) in templates_by_name
+        if each.parameter_id is not None and matcher.remembered_lookup_needed(each.parameter_text)
+    }
+    remembered = remembered_mappings.usable_mappings_for(remembered_lookup_ids) if remembered_lookup_ids else {}
+    automatic_matches = [
+        matcher.automatic_match(each.parameter_text, remembered.get(each.parameter_id)) for each in product_parameters
+    ]
+    name_matched_ids = {
+        parameter.parameter_id
+        for parameter, match in zip(product_parameters, automatic_matches)
+        if parameter.parameter_id is not None
+        and match.resolution is ParameterResolution.NAME_MATCH
+        and matcher.in_category(match.template) is not False
     }
     accepted_choices, rejected = _checked_choices(
         choices, product_parameters, name_matched_ids, offered_templates, supplier_name
     )
-    unresolved_ids = {
-        each.parameter_id
-        for each in product_parameters
-        if each.parameter_id is not None
-        and each.parameter_id not in name_matched_ids
-        and each.parameter_id not in accepted_choices
-        and starter_alias_template_for(
-            starter_supplier_key, each.parameter_text, templates_by_name, supplier_category_name
-        )
-        is None
-    }
-    remembered = remembered_mappings.usable_mappings_for(unresolved_ids) if unresolved_ids else {}
+    resolved = []
+    for parameter, match in zip(product_parameters, automatic_matches):
+        if parameter.parameter_id in accepted_choices and parameter.parameter_id not in name_matched_ids:
+            template = accepted_choices[parameter.parameter_id]
+            match = AutomaticMatch(ParameterResolution.CHOSEN if template else ParameterResolution.CHOSEN_SKIP, template)
+        resolved.append((parameter, match))
 
-    resolved = [
-        (
-            parameter,
-            *_resolved_template(
-                parameter, templates_by_name, accepted_choices, remembered, starter_supplier_key, supplier_category_name
-            ),
+    def claim_rank(index: int) -> tuple:
+        match = resolved[index][1]
+        return (
+            matcher.in_category(match.template) is False,
+            CLAIM_RANK_BY_RESOLUTION.get(match.resolution, len(CLAIM_RANK_BY_RESOLUTION)),
+            index,
         )
-        for parameter in product_parameters
-    ]
-    claim_order = sorted(
-        range(len(resolved)), key=lambda index: (resolved[index][1] is not ParameterResolution.NAME_MATCH, index)
-    )
+
     claimed_by_template_id: dict[int, DigiKeyProductParameter] = {}
+    claimed_by_quantity: dict[str, tuple[ParameterTemplate, DigiKeyProductParameter]] = {}
     entries: list[PlannedPartParameter | None] = [None] * len(resolved)
-    for index in claim_order:
-        parameter, resolution, template, remembered_entry = resolved[index]
+    for index in sorted(range(len(resolved)), key=claim_rank):
+        parameter, match = resolved[index]
+        template = match.template
         value, skip_reason = None, None
+        quantity_key = quantities.key_of(template) if template is not None else None
         if template is None:
-            skip_reason = _unfilled_reason(resolution, parameter, supplier_name)
+            skip_reason = _unfilled_reason(match.resolution, parameter, supplier_name)
         elif not may_write_part_parameters:
             skip_reason = f'You need the InvenTree permission {PARAMETERS_NEED_PERMISSION_NAME} to fill parameters.'
         elif template.pk in claimed_by_template_id:
             winner = claimed_by_template_id[template.pk]
             skip_reason = f'"{template.name}" is already filled from {supplier_name}\'s "{winner.parameter_text}".'
+        elif quantity_key in claimed_by_quantity:
+            filled_template, winner = claimed_by_quantity[quantity_key]
+            skip_reason = (
+                f'"{template.name}" is the same quantity as "{filled_template.name}", already filled from '
+                f'{supplier_name}\'s "{winner.parameter_text}".'
+            )
         else:
             decision = stored_value_for(parameter.value_text, template, supplier_name)
             value, skip_reason = decision.value, decision.skip_reason
             if value is not None:
                 claimed_by_template_id[template.pk] = parameter
-        entries[index] = PlannedPartParameter(parameter, resolution, template, value, skip_reason, remembered_entry)
-    return PartParameterPlan(entries=tuple(entries), rejected_choices=rejected)
+                claimed_by_quantity[quantity_key] = (template, parameter)
+        entries[index] = PlannedPartParameter(
+            parameter,
+            match.resolution,
+            template,
+            value,
+            skip_reason,
+            match.remembered_entry,
+            in_category=matcher.in_category(template),
+        )
+    return PartParameterPlan(
+        entries=tuple(entries), rejected_choices=rejected, provisional=matcher.provisional
+    )
 
 
 def planned_part_parameter_json(entry: PlannedPartParameter) -> dict:
@@ -499,6 +501,7 @@ def planned_part_parameter_json(entry: PlannedPartParameter) -> dict:
         'value': entry.value,
         'will_fill': entry.will_fill,
         'skip_reason': entry.skip_reason,
+        'in_category': entry.in_category,
     }
 
 

@@ -22,6 +22,13 @@ from .api.identify_views import (
     RememberedManufacturerChoiceListView,
 )
 from .api.check_views import PartCheckView, StockCheckView
+from .api.duplicate_parameter_views import (
+    DuplicateParameterDeleteView,
+    DuplicateParameterForgetView,
+    DuplicateParameterListView,
+    DuplicateParameterMergeView,
+    DuplicateParameterPreviewView,
+)
 from .api.receive_views import ReceiveView
 from .api.scan_views import ScanBarcodeView
 from .api.starter_category_views import StarterCategoryApplyView, StarterCategoryPlanView
@@ -228,6 +235,27 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
                 'remembered-parameter-mappings/<int:digikey_parameter_id>/',
                 RememberedParameterMappingDetailView.as_view(plugin=self),
                 name='remembered-parameter-mapping',
+            ),
+            path('parameter-duplicates/', DuplicateParameterListView.as_view(plugin=self), name='parameter-duplicates'),
+            path(
+                'parameter-duplicates/preview/',
+                DuplicateParameterPreviewView.as_view(plugin=self),
+                name='parameter-duplicates-preview',
+            ),
+            path(
+                'parameter-duplicates/merge/',
+                DuplicateParameterMergeView.as_view(plugin=self),
+                name='parameter-duplicates-merge',
+            ),
+            path(
+                'parameter-duplicates/delete/',
+                DuplicateParameterDeleteView.as_view(plugin=self),
+                name='parameter-duplicates-delete',
+            ),
+            path(
+                'parameter-duplicates/forget/',
+                DuplicateParameterForgetView.as_view(plugin=self),
+                name='parameter-duplicates-forget',
             ),
             path(
                 'starter-categories/plan/',

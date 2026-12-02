@@ -19,7 +19,9 @@ import {
   proposalBadgeText,
   rowErrorShown,
   rowsFilledBySupplier,
+  rowsHeldBySameQuantity,
   rowsToAsk,
+  sameQuantityLine,
   templateIdOf,
   textShown,
 } from './categoryParameterForm.ts';
@@ -101,6 +103,7 @@ export function CategoryParametersSection({
 }) {
   if (plan.rows.length === 0) return null;
   const asked = rowsToAsk(plan);
+  const heldBySameQuantity = rowsHeldBySameQuantity(plan);
   const filledCount = rowsFilledBySupplier(plan).length;
   const blankCount = blankRows(plan, inputs).length;
   const fallbackLine = digikeyFallbackLine(plan);
@@ -146,6 +149,18 @@ export function CategoryParametersSection({
           </Group>
         );
       })}
+      {heldBySameQuantity.map((row) => (
+        <Text
+          key={templateIdOf(row)}
+          size='xs'
+          c='dimmed'
+          data-category-parameter={row.template.name}
+          data-category-parameter-source={row.source}
+          data-same-quantity-as={row.same_quantity_as ?? ''}
+        >
+          {sameQuantityLine(row)}
+        </Text>
+      ))}
       {fallbackLine && (
         <Text size='xs' c='dimmed' data-digikey-fallback-line='true'>
           {fallbackLine}

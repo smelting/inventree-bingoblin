@@ -13,7 +13,9 @@ import {
   recordedCategoryParameterLine,
   recordedRowsToList,
   rowErrorShown,
+  rowsHeldBySameQuantity,
   rowsToAsk,
+  sameQuantityLine,
   textShown,
 } from '../src/categoryParameterForm.ts';
 import { categoryParameterPlan, categoryParameterRow, parameterTemplate } from './identifyTestSupport.ts';
@@ -133,5 +135,24 @@ describe('the wording', () => {
       ['Mounting Type', 'Operating Temperature'],
     );
     assert.deepEqual(recordedRowsToList(undefined), []);
+  });
+});
+
+describe('a template whose quantity another template holds', () => {
+  it('is neither asked about nor written, and says which template holds it', () => {
+    const held = categoryParameterRow({
+      template: parameterTemplate({ parameter_template_id: 104, name: 'Package' }),
+      source: 'same_quantity',
+      same_quantity_as: 'Package / Case',
+    });
+    const plan = categoryParameterPlan();
+    const withHeld = { ...plan, rows: [...plan.rows, held] };
+    assert.deepEqual(rowsToAsk(withHeld).map((row) => row.template.name), ['Package / Case', 'Power']);
+    assert.deepEqual(rowsHeldBySameQuantity(withHeld), [held]);
+    assert.equal(sameQuantityLine(held), 'Package: same quantity as Package / Case, which holds it');
+    assert.equal(
+      recordedCategoryParameterLine({ name: 'Package', source: 'same_quantity', value: null, same_quantity_as: 'Package / Case' }),
+      'Package: same quantity as Package / Case',
+    );
   });
 });

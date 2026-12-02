@@ -2,7 +2,8 @@
  * The parameter lines of a new-part card. Before Receive: the DigiKey parameters that will fill an InvenTree parameter
  * (shown first), then the ones that will not, each with its reason and, when it has a DigiKey ParameterId and was not
  * matched by name, a template picker. The picker shows the plan's current resolution: the template it was chosen,
- * matched by starter alias or remembered for, "skip always", or "not mapped". Picking "not mapped" drops this card's
+ * matched by merged name, starter alias, same quantity or remembered for, "skip always", or "not mapped". A template
+ * outside the part's category says so, and while no category is known the matches are marked provisional. Picking "not mapped" drops this card's
  * pick, so the parameter falls back to its starter alias or remembered mapping when it has one. A filled value is shown as InvenTree will display it: the stored
  * text followed by the template's units ("1500p F"). After Receive: how many parameters were filled and skipped, and
  * which empty category parameters were left out. Pure, so the grouping, picker options and wording are unit tested.
@@ -32,9 +33,13 @@ export function notFilledSummary(notFilledCount: number, supplierName: string = 
   return `${notFilledCount} ${supplierName} parameter${notFilledCount === 1 ? '' : 's'} not filled`;
 }
 
-/** A name match always wins, and a parameter without a ParameterId cannot be remembered, so neither gets a picker. */
+/**
+ * A name match in the category (or, provisionally, anywhere) always wins, and a parameter without a ParameterId cannot
+ * be remembered, so neither gets a picker; a name match outside the part's category can be mapped elsewhere.
+ */
 export function parameterCanBeMapped(parameter: ReceivePlanParameter): boolean {
-  return parameter.digikey_parameter_id !== null && parameter.resolution !== 'name_match';
+  if (parameter.digikey_parameter_id === null) return false;
+  return parameter.resolution !== 'name_match' || parameter.in_category === false;
 }
 
 export function parameterPickerValue(parameter: ReceivePlanParameter): string {
@@ -42,7 +47,11 @@ export function parameterPickerValue(parameter: ReceivePlanParameter): string {
     return SKIP_ALWAYS_PICKER_VALUE;
   }
   const resolvedToTemplate =
-    parameter.resolution === 'chosen' || parameter.resolution === 'starter_alias' || parameter.resolution === 'remembered';
+    parameter.resolution === 'chosen' ||
+    parameter.resolution === 'merged_name' ||
+    parameter.resolution === 'starter_alias' ||
+    parameter.resolution === 'same_quantity' ||
+    parameter.resolution === 'remembered';
   if (resolvedToTemplate && parameter.template) {
     return String(parameter.template.parameter_template_id);
   }
@@ -83,7 +92,21 @@ export function parameterTemplatePickFromPickerValue(pickerValue: string | null)
   return Number(pickerValue);
 }
 
+/** The resolution note, with "outside the category" when the template is not one of the part category's. */
 export function plannedParameterResolutionNote(parameter: ReceivePlanParameter): string | null {
+  const note = resolutionNote(parameter);
+  if (note === null || parameter.in_category !== false) return note;
+  return `${note}, outside the category`;
+}
+
+/** The line above a card's parameters while no category is picked; null once one is. */
+export function provisionalParametersLine(plan: ReceivePlan): string | null {
+  return plan.kind === 'new_part' && plan.parameters_provisional && (plan.parameters ?? []).length > 0
+    ? 'Provisional: matched again to the category\'s own templates once you pick a category.'
+    : null;
+}
+
+function resolutionNote(parameter: ReceivePlanParameter): string | null {
   const remembered = parameter.remembered_choice;
   switch (parameter.resolution) {
     case 'name_match':
@@ -93,6 +116,10 @@ export function plannedParameterResolutionNote(parameter: ReceivePlanParameter):
       return 'your pick, remembered when received';
     case 'starter_alias':
       return 'matched by starter alias';
+    case 'merged_name':
+      return 'merged into this template';
+    case 'same_quantity':
+      return "same quantity, the category's template";
     case 'remembered':
     case 'remembered_skip':
       return `mapped earlier${remembered?.chosen_by_username ? ` by ${remembered.chosen_by_username}` : ''}`;

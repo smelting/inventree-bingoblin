@@ -96,10 +96,11 @@ New top-level key `receive_plan`, null unless `outcome` is `new_part` or `add_st
 - `blocked_reason`: string or null. Set when the bag cannot be received even though identify found a part. Today that is one case: DigiKey's supplier part for this number already belongs to another InvenTree part. `receive/` answers `not_receivable` while it is set.
 - `photo_will_be_added`: true when `kind` is `new_part`, the `DOWNLOAD_PART_PHOTOS` setting is on and the supplier gave a `photo_url` on an allowed host over https. It is a promise to try, not that the download will succeed. Always false for `add_stock`: an existing part's image is never changed.
 - `parameters`: `[]` for `add_stock` (an existing part's parameters are never touched). For `new_part`, every DigiKey parameter in DigiKey's order with what it will fill:
-  - `resolution`: `name_match` (a template has DigiKey's parameter name, compared trimmed and case-insensitively; it always wins), `chosen` / `chosen_skip` (this request's `parameter_template_choices`), `starter_alias` (the supplier's parameter name is one of that supplier's aliases of a starter-categories template, for example LCSC's `Power(Watts)` for `Power (Watts)`, and an enabled template with that starter name exists; an alias scoped to supplier categories counts only when the product's supplier category is one of them; a template is never created), `remembered` / `remembered_skip` (a remembered mapping, then in `remembered_choice`), or `unmatched`. A name match, then a pick, then a starter alias, then a remembered mapping decides.
+  - `resolution`: `starter_alias` (the supplier's parameter name is one of that supplier's aliases of a starter-categories template, for example LCSC's `Package` for `Package / Case`, and an enabled template with that starter name exists; an alias scoped to supplier categories counts only when the product's supplier category is one of them; a template is never created), `merged_name` (the name of a duplicate merged in Settings › Duplicate parameters: it fills the canonical template), `name_match` (a template has the parameter's name, compared trimmed and case-insensitively), `same_quantity` (the one template of the part's category that holds the same quantity, for example a category's own "Voltage Rating" for DigiKey's "Voltage - Rated"), `chosen` / `chosen_skip` (this request's `parameter_template_choices`), `remembered` / `remembered_skip` (a remembered mapping, then in `remembered_choice`), or `unmatched`. See *One template per quantity* for the order.
+  - `in_category`: whether `template` is one of the part category's templates; null while no category is picked or remembered. `receive_plan.parameters_provisional` is then true: the card says the matches are provisional, and they are matched again once a category is picked.
   - `template`: the template it fills, `{parameter_template_id, name, units, description, checkbox, choices, model_type}` (`choices`: the allowed values, `[]` = any; `model_type`: `"part"` or null), or null.
   - `value`: the text that will be stored, when `will_fill` (for a template with units the number with at most an SI prefix, such as `1500p`; InvenTree shows it followed by the template's units, "1500p F", and so does the card); otherwise `skip_reason` says why not. Only templates that exist, are enabled and have model type Part or none are used; BinGoblin never creates a template.
-  - Values are stored only when certain (see *Parameter values*). When two DigiKey parameters land on one template, the first that has a value fills it (name matches first, then DigiKey's order) and the other gets `skip_reason` '"T" is already filled from DigiKey\'s "N".'
+  - Values are stored only when certain (see *Parameter values*). When two supplier parameters land on one template, or on two templates of one quantity, the first that has a value fills it (category templates first, then name matches, picks, aliases, same quantity and remembered mappings, then the supplier's order) and the other gets `skip_reason` '"T" is already filled from DigiKey\'s "N".' or 'same quantity as "T", already filled from …'.
   - Without the `part.change` permission every parameter has `will_fill: false` and says so; the receive itself is not refused.
   - Parameters never change which part is matched, and a pick never re-identifies anything but the plan.
 - A stock item is `{stock_item_id, quantity, location: {location_id, pathstring}, batch, part_id, web_url}`. A category is `{category_id, pathstring, structural}`. A location is `{location_id, pathstring, structural}`.
@@ -239,11 +240,12 @@ Nothing a category asks for is dropped silently. For a `new_part` whose category
 
 | `source` | Meaning |
 |---|---|
-| `supplier` | The label's supplier fills it (its row is also in `parameters`). LCSC's package (`encapStandard`) arrives as one more LCSC parameter named "Package", which fills a "Package" template by name and the starter tree's "Package / Case" by its LCSC alias. Mouser's "Case Code - in" (0402) fills "Package / Case" by its Mouser alias. |
+| `supplier` | The label's supplier fills it (its row is also in `parameters`). LCSC's package (`encapStandard`) arrives as one more LCSC parameter named "Package", which fills "Package / Case" by its LCSC alias, even where a "Package" template exists (one template per quantity). Mouser's "Case Code - in" (0402) fills "Package / Case" by its Mouser alias. |
 | `category_default` | The category's default value. A proposal: the user may overwrite it or clear it. |
 | `digikey_fallback` | For a non-DigiKey bag (LCSC or Mouser): the value DigiKey gives for the same part. A proposal, as above. |
 | `user` | The value the user typed, as stored. |
 | `left_empty` | No source, and `leave_missing_parameters_empty` is set. |
+| `same_quantity` | Another template of the part holds the same quantity (`same_quantity_as` names it), say a category that links both "Package" and "Package / Case". Nothing is written for this row and DigiKey is not asked for it. |
 | `missing` | No source yet. `receive/` refuses with `category_parameters_missing`. |
 
 ```json
@@ -272,7 +274,17 @@ It is null for `add_stock`, while no category is chosen, and when the user lacks
 
 DigiKey's values fill parameters only: no DigiKey supplier part is created. Statuses: `not_needed` (no message), `filled`, `no_values`, `no_credentials`, `quota_low`, `no_exact_match`, `failed`. Every status but `not_needed` has a one-line `message` the card shows. None of them blocks the receive.
 
-**Recording.** The receipt metadata `bingoblin.category_parameters` lists `{parameter_template_id, name, source, value}` per template (`digikey_parameter_name` for a DigiKey value), and the stock note adds "from DigiKey: Mounting Type Surface Mount, MLCC; Voltage - Rated 16". A `left_empty` template is treated as any empty category parameter: deleted again unless `KEEP_EMPTY_CATEGORY_PARAMETERS` is on (see above).
+**Recording.** The receipt metadata `bingoblin.category_parameters` lists `{parameter_template_id, name, source, value}` per template (`digikey_parameter_name` for a DigiKey value), and the stock note adds "from DigiKey: Mounting Type Surface Mount, MLCC; Operating Temperature -55°C ~ 125°C". A `left_empty` template is treated as any empty category parameter: deleted again unless `KEEP_EMPTY_CATEGORY_PARAMETERS` is on (see above).
+
+## One template per quantity
+
+A part gets each physical quantity once. Templates hold the same quantity when one's name is a starter template's name and the other's is, unambiguously, a global alias of it for any supplier ("Package" and "Package / Case"; "Voltage Rating" and "Voltage - Rated"), or when a merge (Settings › Duplicate parameters, [duplicate-parameters.md](duplicate-parameters.md)) joined them. Each supplier parameter is matched in this order:
+
+1. With a category (picked or remembered), its templates and its parents' come first: the alias or merge target, then a template with the parameter's exact name, then the one category template of the same quantity, then a remembered mapping to a category template.
+2. A template outside the category only when nothing in it matched: the alias or merge target, the exact name, a remembered mapping.
+3. Before a category is known the same order runs without step 1, and the plan is marked `parameters_provisional`.
+
+An alias of a category template never fills another template by its exact name: LCSC's "Package" fills the MLCC category's "Package / Case", not a "Package" template elsewhere. No template is filled twice and no quantity twice; the supplier's value wins over the DigiKey fallback, which is asked only for quantities nothing else holds. The DigiKey fallback and Part check use the same rules.
 
 ## LCSC bags
 

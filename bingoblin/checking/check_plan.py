@@ -18,6 +18,7 @@ from ..receiving.remembered_parameter_mappings import RememberedParameterMapping
 from ..suppliers.digikey_api.conflict_resolution import AppliedConflictResolution
 from .check_identification import CheckedPartIdentification, CheckMode, checked_part_identification
 from ..receiving.digikey_parameter_fallback import digikey_fallback_asker
+from ..receiving.part_parameters import parameter_quantities_for
 from .part_check import PartCheckPlan, part_check_plan_for, part_check_plan_json, with_category_parameters_of_part
 from .stock_check import StockCheckPlan, stock_check_plan_for, stock_check_plan_json
 
@@ -94,6 +95,7 @@ def check_plan_for(
                 else None,
             ),
             accepted_proposal_template_ids=accepted_category_proposal_ids,
+            quantities=parameter_quantities_for(plugin.SLUG),
         )
     return CheckPlan(
         mode=mode,

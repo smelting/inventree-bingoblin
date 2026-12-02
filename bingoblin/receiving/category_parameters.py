@@ -11,6 +11,9 @@ Every template gets exactly one source (CategoryParameterSource), first rule tha
   InvenTree does not copy either), else the value every DigiKey listing of the exact part agrees on
   (receiving/digikey_parameter_fallback.py). Both are proposals the user may overwrite or clear (typed ''); in a part
   check a proposal is written only while ticked (accepted_proposal_template_ids).
+- same_quantity: another template of the same quantity (parameter_template_matching.py) has the value: the supplier
+  fills it, the part already has it (part check), or the category default or DigiKey's value fills it. Nothing is
+  written for this one: a part holds a quantity once. DigiKey is never asked for such a template.
 - left_empty: none of the above, and the user ticked "leave the rest empty" (leave_missing_empty).
 - missing: none of the above. Receive and part check Apply are refused while any row is missing.
 A typed value that is not valid for its template keeps the row missing and carries error: the server's rules are the
@@ -49,6 +52,7 @@ from .part_parameters import (
     save_part_parameter,
     stored_text_that_round_trips,
 )
+from .parameter_template_matching import ParameterQuantities
 from .remembered_categories import category_json
 from .remembered_parameter_mappings import parameter_template_json, part_parameter_templates
 
@@ -66,6 +70,7 @@ class CategoryParameterSource(StrEnum):
     DIGIKEY_FALLBACK = 'digikey_fallback'
     USER = 'user'
     LEFT_EMPTY = 'left_empty'
+    SAME_QUANTITY = 'same_quantity'
     MISSING = 'missing'
 
 
@@ -83,7 +88,8 @@ class CategoryParameterRow:
     """value is what is (or would be) stored for supplier and the WRITTEN_SOURCES, else None. proposed_value and
     proposed_source are the category default or DigiKey value offered for the template, even when the user typed
     over it; supplier_parameter_name names the supplier's (or DigiKey's) parameter a value came from. typed_value is
-    the user's text as sent; error says why it was refused."""
+    the user's text as sent; error says why it was refused; same_quantity_as names the template that holds this row's
+    quantity instead (source same_quantity)."""
 
     template: ParameterTemplate
     source: CategoryParameterSource
@@ -93,6 +99,7 @@ class CategoryParameterRow:
     supplier_parameter_name: str | None = None
     typed_value: str | None = None
     error: str | None = None
+    same_quantity_as: str | None = None
 
     @property
     def will_write(self) -> bool:
@@ -138,6 +145,11 @@ def category_templates_of(category: PartCategory) -> tuple[CategoryTemplate, ...
         if link.template_id in usable_template_ids and link.template_id not in nearest_by_template_id:
             nearest_by_template_id[link.template_id] = CategoryTemplate(link.template, (link.default_value or '').strip())
     return tuple(sorted(nearest_by_template_id.values(), key=lambda each: (each.template.name.casefold(), each.template.pk)))
+
+
+def category_template_ids_of(category: PartCategory | None) -> frozenset[int] | None:
+    """The ids of category_templates_of(category); None without a category (part parameters match provisionally)."""
+    return frozenset(each.template.pk for each in category_templates_of(category)) if category is not None else None
 
 
 def _refused(reason: str) -> StoredValueDecision:
@@ -258,15 +270,32 @@ def category_parameter_plan_for(
     leave_missing_empty: bool,
     digikey_fallback_for: Callable[[tuple[ParameterTemplate, ...]], DigiKeyFallbackResult],
     accepted_proposal_template_ids: set[int] | None = None,
+    quantities: ParameterQuantities | None = None,
 ) -> CategoryParameterPlan:
     """supplier_filled: the templates the supplier fills, with the value; already_set_template_ids: templates the part
     already has a value for (part check), which get no row; typed_values: the user's text by template id ('' = the
     user cleared the proposal); digikey_fallback_for is asked once, with the templates nothing else fills;
-    accepted_proposal_template_ids None accepts every proposal (receive), else only those (part check ticks)."""
+    accepted_proposal_template_ids None accepts every proposal (receive), else only those (part check ticks);
+    quantities says which templates hold the same quantity (starter names only when None)."""
+    quantities = quantities or ParameterQuantities(part_parameter_templates().in_bulk(), {})
+    filled_quantity_names: dict[str, str] = {}
+    for template_id in [*supplier_filled, *sorted(already_set_template_ids)]:
+        template = quantities.offered_templates.get(template_id)
+        if template is not None:
+            filled_quantity_names.setdefault(quantities.key_of(template), template.name)
     category_templates = tuple(
         each for each in category_templates_of(category) if each.template.pk not in already_set_template_ids
     )
-    without_supplier = tuple(each for each in category_templates if each.template.pk not in supplier_filled)
+    same_quantity_as = {
+        each.template.pk: filled_quantity_names[quantities.key_of(each.template)]
+        for each in category_templates
+        if each.template.pk not in supplier_filled and quantities.key_of(each.template) in filled_quantity_names
+    }
+    without_supplier = tuple(
+        each
+        for each in category_templates
+        if each.template.pk not in supplier_filled and each.template.pk not in same_quantity_as
+    )
     wanted_from_digikey = tuple(
         each.template
         for each in without_supplier
@@ -286,10 +315,45 @@ def category_parameter_plan_for(
                 )
             )
             continue
+        if category_template.template.pk in same_quantity_as:
+            rows.append(
+                CategoryParameterRow(
+                    category_template.template,
+                    CategoryParameterSource.SAME_QUANTITY,
+                    same_quantity_as=same_quantity_as[category_template.template.pk],
+                )
+            )
+            continue
         rows.append(
             _row_for(category_template, fallback, typed_values, accepted_proposal_template_ids, leave_missing_empty)
         )
-    return CategoryParameterPlan(category, tuple(rows), fallback, leave_missing_empty)
+    return CategoryParameterPlan(
+        category, _rows_with_filled_quantities_marked(rows, typed_values, quantities), fallback, leave_missing_empty
+    )
+
+
+def _rows_with_filled_quantities_marked(
+    rows: list[CategoryParameterRow], typed_values: dict[int, str], quantities: ParameterQuantities
+) -> tuple[CategoryParameterRow, ...]:
+    """A missing or left-empty row the user typed nothing into becomes same_quantity when another row of its
+    quantity has a value."""
+    filled_names_by_key: dict[str, str] = {}
+    for row in rows:
+        if row.value is not None:
+            filled_names_by_key.setdefault(quantities.key_of(row.template), row.template.name)
+    return tuple(
+        replace(
+            row,
+            source=CategoryParameterSource.SAME_QUANTITY,
+            same_quantity_as=filled_names_by_key[quantities.key_of(row.template)],
+        )
+        if row.source in (CategoryParameterSource.MISSING, CategoryParameterSource.LEFT_EMPTY)
+        and not (typed_values.get(row.template.pk) or '').strip()
+        and not row.error
+        and quantities.key_of(row.template) in filled_names_by_key
+        else row
+        for row in rows
+    )
 
 
 def category_parameter_row_json(row: CategoryParameterRow) -> dict:
@@ -302,6 +366,7 @@ def category_parameter_row_json(row: CategoryParameterRow) -> dict:
         'supplier_parameter_name': row.supplier_parameter_name,
         'typed_value': row.typed_value,
         'error': row.error,
+        'same_quantity_as': row.same_quantity_as,
     }
 
 
@@ -329,6 +394,7 @@ def recorded_category_parameters_json(plan: CategoryParameterPlan | None) -> lis
             'source': each.source.value,
             'value': each.value,
             **({'digikey_parameter_name': each.supplier_parameter_name} if each.source is CategoryParameterSource.DIGIKEY_FALLBACK else {}),
+            **({'same_quantity_as': each.same_quantity_as} if each.same_quantity_as else {}),
         }
         for each in plan.rows
     ]
