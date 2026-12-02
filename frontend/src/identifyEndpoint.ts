@@ -6,6 +6,7 @@
  * check mode adds check_mode to the request and the check_plan to the answer (checkEndpoint.ts).
  */
 import type { CheckMode, CheckPlan } from './checkEndpoint.ts';
+import type { SupplierPrices } from './pricing.ts';
 import type { DigiKeyCategory, ReceivePlan } from './receiveEndpoint.ts';
 import type { ScanRequestBody, ScannedLabel } from './scanEndpoint.ts';
 import { supplierQueryOf } from './supplierWording.ts';
@@ -95,6 +96,8 @@ export type DigiKeySection = {
   candidate_list_may_be_incomplete: boolean;
   /** True when the identity is usable only because the user resolved every label-versus-DigiKey conflict. */
   resolved_by_user?: boolean;
+  /** The matched SKU's quantity price breaks in the supplier's currency, or null when it stated none. */
+  supplier_prices?: SupplierPrices | null;
 };
 
 export type InvenTreeCompany = {

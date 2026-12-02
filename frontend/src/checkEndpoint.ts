@@ -5,6 +5,7 @@
  * outcome; a check carries the card's check_id, kept across retries of one submission, so a retry after a lost answer
  * is answered with what the first attempt wrote.
  */
+import type { StoredSupplierPrices } from './pricing.ts';
 import type {
   IdentifyRequestBody,
   IdentifyResponse,
@@ -155,6 +156,8 @@ export type CheckResponse = {
   /** checked: the source of each category template; refused: the rows that stop Apply. */
   category_parameters?: RecordedCategoryParameter[] | null;
   category_parameter_errors?: CategoryParameterError[];
+  /** checked or counted: what happened to the price breaks of the bag's existing supplier part. */
+  supplier_prices?: StoredSupplierPrices[];
 };
 
 export function checkEndpointOfMode(mode: CheckMode): string {

@@ -41,6 +41,7 @@ import {
   presentationOfOutcomeInMode,
 } from './identifyOutcomePresentation.ts';
 import { SupplierNameContext, messageNamingItsSupplier, supplierNameOfLabel, useSupplierName } from './supplierWording.ts';
+import { type SupplierPrices, hiddenBreakCount, priceTableRows } from './pricing.ts';
 
 export const MANUFACTURER_OPTIONS_SHOWN_BEFORE_FILTERING = 8;
 export const MANUFACTURER_OPTIONS_SHOWN_WHEN_FILTERED = 20;
@@ -100,6 +101,45 @@ function digikeyPartNumbersText(product: DigiKeyProduct): string {
       each.package_type_name ? `${each.digikey_product_number} (${each.package_type_name})` : each.digikey_product_number,
     )
     .join(', ');
+}
+
+/** The matched SKU's price breaks, quantity to unit price, as the supplier stated them (pricing.ts). */
+function SupplierPriceTable({ prices, supplierName }: { prices: SupplierPrices | null | undefined; supplierName: string }) {
+  const rows = priceTableRows(prices);
+  if (!prices || rows.length === 0) return null;
+  const hidden = hiddenBreakCount(prices);
+  return (
+    <Stack gap={2} data-price-table={prices.currency}>
+      <Text size='sm' c='dimmed'>
+        {supplierName} price per unit ({prices.currency})
+      </Text>
+      <Table withTableBorder withColumnBorders={false} verticalSpacing={1} horizontalSpacing='xs' w='auto' fz='sm'>
+        <Table.Thead>
+          <Table.Tr>
+            {rows.map((row) => (
+              <Table.Th key={row.quantity} ta='right' data-price-break-quantity={row.quantity}>
+                {row.quantity}
+              </Table.Th>
+            ))}
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          <Table.Tr>
+            {rows.map((row) => (
+              <Table.Td key={row.quantity} ta='right' data-price-break-unit-price={row.unitPrice}>
+                {row.unitPrice}
+              </Table.Td>
+            ))}
+          </Table.Tr>
+        </Table.Tbody>
+      </Table>
+      {hidden > 0 && (
+        <Text size='xs' c='dimmed'>
+          and {hidden} larger break{hidden === 1 ? '' : 's'}, saved with the others
+        </Text>
+      )}
+    </Stack>
+  );
 }
 
 function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
@@ -179,6 +219,7 @@ function DigiKeyIdentityPanel({ response }: { response: IdentifyResponse }) {
           </Table.Tbody>
         </Table>
       )}
+      {product && <SupplierPriceTable prices={digikey.supplier_prices} supplierName={supplierName} />}
       {product?.photo_url && (
         <Image
           src={product.photo_url}

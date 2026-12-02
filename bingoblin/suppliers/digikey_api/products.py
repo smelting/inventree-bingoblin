@@ -1,4 +1,5 @@
-"""DigiKey v4 Product JSON reduced to the identity fields; values are kept exactly as DigiKey sends them.
+"""DigiKey v4 Product JSON reduced to the identity fields and each variation's StandardPricing; values are kept exactly as
+DigiKey sends them.
 
 These dataclasses are also the plugin's model of any supplier's product: the LCSC lookup
 (suppliers/lcsc_api/products.py) fills them from LCSC's JSON, with its own ids and its part number as the one
@@ -8,6 +9,7 @@ variation, and says so in DigiKeyProduct.supplier.
 from dataclasses import dataclass
 
 from ...scanner.scanned_label import Supplier
+from ..price_breaks import SupplierPrices, digikey_standard_pricing
 from .errors import DigiKeyMalformedResponseError
 
 
@@ -19,11 +21,13 @@ class DigiKeyManufacturer:
 
 @dataclass(frozen=True)
 class DigiKeyProductVariation:
-    """One orderable packaging of a product (cut tape, tape and reel, Digi-Reel...), each with its own SKU."""
+    """One orderable packaging of a product (cut tape, tape and reel, Digi-Reel...), each with its own SKU and its own
+    quantity price breaks (None when the answer gave none that could be read, see suppliers/price_breaks.py)."""
 
     digikey_product_number: str
     package_type_id: int | None
     package_type_name: str | None
+    prices: SupplierPrices | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,12 @@ class DigiKeyProduct:
     def digikey_product_numbers(self) -> tuple[str, ...]:
         return tuple(each.digikey_product_number for each in self.variations)
 
+    def prices_of_sku(self, sku: str | None) -> SupplierPrices | None:
+        """The price breaks of the variation whose SKU is exactly sku (both trimmed); None for any other SKU."""
+        wanted = (sku or '').strip()
+        variation = next((each for each in self.variations if each.digikey_product_number.strip() == wanted), None)
+        return variation.prices if variation is not None and wanted else None
+
 
 def _malformed(reason: str) -> DigiKeyMalformedResponseError:
     return DigiKeyMalformedResponseError(f'DigiKey product data is malformed: {reason}.')
@@ -119,7 +129,7 @@ def _optional_list(container: dict, key: str) -> list:
     return value
 
 
-def _variation_from_json(variation_json: object) -> DigiKeyProductVariation:
+def _variation_from_json(variation_json: object, price_currency: str | None) -> DigiKeyProductVariation:
     if not isinstance(variation_json, dict):
         raise _malformed('a ProductVariations entry is not an object')
     digikey_product_number = _optional_string(variation_json, 'DigiKeyProductNumber')
@@ -130,6 +140,7 @@ def _variation_from_json(variation_json: object) -> DigiKeyProductVariation:
         digikey_product_number=digikey_product_number,
         package_type_id=_optional_integer(package_type, 'Id'),
         package_type_name=_optional_string(package_type, 'Name'),
+        prices=digikey_standard_pricing(variation_json.get('StandardPricing'), price_currency),
     )
 
 
@@ -154,8 +165,15 @@ def category_path_from_json(category_json: object) -> tuple[DigiKeyCategory, ...
     return tuple(path)
 
 
-def digikey_product_from_json(product_json: object) -> DigiKeyProduct:
-    """Raises DigiKeyMalformedResponseError when Manufacturer Id/Name or ManufacturerProductNumber is missing."""
+def search_locale_currency(response_json: object) -> str | None:
+    """The currency DigiKey priced an answer in: its SearchLocaleUsed.Currency, None when it does not say."""
+    locale = response_json.get('SearchLocaleUsed') if isinstance(response_json, dict) else None
+    return locale.get('Currency') if isinstance(locale, dict) and isinstance(locale.get('Currency'), str) else None
+
+
+def digikey_product_from_json(product_json: object, price_currency: str | None = None) -> DigiKeyProduct:
+    """Raises DigiKeyMalformedResponseError when Manufacturer Id/Name or ManufacturerProductNumber is missing.
+    price_currency is the answer's SearchLocaleUsed.Currency; without it no variation gets prices."""
     if not isinstance(product_json, dict):
         raise _malformed('Product is not an object')
     manufacturer_json = _optional_object(product_json, 'Manufacturer')
@@ -180,7 +198,9 @@ def digikey_product_from_json(product_json: object) -> DigiKeyProduct:
         is_discontinued=product_json.get('Discontinued') is True,
         is_end_of_life=product_json.get('EndOfLife') is True,
         date_last_buy_chance=_optional_string(product_json, 'DateLastBuyChance'),
-        variations=tuple(_variation_from_json(each) for each in _optional_list(product_json, 'ProductVariations')),
+        variations=tuple(
+            _variation_from_json(each, price_currency) for each in _optional_list(product_json, 'ProductVariations')
+        ),
         other_names=tuple(each for each in _optional_list(product_json, 'OtherNames') if isinstance(each, str)),
         parameters=tuple(
             DigiKeyProductParameter(
@@ -212,10 +232,13 @@ class KeywordSearchResult:
 def keyword_search_result_from_json(response_json: object) -> KeywordSearchResult:
     if not isinstance(response_json, dict):
         raise _malformed('keyword search response is not an object')
+    currency = search_locale_currency(response_json)
     return KeywordSearchResult(
-        products=tuple(digikey_product_from_json(each) for each in _optional_list(response_json, 'Products')),
+        products=tuple(
+            digikey_product_from_json(each, currency) for each in _optional_list(response_json, 'Products')
+        ),
         exact_matches=tuple(
-            digikey_product_from_json(each) for each in _optional_list(response_json, 'ExactMatches')
+            digikey_product_from_json(each, currency) for each in _optional_list(response_json, 'ExactMatches')
         ),
         products_count=_optional_integer(response_json, 'ProductsCount'),
     )

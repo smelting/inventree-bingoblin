@@ -43,7 +43,29 @@
           ],
           "ProductDetailUrl": "https://www.mouser.com/ProductDetail/TDK/NTCG103JF103JTDS",
           "ROHSStatus": "RoHS Compliant",
-          "IsDiscontinued": "false"
+          "IsDiscontinued": "false",
+          "PriceBreaks": [
+            {
+              "Quantity": 1,
+              "Price": "$0.21",
+              "Currency": "USD"
+            },
+            {
+              "Quantity": 10,
+              "Price": "$0.152",
+              "Currency": "USD"
+            },
+            {
+              "Quantity": 100,
+              "Price": "$0.083",
+              "Currency": "USD"
+            },
+            {
+              "Quantity": 1000,
+              "Price": "$0.051",
+              "Currency": "USD"
+            }
+          ]
         }
       ]
     }

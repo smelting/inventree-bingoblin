@@ -44,6 +44,7 @@ import {
   plannedParameterResolutionNote,
 } from './partParameterPresentation.ts';
 import type { ParameterTemplate } from './receiveEndpoint.ts';
+import { storedPricesLines } from './pricing.ts';
 import { missingPermissionText } from './receiveOutcomePresentation.ts';
 import { PICKER_OPTIONS_SHOWN_AT_ONCE } from './ReceivePlanPanel';
 import { inSupplierWording, useSupplierName } from './supplierWording.ts';
@@ -665,6 +666,11 @@ export function CheckedDetails({ response }: { response: CheckResponse }) {
         {(response.notices ?? []).map((notice) => (
           <Text key={notice} size='sm' c='orange' data-check-notice='true'>
             {notice}
+          </Text>
+        ))}
+        {storedPricesLines(response.supplier_prices).map((line) => (
+          <Text key={`prices:${line}`} size='sm' c='dimmed' data-check-prices='true'>
+            {line}
           </Text>
         ))}
         {response.part?.web_url && (

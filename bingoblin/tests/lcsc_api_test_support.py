@@ -38,3 +38,18 @@ def lcsc_response_with_result_changes(lcsc_part_number: str, **changes) -> HttpR
         else:
             body['result'][key] = value
     return json_response(200, body)
+
+
+SYNTHETIC_LCSC_PRICE_LIST = [
+    {'ladder': 1, 'usdPrice': 0.0076, 'productPrice': 0.0076, 'currencySymbol': '$', 'currencyPrice': 0.0076},
+    {'ladder': 100, 'usdPrice': 0.0034, 'productPrice': 0.0034, 'currencySymbol': '$', 'currencyPrice': 0.0034},
+    {'ladder': 5000, 'usdPrice': 0.0017, 'productPrice': 0.0017, 'currencySymbol': '$', 'currencyPrice': 0.0017},
+]
+"""Synthetic: the recordings were trimmed of prices, so this productPriceList is hand-written in the shape of LCSC's
+product JSON (ladder, usdPrice, productPrice, currencySymbol, currencyPrice); the values are illustrative."""
+
+
+def lcsc_response_with_prices(lcsc_part_number: str, price_list: list | None = None) -> HttpResponse:
+    return lcsc_response_with_result_changes(
+        lcsc_part_number, productPriceList=SYNTHETIC_LCSC_PRICE_LIST if price_list is None else price_list
+    )

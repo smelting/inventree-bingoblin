@@ -57,6 +57,7 @@ import {
   receivedParametersLine,
 } from './partParameterPresentation.ts';
 import { planPhotoLine, receivedDetailLines } from './partPhotoPresentation.ts';
+import { storedPricesLines } from './pricing.ts';
 import { missingPermissionText, receiveOutcomePresentation } from './receiveOutcomePresentation.ts';
 import type { ReceiveForm, ScanReceive } from './receiveQueue.ts';
 
@@ -934,6 +935,11 @@ export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
             </Text>
           ),
         )}
+        {storedPricesLines(response.supplier_prices).map((line) => (
+          <Text key={`prices:${line}`} size='sm' c='dimmed' data-received-prices='true'>
+            {line}
+          </Text>
+        ))}
         {otherCreatedSupplierParts.map((record) => (
           <Text key={`supplier_part:${record.supplier_part_id}`} size='sm' data-created-record='mpn_supplier_part'>
             Created {record.supplier.name} supplier part: <NewTabLink url={record.web_url}>{record.sku}</NewTabLink>

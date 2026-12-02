@@ -20,6 +20,8 @@ The answer of GET https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=<C-nu
   remembered like any other. A product whose paramVOList already names a "Package" keeps only that one.
   minPacketNumber, minPacketUnit and productArrange describe how LCSC packs the part, not the part, so they are no
   parameters.
+- productPriceList ({ladder, usdPrice, ...}): the quantity price breaks in US dollars, read by
+  suppliers/price_breaks.py; a list it cannot read wholly gives none, and never makes the answer malformed.
 
 A field the identity check depends on (productCode, productModel, brandId, brandNameEn) that is missing or of another
 type, or any field of an unexpected type, makes the whole answer malformed: nothing is read from a partial answer.
@@ -35,6 +37,7 @@ from ..digikey_api.products import (
     DigiKeyProductParameter,
     DigiKeyProductVariation,
 )
+from ..price_breaks import lcsc_price_list
 from .errors import LcscMalformedResponseError, LcscProductNotFoundError
 
 LCSC_PRODUCT_PAGE_URL_TEMPLATE = 'https://www.lcsc.com/product-detail/{lcsc_part_number}.html'
@@ -161,7 +164,14 @@ def lcsc_product_from_result(result: dict) -> DigiKeyProduct:
         is_discontinued=False,
         is_end_of_life=False,
         date_last_buy_chance=None,
-        variations=(DigiKeyProductVariation(lcsc_part_number, None, _optional_text(result, 'productArrange')),),
+        variations=(
+            DigiKeyProductVariation(
+                lcsc_part_number,
+                None,
+                _optional_text(result, 'productArrange'),
+                lcsc_price_list(result.get('productPriceList')),
+            ),
+        ),
         other_names=(),
         parameters=_parameters(result),
         category_path=_category_path(result),

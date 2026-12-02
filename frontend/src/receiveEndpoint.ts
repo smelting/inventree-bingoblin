@@ -10,6 +10,7 @@
  * InvenTree parameters its DigiKey parameters fill; the template picker lists the templates a part parameter may use,
  * and remembered parameter mappings are listed and deleted the same way.
  */
+import type { StoredSupplierPrices } from './pricing.ts';
 import type {
   IdentifyRequestBody,
   IdentifyResponse,
@@ -293,6 +294,8 @@ export type ReceiveResponse = {
   category_parameters?: RecordedCategoryParameter[];
   /** category_parameters_missing / category_parameter_values_invalid: one row per template that stops the receive. */
   category_parameter_errors?: CategoryParameterError[];
+  /** received: what happened to the price breaks of each supplier part the receive found or created. */
+  supplier_prices?: StoredSupplierPrices[];
 };
 
 export type PartCategoriesResponse = { categories: PartCategoryListing[] };

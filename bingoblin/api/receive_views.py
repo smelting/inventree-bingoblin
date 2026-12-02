@@ -256,6 +256,7 @@ def received_response(records: ReceivedRecords, identify_json: dict | None, noti
             'parameters_left_out_empty': records.parameters_left_out_empty,
             'identity_conflict_resolutions': records.identity_conflict_resolutions,
             'category_parameters': records.category_parameters,
+            'supplier_prices': records.supplier_prices,
         }
     )
 
