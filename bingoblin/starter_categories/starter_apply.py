@@ -100,11 +100,15 @@ def _error_text(error: Exception) -> str:
     return '; '.join(str(each) for each in messages) if messages else (str(error) or type(error).__name__)
 
 
-def _created_in_savepoint(record):
-    """record after full_clean and save, or the reason InvenTree refused it (only that savepoint is rolled back)."""
+def _created_in_savepoint(record, already_verified_foreign_keys=()):
+    """record after full_clean and save, or the reason InvenTree refused it (only that savepoint is rolled back).
+
+    already_verified_foreign_keys names relations this apply itself just read from or created in the database, whose
+    existence full_clean need not look up again (one query each; the database's foreign key constraint still holds).
+    Every other check, InvenTree's clean() and plugin validation included, runs as always."""
     try:
         with transaction.atomic():
-            record.full_clean()
+            record.full_clean(exclude=list(already_verified_foreign_keys))
             record.save()
         return record
     except (ValidationError, IntegrityError) as error:
@@ -186,7 +190,10 @@ def apply_starter_selection(
                     )
                 )
                 continue
-            created = _created_in_savepoint(PartCategoryParameterTemplate(category=leaf_category, template=template))
+            created = _created_in_savepoint(
+                PartCategoryParameterTemplate(category=leaf_category, template=template),
+                already_verified_foreign_keys=('category', 'template'),
+            )
             if isinstance(created, str):
                 result.skipped.append(SkippedStarterItem('category_parameter', link_name, created))
             else:
@@ -217,7 +224,8 @@ def _available_templates(plan: StarterPlan, selected_leaves, result: StarterAppl
                 choices=','.join(starter.choices),
                 model_type=part_content_type,
                 enabled=True,
-            )
+            ),
+            already_verified_foreign_keys=('model_type',),
         )
         if isinstance(created, str):
             result.skipped.append(SkippedStarterItem('parameter_template', starter.name, created))
@@ -264,7 +272,8 @@ def _existing_or_created_category(
         result.skipped.append(SkippedStarterItem('category', starter.path, category_plan.conflict_reason))
         return None
     created = _created_in_savepoint(
-        PartCategory(name=starter.name, description=starter.description, parent=parent, structural=starter.is_family)
+        PartCategory(name=starter.name, description=starter.description, parent=parent, structural=starter.is_family),
+        already_verified_foreign_keys=('parent',),
     )
     if isinstance(created, str):
         result.skipped.append(SkippedStarterItem('category', starter.path, created))

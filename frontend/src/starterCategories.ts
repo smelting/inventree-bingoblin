@@ -326,6 +326,52 @@ export function starterApplyRequestBody(
   };
 }
 
+export const STARTER_APPLY_MAXIMUM_ATTEMPTS = 4;
+export const STARTER_APPLY_RETRY_DELAY_MILLISECONDS = 3000;
+export const STARTER_APPLY_OUTCOME_UNKNOWN_MESSAGE =
+  'InvenTree may still be creating them; reload this tab to see what exists.';
+const GATEWAY_TIMEOUT_STATUSES = new Set([502, 503, 504]);
+
+/**
+ * True when a failed apply request tells nothing about what the server did: the client timed out or lost the
+ * connection (no response at all), or a proxy in front of InvenTree gave up (502, 503, 504). The server may still
+ * be creating, or have created, everything; any other answer, such as a 400 or 500, is a real refusal.
+ */
+export function applyOutcomeIsUnknown(error: any): boolean {
+  const status = error?.response?.status;
+  if (status === undefined || status === null) return true;
+  return GATEWAY_TIMEOUT_STATUSES.has(status);
+}
+
+export type StarterApplyAttemptsResult =
+  | { kind: 'answered'; data: StarterApplyResponse }
+  | { kind: 'refused'; error: any }
+  | { kind: 'outcome_unknown'; message: string };
+
+/**
+ * Sends the apply request, and while the outcome is unknown sends the very same body again (same apply_id), up to
+ * maximumAttempts in all: the server answers a recorded apply with its first result and creates nothing twice, and a
+ * retry that arrives while the first request still runs waits for its lock. A real refusal is returned as it is.
+ */
+export async function applyWithRetries(
+  send: (body: StarterApplyRequestBody) => Promise<{ data: StarterApplyResponse }>,
+  body: StarterApplyRequestBody,
+  wait: (milliseconds: number) => Promise<void>,
+  maximumAttempts: number = STARTER_APPLY_MAXIMUM_ATTEMPTS,
+  delayMilliseconds: number = STARTER_APPLY_RETRY_DELAY_MILLISECONDS,
+): Promise<StarterApplyAttemptsResult> {
+  for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
+    try {
+      const response = await send(body);
+      return { kind: 'answered', data: response.data };
+    } catch (error: any) {
+      if (!applyOutcomeIsUnknown(error)) return { kind: 'refused', error };
+      if (attempt < maximumAttempts) await wait(delayMilliseconds);
+    }
+  }
+  return { kind: 'outcome_unknown', message: STARTER_APPLY_OUTCOME_UNKNOWN_MESSAGE };
+}
+
 export function parentPickerOptions(categories: readonly PartCategoryListing[] | null): { value: string; label: string }[] {
   const sorted = [...(categories ?? [])].sort((first, second) => first.pathstring.localeCompare(second.pathstring));
   return [

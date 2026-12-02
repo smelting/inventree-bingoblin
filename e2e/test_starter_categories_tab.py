@@ -3,6 +3,8 @@ through InvenTree's own REST API (categories, parameter templates and the links 
 everything existing. The tree goes under a parent category of the test's own, and every template the Create made is
 deleted afterwards, so other tests never meet them."""
 
+import json
+import re
 import uuid
 
 import pytest
@@ -96,3 +98,39 @@ def test_create_selected_builds_the_recommended_tree_under_the_picked_parent(
         arg='Capacitors/MLCC',
     )
     assert mlcc_badges.first.get_attribute('data-starter-status') == 'exists'
+
+
+def test_a_lost_answer_is_retried_with_the_same_apply_id_and_shows_the_replayed_result(
+    receive_page, inventree_test_data, starter_parent_category
+):
+    page = receive_page.page
+    sent_apply_ids = []
+    answers_to_lose = [1]
+
+    def lose_the_first_answer(route):
+        sent_apply_ids.append(json.loads(route.request.post_data)['apply_id'])
+        response = route.fetch()
+        if answers_to_lose:
+            answers_to_lose.pop()
+            route.abort('connectionreset')
+            return
+        route.fulfill(response=response)
+
+    page.route(re.compile(r'/starter-categories/apply/'), lose_the_first_answer)
+    receive_page.open_tab('Starter categories', tab_focuses_an_input=False)
+    page.locator('[data-starter-family="Resistors"]').wait_for()
+    pick_parent(page, starter_parent_category['name'])
+    page.get_by_role('button', name='None', exact=True).click()
+    page.locator('[data-starter-leaf-checkbox="Resistors/SMD"]').check()
+    page.locator('[data-starter-create]').click()
+    page.locator('[data-starter-confirm-create]').click()
+    page.locator('[data-starter-result="applied"]').wait_for(timeout=CREATE_TIMEOUT_MS)
+
+    assert len(sent_apply_ids) == 2
+    assert sent_apply_ids[0] == sent_apply_ids[1]
+    created_categories = inventree_test_data.request(
+        'GET', CATEGORIES_PATH, params={'parent': starter_parent_category['pk'], 'cascade': True}
+    )
+    prefix = f'{starter_parent_category["name"]}/'
+    assert {each['pathstring'] for each in created_categories} == {prefix + 'Resistors', prefix + 'Resistors/SMD'}
+    assert 'nothing was created again' in page.locator('[data-starter-result="applied"]').inner_text()

@@ -27,7 +27,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PART_CATEGORIES_ENDPOINT, type PartCategoryListing } from './receiveEndpoint.ts';
 import { newReceiveId } from './receiveId.ts';
 import { PICKER_OPTIONS_SHOWN_AT_ONCE } from './ReceivePlanPanel.tsx';
-import { errorMessageFromFailedRequest } from './scanEndpoint.ts';
+import { LONG_RUNNING_REQUEST_TIMEOUT_MILLISECONDS, errorMessageFromFailedRequest } from './scanEndpoint.ts';
 import {
   STARTER_CATEGORIES_APPLY_ENDPOINT,
   type StarterApplyResponse,
@@ -39,6 +39,7 @@ import {
   type StarterStructuralChange,
   TOP_LEVEL_PICKER_VALUE,
   confirmQuestion,
+  applyWithRetries,
   everyLeafPath,
   familySelection,
   familyStatus,
@@ -419,7 +420,7 @@ export function StarterCategoriesTab({ context, isActive }: { context: InvenTree
   const parentCategoryId = parentCategoryIdFromPicker(parentPickerValue);
 
   const reloadPlan = useCallback(() => {
-    context.api
+    return context.api
       .get(starterPlanEndpoint(parentCategoryId))
       .then((response: any) => {
         const loaded: StarterPlanResponse = response.data;
@@ -460,19 +461,30 @@ export function StarterCategoriesTab({ context, isActive }: { context: InvenTree
   const create = () => {
     if (!plan || confirmingApplyId === null) return;
     setApplying(true);
-    context.api
-      .post(
-        STARTER_CATEGORIES_APPLY_ENDPOINT,
-        starterApplyRequestBody(confirmingApplyId, parentCategoryId, currentSelection, plan, tickedStructuralIds),
-      )
-      .then((response: any) => {
-        setResult(response.data);
-        setConfirmingApplyId(null);
-        setTickedStructuralIds(new Set());
-        reloadPlan();
+    setErrorMessage(null);
+    let messageToKeep: string | null = null;
+    applyWithRetries(
+      (body) => context.api.post(STARTER_CATEGORIES_APPLY_ENDPOINT, body, { timeout: LONG_RUNNING_REQUEST_TIMEOUT_MILLISECONDS }),
+      starterApplyRequestBody(confirmingApplyId, parentCategoryId, currentSelection, plan, tickedStructuralIds),
+      (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+    )
+      .then((attempts) => {
+        if (attempts.kind === 'answered') {
+          setResult(attempts.data);
+          setConfirmingApplyId(null);
+          setTickedStructuralIds(new Set());
+        } else if (attempts.kind === 'refused') {
+          messageToKeep = errorMessageFromFailedRequest(attempts.error);
+        } else {
+          messageToKeep = attempts.message;
+        }
       })
-      .catch((error: any) => setErrorMessage(errorMessageFromFailedRequest(error)))
-      .finally(() => setApplying(false));
+      .finally(() => {
+        setApplying(false);
+        reloadPlan().then(() => {
+          if (messageToKeep) setErrorMessage(messageToKeep);
+        });
+      });
   };
 
   const toggleExpanded = (leafPath: string) => setExpandedLeafPaths((previous) => withLeafToggled(previous, leafPath));

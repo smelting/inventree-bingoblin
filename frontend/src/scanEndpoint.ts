@@ -30,6 +30,9 @@ export function manualEntryHintFromFailedRequest(error: any): ManualEntryHint | 
   return { suggestedSupplier: typeof suggested === 'string' && suggested ? suggested : null };
 }
 
+/** InvenTree's axios gives a request 5000 ms by default; requests whose work grows with the data ask for far longer. */
+export const LONG_RUNNING_REQUEST_TIMEOUT_MILLISECONDS = 180_000;
+
 export function errorMessageFromFailedRequest(error: any): string {
   const responseData = error?.response?.data;
   if (responseData?.error) return responseData.error;
