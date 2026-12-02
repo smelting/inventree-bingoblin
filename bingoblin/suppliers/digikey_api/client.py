@@ -34,6 +34,7 @@ from .products import (
     KeywordSearchResult,
     digikey_product_from_json,
     keyword_search_result_from_json,
+    search_locale_currency,
 )
 from .rate_limit import RateLimitStatus
 from .transport import HttpResponse, HttpTransport
@@ -273,7 +274,9 @@ class DigiKeyApiClient:
             raise DigiKeyMalformedResponseError(
                 'DigiKey product details response has no Product.', raw.status_code
             )
-        return ProductDetailsLookup(digikey_product_from_json(raw.json_body['Product']), raw.rate_limit)
+        return ProductDetailsLookup(
+            digikey_product_from_json(raw.json_body['Product'], search_locale_currency(raw.json_body)), raw.rate_limit
+        )
 
     def keyword_search(self, keywords: str, limit: int = KEYWORD_SEARCH_PAGE_LIMIT) -> KeywordSearchLookup:
         raw = self.keyword_search_json(keywords, limit)

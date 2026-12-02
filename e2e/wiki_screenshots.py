@@ -26,6 +26,12 @@ whose label says "TI" while Mouser says "Texas Instruments" (the confirmation, t
 bag scanned again, and the plugin's settings with the Mouser rows. Mouser is the fake (e2e/fake_mouser_api.py) with
 its fake key; its photo host is answered in the browser with a drawing of an SOIC. The label's purchase order, line,
 sales order and lot are the dummies of barcode_payloads.
+
+test_take_pricing_screenshots (select it with -k pricing) receives the capacitor bag for its price table (the hand-
+written capacitor's made-up prices) and its received card, then presses Refresh now on Settings › Pricing with the
+refresh on for DigiKey only and InvenTree's schedule integration on (no worker runs it): the recorded
+RMCF0805FT33R0CT-ND is refreshed, the recorded obsolete 296-15799-1-ND and the dummy BGX7900-ND are flagged. Last,
+InvenTree's own Supplier Pricing panel of the capacitor's supplier part. Both settings are put back afterwards.
 """
 
 import dataclasses
@@ -1071,3 +1077,101 @@ def mpn_search_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> 
 
 def test_take_mpn_search_screenshots(wiki_catalog, mpn_search_manufacturers, wiki_page, screenshot_writer):
     mpn_search_scenes(wiki_page, wiki_catalog, screenshot_writer)
+
+
+PRICING_GLOBAL_SCHEDULE_SETTING_PATH = '/api/settings/global/ENABLE_PLUGINS_SCHEDULE/'
+PRICING_REFRESH_SETTINGS_FOR_THE_SCENE = {
+    'PRICE_REFRESH_ENABLED': ('True', 'False'),
+    'PRICE_REFRESH_MOUSER': ('False', 'True'),
+    'PRICE_REFRESH_LCSC': ('False', 'True'),
+}
+PRICING_RETIRED_MANUFACTURER_PART_NUMBER = 'BGX7900'
+PRICING_RETIRED_DIGIKEY_PART_NUMBER = 'BGX7900-ND'
+PRICING_RETIRED_MANUFACTURER_NAME = 'Acme Semiconductor'
+
+
+@pytest.fixture
+def price_refresh_on(wiki_catalog, inventree_rest_api):
+    """The refresh on for DigiKey only and InvenTree's schedule integration on (it registers the refresh task, so the
+    tab shows the next run; no worker runs it here); both put back afterwards. Three more DigiKey supplier parts: the
+    recorded RMCF0805FT33R0CT-ND (priced), the recorded obsolete 296-15799-1-ND that DigiKey now lists as a reel, and
+    the dummy BGX7900-ND DigiKey does not know."""
+    rest_api = wiki_catalog.rest_api
+    schedule_before = rest_api.request('GET', PRICING_GLOBAL_SCHEDULE_SETTING_PATH)['value']
+    rest_api.request('PATCH', PRICING_GLOBAL_SCHEDULE_SETTING_PATH, json={'value': True})
+    for key, (scene_value, _) in PRICING_REFRESH_SETTINGS_FOR_THE_SCENE.items():
+        rest_api.set_plugin_setting(key, scene_value)
+    digikey_supplier_id = int(rest_api.plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY))
+    retired_manufacturer = rest_api.create_company(PRICING_RETIRED_MANUFACTURER_NAME)
+    for manufacturer_name, manufacturer_part_number, sku in (
+        (PART_NOT_IN_INVENTREE_MANUFACTURER_NAME, PART_NOT_IN_INVENTREE_MANUFACTURER_PART_NUMBER, 'RMCF0805FT33R0CT-ND'),
+        (OBSOLETE_CUT_TAPE_MANUFACTURER_NAME, OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER, '296-15799-1-ND'),
+        (PRICING_RETIRED_MANUFACTURER_NAME, PRICING_RETIRED_MANUFACTURER_PART_NUMBER, PRICING_RETIRED_DIGIKEY_PART_NUMBER),
+    ):
+        manufacturer = (
+            retired_manufacturer
+            if manufacturer_name == PRICING_RETIRED_MANUFACTURER_NAME
+            else rest_api.companies_named(manufacturer_name)[0]
+        )
+        part = rest_api.create_part(manufacturer_part_number)
+        manufacturer_part = rest_api.create_manufacturer_part(part['pk'], manufacturer['pk'], manufacturer_part_number)
+        rest_api.create_supplier_part(part['pk'], digikey_supplier_id, sku, manufacturer_part['pk'])
+    yield
+    for key, (_, default_value) in PRICING_REFRESH_SETTINGS_FOR_THE_SCENE.items():
+        rest_api.set_plugin_setting(key, default_value)
+    rest_api.request('PATCH', PRICING_GLOBAL_SCHEDULE_SETTING_PATH, json={'value': schedule_before})
+    rest_api.delete_parts_with_manufacturer_part_number(PRICING_RETIRED_MANUFACTURER_PART_NUMBER)
+
+
+def pricing_receive_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> int:
+    """The capacitor bag's card with DigiKey's price table, then the received card saying what it saved; the id of the
+    capacitor's DigiKey supplier part."""
+    choose_page_location(receive_page, catalog.location)
+    scan(receive_page, CAPACITOR_SCAN)
+    receive_page.wait_for_outcome(1, 'new_part')
+    pick_category(receive_page, 1, catalog.category)
+    card = receive_page.wait_for_outcome(1, 'new_part')
+    leave_the_rest_of_the_category_parameters_empty(card)
+    card.locator('[data-price-table]').wait_for(state='visible')
+    receive_page.scan_input.click()
+    tidy_inventree_page(receive_page.page)
+    price_table = card.locator('[data-price-table]')
+    price_table.scroll_into_view_if_needed()
+    screenshot_writer.save_image(
+        Image.open(io.BytesIO(price_table.locator('..').screenshot(animations='disabled'))), 'pricing-card-price-table'
+    )
+    press_receive(receive_page, 1)
+    wait_for_receive_answer(receive_page, 1, 'received')
+    save_card_down_to(receive_page, screenshot_writer, 1, '[data-received-details]', 'pricing-received-card')
+    [supplier_part] = catalog.rest_api.supplier_parts_with_sku(CAPACITOR_DIGIKEY_PART_NUMBER)
+    return supplier_part['pk']
+
+
+def pricing_tab_scene(receive_page, screenshot_writer) -> None:
+    page = receive_page.page
+    receive_page.open_tab('Pricing', tab_focuses_an_input=False)
+    tab = page.locator('[data-pricing-tab]')
+    tab.wait_for(state='visible', timeout=15_000)
+    tab.locator('[data-pricing-refresh-now]').click()
+    tab.locator('[data-pricing-notice]').wait_for(state='visible', timeout=60_000)
+    tab.locator('[data-pricing-flagged-row]').first.wait_for(state='visible')
+    page.mouse.move(0, 0)
+    page.set_viewport_size({'width': VIEWPORT['width'], 'height': SETTINGS_SCENE_VIEWPORT_HEIGHT})
+    tidy_inventree_page(page)
+    screenshot_writer.save(visible_tab_panel(page), 'pricing-tab')
+    page.set_viewport_size(VIEWPORT)
+
+
+def inventree_price_breaks_scene(receive_page, screenshot_writer, supplier_part_id: int) -> None:
+    """InvenTree's own supplier part page, on its price breaks: where the saved prices live."""
+    page = receive_page.page
+    page.goto(f'{receive_page.server_url}/web/purchasing/supplier-part/{supplier_part_id}/pricing')
+    page.locator('tbody tr').nth(6).wait_for(state='visible', timeout=30_000)
+    tidy_inventree_page(page)
+    save_viewport_from_the_top(page, screenshot_writer, 'pricing-inventree-price-breaks')
+
+
+def test_take_pricing_screenshots(wiki_catalog, price_refresh_on, wiki_page, screenshot_writer):
+    capacitor_supplier_part_id = pricing_receive_scenes(wiki_page, wiki_catalog, screenshot_writer)
+    pricing_tab_scene(wiki_page, screenshot_writer)
+    inventree_price_breaks_scene(wiki_page, screenshot_writer, capacitor_supplier_part_id)

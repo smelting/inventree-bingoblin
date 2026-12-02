@@ -45,6 +45,7 @@ import {
   stockLocationOptions,
 } from './ReceivePlanPanel';
 import { DuplicateParametersTab } from './DuplicateParametersTab';
+import { PricingTab } from './PricingTab';
 import { ParameterMappingTab } from './ParameterMappingTab';
 import { RememberedCategoriesTab } from './RememberedCategoriesTab';
 import { StarterCategoriesTab } from './StarterCategoriesTab';
@@ -1097,6 +1098,9 @@ function ReceivePage({ context }: { context: InvenTreePluginContext }) {
             </Tabs.Panel>
             <Tabs.Panel value='duplicate-parameters'>
               <DuplicateParametersTab context={context} isActive={isSettingsSubTabActive('duplicate-parameters')} />
+            </Tabs.Panel>
+            <Tabs.Panel value='pricing'>
+              <PricingTab context={context} isActive={isSettingsSubTabActive('pricing')} />
             </Tabs.Panel>
           </Tabs>
         </Tabs.Panel>

@@ -5,7 +5,7 @@ from django.urls import path
 
 from part.models import Part
 from plugin import InvenTreePlugin
-from plugin.mixins import SettingsMixin, UrlsMixin, UserInterfaceMixin
+from plugin.mixins import ScheduleMixin, SettingsMixin, UrlsMixin, UserInterfaceMixin
 from users.permissions import check_user_role
 
 from . import PLUGIN_VERSION
@@ -32,9 +32,22 @@ from .api.duplicate_parameter_views import (
     DuplicateParameterPreviewView,
 )
 from .api.part_fill_views import PartFillApplyView, PartFillPreviewView, PartFillSourcesView
+from .api.pricing_views import PriceRefreshNowView, PriceRefreshStatusView
 from .api.receive_views import ReceiveView
 from .api.scan_views import ScanBarcodeView
 from .api.starter_category_views import StarterCategoryApplyView, StarterCategoryPlanView
+from .pricing.price_refresh import (
+    PRICE_REFRESH_ENABLED_SETTING,
+    PRICE_REFRESH_INTERVAL_CHOICES,
+    PRICE_REFRESH_INTERVAL_DAYS_SETTING,
+    PRICE_REFRESH_SUPPLIER_SETTINGS,
+    PRICE_REFRESH_TASK_FUNCTION,
+    PRICE_REFRESH_TASK_KEY,
+    PRICE_REFRESH_WAKE_MINUTES,
+    RefreshTrigger,
+    run_price_refresh,
+)
+from .scanner.scanned_label import Supplier
 from .suppliers.digikey_api.client_provider import DigiKeyClientProvider, digikey_client_provider
 from .suppliers.digikey_api.credentials import DigiKeyCredentials
 from .suppliers.lcsc_api.client import LcscApiClient, LcscClientProvider, lcsc_client_provider
@@ -58,7 +71,7 @@ DOWNLOAD_PART_PHOTOS_SETTING = 'DOWNLOAD_PART_PHOTOS'
 KEEP_EMPTY_CATEGORY_PARAMETERS_SETTING = 'KEEP_EMPTY_CATEGORY_PARAMETERS'
 
 
-class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlugin):
+class BinGoblinPlugin(ScheduleMixin, SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlugin):
     """Receive loose DigiKey, Mouser and LCSC component bags into stock by USB barcode scanner, no purchase order."""
 
     NAME = 'BinGoblin'
@@ -68,7 +81,7 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
     VERSION = PLUGIN_VERSION
     MIN_VERSION = '1.7.0'
     AUTHOR = 'Nick Sorensen'
-    PUBLISH_DATE = '2026-11-30'
+    PUBLISH_DATE = '2026-12-02'
     WEBSITE = 'https://github.com/smelting/inventree-bingoblin'
     LICENSE = 'MIT'
 
@@ -139,7 +152,51 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
             'validator': bool,
             'default': False,
         },
+        PRICE_REFRESH_ENABLED_SETTING: {
+            'name': 'Refresh supplier prices',
+            'description': 'Keep the price breaks of your DigiKey, Mouser and LCSC supplier parts up to date in the '
+            'background, a small batch every half hour within each supplier\'s request quota. Needs InvenTree\'s '
+            '"Enable schedule integration" (Admin Center > Plugins)',
+            'validator': bool,
+            'default': False,
+        },
+        PRICE_REFRESH_INTERVAL_DAYS_SETTING: {
+            'name': 'Price refresh interval',
+            'description': 'How old a supplier part\'s prices may get before the refresh asks the supplier again',
+            'choices': PRICE_REFRESH_INTERVAL_CHOICES,
+            'default': '1',
+        },
+        PRICE_REFRESH_SUPPLIER_SETTINGS[Supplier.DIGIKEY]: {
+            'name': 'Refresh DigiKey prices',
+            'description': 'Include DigiKey supplier parts in the price refresh (uses the DigiKey API app above)',
+            'validator': bool,
+            'default': True,
+        },
+        PRICE_REFRESH_SUPPLIER_SETTINGS[Supplier.MOUSER]: {
+            'name': 'Refresh Mouser prices',
+            'description': 'Include Mouser supplier parts in the price refresh (uses the Mouser Search API key above)',
+            'validator': bool,
+            'default': True,
+        },
+        PRICE_REFRESH_SUPPLIER_SETTINGS[Supplier.LCSC]: {
+            'name': 'Refresh LCSC prices',
+            'description': 'Include LCSC supplier parts in the price refresh',
+            'validator': bool,
+            'default': True,
+        },
     }
+
+    SCHEDULED_TASKS = {
+        PRICE_REFRESH_TASK_KEY: {
+            'func': PRICE_REFRESH_TASK_FUNCTION,
+            'schedule': 'I',
+            'minutes': PRICE_REFRESH_WAKE_MINUTES,
+        },
+    }
+
+    def refresh_supplier_prices_on_schedule(self) -> dict:
+        """InvenTree's scheduler calls this every PRICE_REFRESH_WAKE_MINUTES (pricing/price_refresh.py)."""
+        return run_price_refresh(self, RefreshTrigger.SCHEDULE)
 
     def digikey_credentials(self) -> DigiKeyCredentials | None:
         """None unless both the client ID and the client secret are set (whitespace around them is ignored)."""
@@ -211,6 +268,8 @@ class BinGoblinPlugin(SettingsMixin, UrlsMixin, UserInterfaceMixin, InvenTreePlu
                 name='remembered-manufacturer',
             ),
             path('receive/', ReceiveView.as_view(plugin=self), name='receive'),
+            path('pricing/status/', PriceRefreshStatusView.as_view(plugin=self), name='pricing-status'),
+            path('pricing/refresh/', PriceRefreshNowView.as_view(plugin=self), name='pricing-refresh'),
             path('stock-check/', StockCheckView.as_view(plugin=self), name='stock-check'),
             path('part-check/', PartCheckView.as_view(plugin=self), name='part-check'),
             path('part-fill/<int:part_id>/', PartFillSourcesView.as_view(plugin=self), name='part-fill-sources'),

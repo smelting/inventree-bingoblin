@@ -18,6 +18,7 @@ import logging
 from django.db import transaction
 from django.utils import timezone
 
+from company.models import SupplierPart
 from part.models import Part
 from plugin.models import PluginConfig
 from rest_framework import permissions, serializers
@@ -45,6 +46,7 @@ from ..checking.stock_check import (
     stock_item_counted_by_check_id,
     whole_count_or_none,
 )
+from ..pricing.supplier_part_prices import store_prices_from_product
 from ..receiving.identify_label import IdentifyResult, match_verified_lookup_to_inventree
 from ..receiving.identify_response_json import part_json
 from ..receiving.django_catalog import part_record
@@ -84,6 +86,17 @@ class CheckRefused(Exception):
         self.outcome = outcome
         self.message = message
         self.extra = extra
+
+
+def stored_supplier_prices_on_check(receive_plan, user, now_iso8601: str) -> list[dict]:
+    """A check of a bag whose supplier part InvenTree already has also refreshes that supplier part's price breaks from
+    the supplier's answer the check looked up anyway (pricing/supplier_part_prices.py)."""
+    existing = receive_plan.existing_supplier_part if receive_plan is not None else None
+    supplier_part = SupplierPart.objects.filter(pk=existing.supplier_part_id).first() if existing is not None else None
+    if supplier_part is None:
+        return []
+    stored = store_prices_from_product(supplier_part, receive_plan.product, user=user, now_iso8601=now_iso8601, source='check')
+    return [stored.as_json(supplier_part)]
 
 
 def _error_text(error: Exception) -> str:
@@ -192,6 +205,7 @@ class _CheckView(APIView):
                 )
                 self.check_identified_part(attributes, result, check_plan)
                 written = self.written_check(attributes, check_plan, result.label, request.user, check_id, now_iso8601)
+                supplier_prices = stored_supplier_prices_on_check(receive_plan, request.user, now_iso8601)
         except CheckRefused as refusal:
             return refused_response(identify_json, refusal.outcome, refusal.message, **refusal.extra)
         except CategoryParameterRefused as refusal:
@@ -205,7 +219,9 @@ class _CheckView(APIView):
                 'check_failed',
                 f'InvenTree refused to save the check, so nothing was written: {_error_text(error)}',
             )
-        return self.written_response(written, identify_json, check_id)
+        response = self.written_response(written, identify_json, check_id)
+        response.data['supplier_prices'] = supplier_prices
+        return response
 
     @staticmethod
     def check_identified_part(attributes: dict, result: IdentifyResult, check_plan: CheckPlan | None) -> None:

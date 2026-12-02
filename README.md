@@ -40,6 +40,7 @@ It is built around one rule: **the component's identity must be right.** The man
 - **Part check mode.** Scan a bag of an existing part to compare its parameters and photo with DigiKey. Missing values are ticked, values that differ are shown side by side and left unticked, and only what you tick is written. Use it to fix parts received before 0.4.1, whose values had doubled units.
 - **Fill from supplier on the part page.** InvenTree's own part page gets a "Fill from supplier" panel: the same part check, without a bag. It uses the part's DigiKey supplier part by default, else its Mouser or LCSC one, else its MPN and manufacturer; with several to choose from you pick. Preview shows the matched product and why, then the ticks; Apply writes only what you tick.
 - **Starter categories.** One click creates a recommended electronics category tree: 17 families, 74 leaves and 217 parameter templates named after DigiKey's parameters, with the LCSC and Mouser names for the same parameters and categories. Only what is missing is created, and nothing is changed or deleted. A receive then fills a template from a supplier's differently named parameter (a "starter alias"), and suggests the starter leaf for a DigiKey, LCSC or Mouser category nobody has picked yet. You confirm the suggestion before it is used.
+- **Supplier prices.** A receive or check saves the supplier's quantity price breaks for the bag's SKU as InvenTree supplier price breaks, in the supplier's currency, and the card shows the price table. An optional periodic refresh keeps every DigiKey, Mouser and LCSC supplier part's prices current inside each supplier's quota and flags parts the supplier reports obsolete or no longer lists. See [Supplier prices](#supplier-prices).
 - **Remembered choices.** Your manufacturer, category and parameter-mapping picks are remembered and reused on later scans. You can list and forget them.
 - **Sticky stock location.** Choose a location once; each card can override it.
 - **Retry safety.** A retried Receive (after a lost network answer) returns the earlier result instead of saving the bag twice.
@@ -147,6 +148,22 @@ Creating needs a staff account with the `part_category.add` role, or a superuser
 
 More: [Starter Categories](https://github.com/smelting/inventree-bingoblin/wiki/Starter-Categories). API: [docs/api/starter-categories.md](docs/api/starter-categories.md).
 
+## Supplier prices
+
+Prices are InvenTree's own supplier price breaks, so InvenTree's part pricing and BOM costing use them.
+
+| When | What happens |
+|---|---|
+| Scan | The card shows the supplier's price table for the label's SKU. |
+| Receive, stock check, part check | The supplier part's price breaks become the supplier's (needs `purchase_order.add` and `purchase_order.delete`). |
+| Periodic refresh (off by default) | Every 30 minutes a small batch of due supplier parts, oldest first: at most 50 DigiKey, 25 Mouser and 25 LCSC per run, 900 per supplier per day, and DigiKey stops at its last 100 requests of the day. |
+| No answer, an error, no prices | The old prices stay. Replace, never merge. |
+| Obsolete, or SKU no longer listed | The part is flagged (metadata and its Note) and listed on **Settings > Pricing**; its SKU is never changed. |
+
+Turn the refresh on in the plugin settings (**Refresh supplier prices**, interval daily, weekly or monthly, per-supplier switches). It needs InvenTree's **Enable schedule integration** and a running worker. **Settings > Pricing** shows the last and next run, the counts, the flagged parts and, for staff, **Refresh now**.
+
+More: [Pricing](https://github.com/smelting/inventree-bingoblin/wiki/Pricing). API: [docs/api/pricing.md](docs/api/pricing.md).
+
 ## Quick start
 
 1. **Enable the plugin** and enter your DigiKey credentials (above).
@@ -204,6 +221,7 @@ More: [Scanner Setup](https://github.com/smelting/inventree-bingoblin/wiki/Scann
 | 7 | BinGoblin page with Scan and Settings tabs | Done in 0.8.0 |
 | 8 | Manufacturer part number search for bags with no supplier label | Done in 0.16.0 |
 | 9 | Fill from supplier on InvenTree's part page | Done in 0.17.0 |
+| 10 | Supplier prices: price breaks on receive and check, periodic refresh | Done in 0.18.0 |
 | Later | Bulk part check, check out stock from a rescan | Planned |
 
 ## Documentation

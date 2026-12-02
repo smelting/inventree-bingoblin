@@ -161,6 +161,20 @@ class InvenTreeRestApi:
     def supplier_parts_with_sku(self, sku: str) -> list[dict]:
         return [each for each in self.request('GET', '/api/company/part/', params={'SKU': sku}) if each['SKU'] == sku]
 
+    def supplier_part(self, supplier_part_id: int) -> dict:
+        return self.request('GET', f'/api/company/part/{supplier_part_id}/')
+
+    def supplier_price_breaks_of(self, supplier_part_id: int) -> list[tuple[int, float, str]]:
+        """(quantity, unit price, currency) of every price break of the supplier part, smallest quantity first."""
+        breaks = self.request('GET', '/api/company/price-break/', params={'part': supplier_part_id})
+        return sorted((int(float(each['quantity'])), float(each['price']), each['price_currency']) for each in breaks)
+
+    def create_supplier_price_break(self, supplier_part_id: int, quantity: int, price: str, currency: str) -> dict:
+        return self.create(
+            '/api/company/price-break/',
+            {'part': supplier_part_id, 'quantity': quantity, 'price': price, 'price_currency': currency},
+        )
+
     def stock_items_of_part(self, part_id: int) -> list[dict]:
         return sorted(self.request('GET', '/api/stock/', params={'part': part_id}), key=lambda each: each['pk'])
 

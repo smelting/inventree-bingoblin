@@ -39,7 +39,7 @@ from .inventree_catalog import (
 REMEMBERED_CHOICES_METADATA_KEY = 'remembered_manufacturer_choices'
 
 
-def _web_url(instance) -> str | None:
+def web_url_or_none(instance) -> str | None:
     try:
         return instance.get_absolute_url()
     except Exception:
@@ -55,7 +55,7 @@ def company_record(company: Company) -> CompanyRecord:
         is_manufacturer=bool(company.is_manufacturer),
         is_supplier=bool(company.is_supplier),
         active=bool(company.active),
-        web_url=_web_url(company),
+        web_url=web_url_or_none(company),
     )
 
 
@@ -67,7 +67,7 @@ def part_record(part: Part) -> PartRecord:
         ipn=part.IPN or None,
         description=part.description or '',
         active=bool(part.active),
-        web_url=_web_url(part),
+        web_url=web_url_or_none(part),
     )
 
 
@@ -77,7 +77,7 @@ def manufacturer_part_record(manufacturer_part: ManufacturerPart) -> Manufacture
         manufacturer=company_record(manufacturer_part.manufacturer),
         manufacturer_part_number=manufacturer_part.MPN,
         part=part_record(manufacturer_part.part),
-        web_url=_web_url(manufacturer_part),
+        web_url=web_url_or_none(manufacturer_part),
     )
 
 
@@ -91,7 +91,7 @@ def supplier_part_record(supplier_part: SupplierPart) -> SupplierPartRecord:
         if supplier_part.manufacturer_part
         else None,
         active=bool(supplier_part.active),
-        web_url=_web_url(supplier_part),
+        web_url=web_url_or_none(supplier_part),
     )
 
 

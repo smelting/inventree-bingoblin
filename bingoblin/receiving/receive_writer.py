@@ -53,6 +53,7 @@ from part.models import Part, PartCategory
 from stock.models import StockItem, StockLocation
 
 from .. import PLUGIN_VERSION
+from ..pricing.supplier_part_prices import store_prices_from_product
 from ..scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
 from ..scanner.mouser import mouser_order_line_of
 from ..scanner.scanned_label import Supplier
@@ -111,6 +112,7 @@ class ReceivedRecords:
     category_parameters: list[dict] = field(default_factory=list)
     created_supplier_parts: list[SupplierPart] = field(default_factory=list)
     created_supplier_companies: list[Company] = field(default_factory=list)
+    supplier_prices: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -410,6 +412,24 @@ def _datasheet_attachment(part: Part, plan: ReceivePlan, user, notices: list[str
     return attachment
 
 
+def _stored_supplier_prices(
+    plan: ReceivePlan, supplier_part: SupplierPart | None, records_created: dict, user, now_iso8601: str
+) -> list[dict]:
+    """The supplier's price breaks on the bag's supplier part (found or created), or on each supplier part a manufacturer
+    part number search added, each from the product that supplier answered with (pricing/supplier_part_prices.py)."""
+    if plan.is_mpn_search:
+        pairs = [
+            (created_part, each.option.product)
+            for created_part, each in zip(records_created.get('mpn_supplier_parts') or (), plan.mpn_supplier_parts_to_create)
+        ]
+    else:
+        pairs = [(supplier_part, plan.product)] if supplier_part is not None and plan.product is not None else []
+    return [
+        store_prices_from_product(each, product, user=user, now_iso8601=now_iso8601, source='receive').as_json(each)
+        for each, product in pairs
+    ]
+
+
 def copy_category_parameters_like_inventree(part: Part, part_category: PartCategory | None) -> None:
     if part_category is not None and get_global_setting('PART_CATEGORY_PARAMETERS', True, cache=False):
         part.copy_category_parameters(part_category)
@@ -495,6 +515,7 @@ def write_received_bag(
         created['supplier_part'] = supplier_part
 
     datasheet_attachment = _datasheet_attachment(part, plan, user, notices) if plan.creates_part else None
+    supplier_prices = _stored_supplier_prices(plan, supplier_part, created, user, now_iso8601)
 
     stock_item = StockItem(
         part=part,
@@ -540,4 +561,5 @@ def write_received_bag(
         category_parameters=recorded_category_parameters_of(stock_item),
         created_supplier_parts=list(created.get('mpn_supplier_parts') or ([supplier_part] if 'supplier_part' in created else [])),
         created_supplier_companies=list(created.get('mpn_supplier_companies') or ()),
+        supplier_prices=supplier_prices,
     )

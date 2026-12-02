@@ -1,6 +1,6 @@
 /**
  * The BinGoblin page's two-level tabs: Scan (the primary path, with its Receive / Stock check / Part check mode toggle)
- * and Settings, which holds the six settings sub-tabs. The URL hash and the localStorage key `bingoblin:tab` may name
+ * and Settings, which holds the seven settings sub-tabs. The URL hash and the localStorage key `bingoblin:tab` may name
  * a tab: `scan`, `settings`, `settings/<sub-tab>`, or an old value from when every tab was top level, where `receive`
  * opens Scan and `scanner-setup` and the other sub-tabs open that sub-tab under Settings. Anything unreadable opens Scan.
  * InvenTree drops the hash on a fresh load, so the hash serves links within the page; the page writes the hash only,
@@ -17,6 +17,7 @@ export const SETTINGS_SUB_TABS = [
   { value: 'parameter-mapping', title: 'Parameter mapping' },
   { value: 'starter-categories', title: 'Starter categories' },
   { value: 'duplicate-parameters', title: 'Duplicate parameters' },
+  { value: 'pricing', title: 'Pricing' },
 ] as const;
 
 export type SettingsSubTab = (typeof SETTINGS_SUB_TABS)[number]['value'];

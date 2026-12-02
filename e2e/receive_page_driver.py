@@ -69,6 +69,7 @@ SETTINGS_SUB_TAB_NAMES = (
     'Parameter mapping',
     'Starter categories',
     'Duplicate parameters',
+    'Pricing',
 )
 
 

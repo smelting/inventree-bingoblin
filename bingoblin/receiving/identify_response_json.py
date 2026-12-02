@@ -207,6 +207,9 @@ def digikey_section_json(lookup: LabelLookupResult | None, outcome: IdentifyOutc
         'product': digikey_product_json(check.digikey_product) if check.digikey_product else None,
         'matched_digikey_product_number': matched_variation.digikey_product_number if matched_variation else None,
         'matched_package_type_name': matched_variation.package_type_name if matched_variation else None,
+        'supplier_prices': matched_variation.prices.as_json()
+        if matched_variation is not None and matched_variation.prices is not None
+        else None,
         'candidates': [
             {'candidate_key': candidate_key_for_product(each), **digikey_product_json(each)}
             for each in lookup.candidates

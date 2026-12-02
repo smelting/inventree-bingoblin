@@ -9,6 +9,8 @@ POST https://api.mouser.com/api/v1/search/partnumber answers {"Errors": [...], "
 - Description, DataSheetUrl, ProductDetailUrl, ImagePath (the photo, www.mouser.com, checked by product_photos.py).
 - Category: Mouser's category, the product's only category level.
 - LifecycleStatus and IsDiscontinued: reported verbatim when they say anything but a part sold as usual.
+- PriceBreaks ({Quantity, Price, Currency}): the quantity price breaks of the one variation, read by
+  suppliers/price_breaks.py; a list it cannot read wholly gives none, and never makes the answer malformed.
 - ProductAttributes, AttributeName and AttributeValue: the parameters. Mouser repeats an attribute once per value
   (Packaging: Reel, Cut Tape, MouseReel); the values of one name are joined into one parameter, and the Packaging
   values also name the supplier part's packaging.
@@ -34,6 +36,7 @@ from ..digikey_api.products import (
     DigiKeyProductParameter,
     DigiKeyProductVariation,
 )
+from ..price_breaks import mouser_price_breaks
 from .errors import MouserMalformedResponseError
 
 MOUSER_PART_NUMBER_OF_A_PART_MOUSER_DOES_NOT_SELL = 'N/A'
@@ -112,7 +115,9 @@ def mouser_product_from_part(part: dict) -> DigiKeyProduct:
         is_discontinued=(is_discontinued_text or '').casefold() == 'true',
         is_end_of_life=False,
         date_last_buy_chance=None,
-        variations=(DigiKeyProductVariation(mouser_part_number, None, packaging),),
+        variations=(
+            DigiKeyProductVariation(mouser_part_number, None, packaging, mouser_price_breaks(part.get('PriceBreaks'))),
+        ),
         other_names=(),
         parameters=tuple(
             DigiKeyProductParameter(name, JOINED_VALUE_SEPARATOR.join(values), mouser_name_id(name))

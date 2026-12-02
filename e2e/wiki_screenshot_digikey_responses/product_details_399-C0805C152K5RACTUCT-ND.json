@@ -73,8 +73,33 @@
             },
             {
               "BreakQuantity": 10,
-              "UnitPrice": 0.027,
-              "TotalPrice": 0.27
+              "UnitPrice": 0.062,
+              "TotalPrice": 0.62
+            },
+            {
+              "BreakQuantity": 100,
+              "UnitPrice": 0.0291,
+              "TotalPrice": 2.91
+            },
+            {
+              "BreakQuantity": 500,
+              "UnitPrice": 0.0198,
+              "TotalPrice": 9.9
+            },
+            {
+              "BreakQuantity": 1000,
+              "UnitPrice": 0.0153,
+              "TotalPrice": 15.3
+            },
+            {
+              "BreakQuantity": 4000,
+              "UnitPrice": 0.0121,
+              "TotalPrice": 48.4
+            },
+            {
+              "BreakQuantity": 8000,
+              "UnitPrice": 0.0108,
+              "TotalPrice": 86.4
             }
           ],
           "MarketPlace": false,
@@ -103,8 +128,33 @@
             },
             {
               "BreakQuantity": 10,
-              "UnitPrice": 0.027,
-              "TotalPrice": 0.27
+              "UnitPrice": 0.062,
+              "TotalPrice": 0.62
+            },
+            {
+              "BreakQuantity": 100,
+              "UnitPrice": 0.0291,
+              "TotalPrice": 2.91
+            },
+            {
+              "BreakQuantity": 500,
+              "UnitPrice": 0.0198,
+              "TotalPrice": 9.9
+            },
+            {
+              "BreakQuantity": 1000,
+              "UnitPrice": 0.0153,
+              "TotalPrice": 15.3
+            },
+            {
+              "BreakQuantity": 4000,
+              "UnitPrice": 0.0121,
+              "TotalPrice": 48.4
+            },
+            {
+              "BreakQuantity": 8000,
+              "UnitPrice": 0.0108,
+              "TotalPrice": 86.4
             }
           ],
           "MarketPlace": false,
