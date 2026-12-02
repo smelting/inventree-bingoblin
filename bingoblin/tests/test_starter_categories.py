@@ -210,9 +210,6 @@ class StarterTreeFileTest(InvenTreeTestCase):
             ]}
 
         broken_documents = {
-            'scoped alias equal to a template name': document_with(
-                [{'name': 'tolerance', 'supplier_categories': ['NTC Thermistors']}]
-            ),
             'one name for two templates in a shared category': document_with(
                 [{'name': 'R25', 'supplier_categories': ['NTC Thermistors', 'PTC Thermistors']}],
                 [{'name': 'r25', 'supplier_categories': ['PTC Thermistors']}],
@@ -234,20 +231,52 @@ class StarterTreeFileTest(InvenTreeTestCase):
         self.assertEqual(tree.template_for_supplier_alias('lcsc', 'R25', 'NTC Thermistors').name, 'Resistance')
         self.assertEqual(tree.template_for_supplier_alias('lcsc', 'R25', 'PTC Thermistors').name, 'Tolerance')
 
+        scoped_like_a_name = starter_tree_from_json(
+            document_with([{'name': 'tolerance', 'supplier_categories': ['NTC Thermistors']}])
+        )
+        self.assertEqual(
+            scoped_like_a_name.template_for_supplier_alias('lcsc', 'Tolerance', 'NTC Thermistors').name, 'Resistance'
+        )
+        self.assertIsNone(scoped_like_a_name.template_for_supplier_alias('lcsc', 'Tolerance', 'PTC Thermistors'))
+        self.assertEqual(scoped_like_a_name.template_of_quantity_named('Tolerance').name, 'Tolerance')
+
     def test_the_tree_only_adds_to_0_11_0_so_reapplying_never_renames_or_conflicts(self):
+        """A 0.11.0 template is kept, or collapsed into the canonical template of its quantity: its name is then an
+        alias of that template with the same units, and every 0.11.0 leaf that used it uses the canonical one."""
         old_tree = starter_tree_from_json(json.loads(STARTER_TREE_0_11_0_FILE.read_text(encoding='utf-8')))
         new_leaves = self.tree.leaves_by_path()
         for old_leaf in old_tree.leaves:
             with self.subTest(leaf=old_leaf.path):
                 self.assertIn(old_leaf.path, new_leaves)
                 new_names = {name.lower() for name in new_leaves[old_leaf.path].template_names}
-                self.assertLessEqual({name.lower() for name in old_leaf.template_names}, new_names)
+                old_quantities = {self.tree.template_of_quantity_named(name).name.lower() for name in old_leaf.template_names}
+                self.assertLessEqual(old_quantities, new_names)
         for old_template in old_tree.templates:
             with self.subTest(template=old_template.name):
-                new_template = self.tree.template_named(old_template.name)
-                self.assertEqual((new_template.name, new_template.units), (old_template.name, old_template.units))
+                new_template = self.tree.template_of_quantity_named(old_template.name)
+                self.assertIsNotNone(new_template)
+                self.assertEqual(new_template.units, old_template.units)
                 for supplier in SUPPLIER_KEYS:
                     self.assertLessEqual(set(old_template.aliases_for(supplier)), set(new_template.aliases_for(supplier)))
+
+    def test_the_0_11_0_templates_collapsed_into_a_canonical_one(self):
+        old_tree = starter_tree_from_json(json.loads(STARTER_TREE_0_11_0_FILE.read_text(encoding='utf-8')))
+        collapsed = {
+            old.name: self.tree.template_of_quantity_named(old.name).name
+            for old in old_tree.templates
+            if self.tree.template_of_quantity_named(old.name).name != old.name
+        }
+        self.assertEqual(
+            collapsed,
+            {
+                'Pitch - Mating': 'Pitch',
+                'Power Dissipation (Max)': 'Power - Max',
+                'Voltage - Output': 'Voltage - Output (Min/Fixed)',
+                'Voltage - Supply (Vcc/Vdd)': 'Voltage - Supply',
+                'Voltage - Supply, Single/Dual (±)': 'Voltage - Supply',
+                'Voltage Rating': 'Voltage - Rated',
+            },
+        )
 
     def test_every_leaf_has_parameters_to_pick_a_part_by(self):
         for leaf in self.tree.leaves:
@@ -270,6 +299,68 @@ class StarterTreeFileTest(InvenTreeTestCase):
                         self.assertNotIn(comparable, names)
                         self.assertNotIn(comparable, seen)
                     seen[comparable] = template.name
+
+    def test_every_global_alias_names_one_quantity_across_all_suppliers(self):
+        for template in self.tree.templates:
+            for supplier in SUPPLIER_KEYS:
+                for alias in template.aliases_for(supplier):
+                    with self.subTest(supplier=supplier, alias=alias):
+                        self.assertEqual(self.tree.template_of_quantity_named(alias), template)
+
+    def names_of_each_leaf_template(self, leaf, supplier_category: tuple[str, str] | None = None) -> dict[str, set[str]]:
+        """Every name that fills each template of the leaf: its own, its global aliases and the scoped aliases that
+        apply in supplier_category ((supplier, category)), or in any of the leaf's supplier categories when None."""
+        names = {}
+        for template_name in leaf.template_names:
+            template = self.tree.template_named(template_name)
+            group = {comparable_supplier_name(template.name)}
+            for supplier in SUPPLIER_KEYS:
+                group |= {comparable_supplier_name(alias) for alias in template.aliases_for(supplier)}
+                categories = (
+                    leaf.supplier_categories_for(supplier)
+                    if supplier_category is None
+                    else [supplier_category[1]] if supplier_category[0] == supplier else []
+                )
+                group |= {
+                    comparable_supplier_name(scoped.name)
+                    for scoped in template.scoped_aliases_for(supplier)
+                    if any(scoped.applies_in(each) for each in categories)
+                }
+            names[template.name] = group
+        return names
+
+    def test_in_every_leaf_and_supplier_category_each_name_fills_one_template(self):
+        for leaf in self.tree.leaves:
+            supplier_categories = [None] + [
+                (supplier, category) for supplier in SUPPLIER_KEYS for category in leaf.supplier_categories_for(supplier)
+            ]
+            for supplier_category in supplier_categories:
+                with self.subTest(leaf=leaf.path, supplier_category=supplier_category):
+                    groups = self.names_of_each_leaf_template(leaf, supplier_category or ('', ''))
+                    every_name = [name for group in groups.values() for name in group]
+                    self.assertEqual(len(every_name), len(set(every_name)))
+            with self.subTest(leaf=leaf.path):
+                self.assertEqual(
+                    len({self.tree.template_of_quantity_named(name) for name in leaf.template_names}),
+                    len(leaf.template_names),
+                )
+
+    def test_the_mlcc_leaf_has_one_template_per_quantity(self):
+        groups = self.names_of_each_leaf_template(self.tree.leaves_by_path()['Capacitors/MLCC'])
+        self.assertEqual(
+            set(groups),
+            {
+                'Capacitance',
+                'Tolerance',
+                'Voltage - Rated',
+                'Temperature Coefficient',
+                'Package / Case',
+                'Mounting Type',
+                'Operating Temperature',
+            },
+        )
+        self.assertLessEqual({'package / case', 'package'}, groups['Package / Case'])
+        self.assertLessEqual({'voltage - rated', 'voltage rating', 'voltage rating (max)'}, groups['Voltage - Rated'])
 
     def test_the_shipped_supplier_names_cover_the_common_suppliers(self):
         self.assertEqual(set(self.tree.supplier_name_sources), set(SUPPLIER_KEYS))
@@ -385,7 +476,14 @@ class StarterCategoriesApplyTest(StarterCategoriesTestCase):
         self.assertEqual(smd['path'], 'Resistors/SMD')
         self.assertEqual(
             smd['templates'][0],
-            {'name': 'Resistance', 'units': 'ohm', 'template_status': 'create', 'link_status': 'create', 'conflict_reason': None},
+            {
+                'name': 'Resistance',
+                'units': 'ohm',
+                'template_status': 'create',
+                'link_status': 'create',
+                'conflict_reason': None,
+                'link_same_quantity_as': None,
+            },
         )
         self.assertEqual(self.counts(), {'categories': 0, 'templates': 0, 'links': 0})
 
@@ -501,7 +599,11 @@ class StarterCategoriesApplyTest(StarterCategoriesTestCase):
         categories_before = PartCategory.objects.count()
 
         old_template_names = {each.name.lower() for each in old_tree.templates}
-        old_links = {(leaf.path, name.lower()) for leaf in old_tree.leaves for name in leaf.template_names}
+        old_links = {
+            (leaf.path, self.tree.template_of_quantity_named(name).name.lower())
+            for leaf in old_tree.leaves
+            for name in leaf.template_names
+        }
         new_links = {(leaf.path, name.lower()) for leaf in self.tree.leaves for name in leaf.template_names}
         expected_new_templates = {each.name for each in self.tree.templates if each.name.lower() not in old_template_names}
 

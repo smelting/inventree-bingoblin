@@ -113,7 +113,15 @@ function LeafTemplateTable({ leaf }: { leaf: StarterLeafPlan }) {
       <Table.Tbody>
         {leaf.templates.map((template) => (
           <Table.Tr key={template.name} data-starter-template={template.name}>
-            <Table.Td>{template.name}</Table.Td>
+            <Table.Td>
+              {template.name}
+              {template.link_same_quantity_as && (
+                <Text span size='xs' c='dimmed' data-starter-template-same-quantity-as={template.link_same_quantity_as}>
+                  {' '}
+                  (linked as “{template.link_same_quantity_as}”)
+                </Text>
+              )}
+            </Table.Td>
             <Table.Td c='dimmed' w={60}>
               {unitsLabel(template.units)}
             </Table.Td>

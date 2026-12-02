@@ -178,7 +178,7 @@ def test_an_lcsc_card_never_says_digikey_before_or_after_the_receive(lcsc_catalo
     new_part_text = card.inner_text()
     assert 'LCSC supplier part' in new_part_text
     assert 'Part parameters from LCSC' in new_part_text
-    assert "from LCSC's Tolerance (same name)" in new_part_text
+    assert "from LCSC's Tolerance (same name, outside the category)" in new_part_text
     assert 'Verified by LCSC'.lower() in new_part_text.lower()
     assert 'LCSC category: Chip Resistor - Surface Mount.' in new_part_text
     assert 'digikey' not in new_part_text.lower(), new_part_text

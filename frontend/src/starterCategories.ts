@@ -23,6 +23,8 @@ export type StarterLeafTemplate = {
   template_status: StarterStatus;
   link_status: StarterStatus;
   conflict_reason: string | null;
+  /** The template of the same quantity the existing category already links (link_status exists); none is added. */
+  link_same_quantity_as?: string | null;
 };
 
 export type StarterStructuralChange = {

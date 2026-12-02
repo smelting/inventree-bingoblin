@@ -24,6 +24,7 @@ import {
   parameterChangedLine,
   partCheckRowGroups,
   stockCheckCandidateLabel,
+  sameQuantityHeldInLine,
 } from './checkPresentation.ts';
 import {
   type CheckForm,
@@ -269,6 +270,11 @@ function OfferedParameterRows({
                   from {supplierName}'s {row.digikey_name}
                   {note ? ` (${note})` : ''}
                 </Text>
+                {row.same_quantity_held_in && (
+                  <Text size='xs' c='orange' data-check-parameter-same-quantity-held-in={row.same_quantity_held_in}>
+                    {sameQuantityHeldInLine(row.same_quantity_held_in)}
+                  </Text>
+                )}
               </Table.Td>
               <Table.Td>
                 <Text size='sm' c={row.status === 'fill' ? 'dimmed' : undefined} data-check-parameter-current='true'>

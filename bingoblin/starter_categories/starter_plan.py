@@ -7,7 +7,10 @@ Matching (never by primary key, since the tree comes from a file):
   hand-made "resistors" is reused rather than given a "Resistors" twin. A family that does not exist yet has only new
   leaves.
 - A template matches an existing ParameterTemplate by name, case-insensitively (InvenTree's own uniqueness rule).
-- A link matches an existing PartCategoryParameterTemplate of that category and template.
+- A link matches an existing PartCategoryParameterTemplate of that category and template. A leaf that already links a
+  template of the same quantity under another name (a name that is now an alias, such as "Voltage Rating" from the
+  0.11.0 tree for "Voltage - Rated") counts as linked (same_quantity_as names it), so re-applying never gives a
+  category the same quantity twice; Settings › Duplicate parameters merges the two templates.
 
 A template that exists is reused as it is, whatever its description or choices. It is a conflict, never changed and
 never linked, when it could not work as the starter tree's template: it is disabled, it is a checkbox, its model type
@@ -96,6 +99,7 @@ class LinkPlan:
     template_name: str
     status: PlanStatus
     conflict_reason: str | None = None
+    same_quantity_as: str | None = None
 
 
 @dataclass
@@ -232,11 +236,17 @@ def starter_plan_for(tree: StarterTree, parent_category: PartCategory | None) ->
             )
 
     existing_leaf_ids = [plan.existing.pk for plan in categories.values() if plan.existing and not plan.starter.is_family]
-    existing_link_pairs = set(
+    existing_link_rows = list(
         PartCategoryParameterTemplate.objects.filter(category_id__in=existing_leaf_ids).values_list(
-            'category_id', 'template_id'
+            'category_id', 'template_id', 'template__name'
         )
     )
+    existing_link_pairs = {(category_id, template_id) for category_id, template_id, _ in existing_link_rows}
+    linked_name_by_quantity: dict[tuple[int, str], str] = {}
+    for category_id, _, linked_name in existing_link_rows:
+        quantity = tree.template_of_quantity_named(linked_name)
+        if quantity is not None:
+            linked_name_by_quantity.setdefault((category_id, quantity.name.lower()), linked_name)
     links: dict[tuple[str, str], LinkPlan] = {}
     for leaf in tree.leaves:
         leaf_plan = categories[leaf.path]
@@ -247,7 +257,12 @@ def starter_plan_for(tree: StarterTree, parent_category: PartCategory | None) ->
                 and template_plan.existing is not None
                 and (leaf_plan.existing.pk, template_plan.existing.pk) in existing_link_pairs
             )
-            if link_exists:
+            same_quantity_as = (
+                linked_name_by_quantity.get((leaf_plan.existing.pk, template_name.lower()))
+                if leaf_plan.existing is not None and not link_exists
+                else None
+            )
+            if link_exists or same_quantity_as is not None:
                 status, reason = PlanStatus.EXISTS, None
             elif leaf_plan.status == PlanStatus.CONFLICT:
                 status, reason = PlanStatus.CONFLICT, f'"{leaf.path}" {leaf_plan.conflict_reason}'
@@ -255,7 +270,9 @@ def starter_plan_for(tree: StarterTree, parent_category: PartCategory | None) ->
                 status, reason = PlanStatus.CONFLICT, template_plan.conflict_reason
             else:
                 status, reason = PlanStatus.CREATE, None
-            links[(leaf.path, template_name.lower())] = LinkPlan(leaf.path, template_plan.starter.name, status, reason)
+            links[(leaf.path, template_name.lower())] = LinkPlan(
+                leaf.path, template_plan.starter.name, status, reason, same_quantity_as
+            )
 
     return StarterPlan(tree, parent_category, structural_change_for(parent_category), categories, templates, links)
 
@@ -325,6 +342,7 @@ def starter_plan_json(plan: StarterPlan) -> dict:
                     'template_status': plan.template_plan(name).status.value,
                     'link_status': plan.link_plan(leaf.path, name).status.value,
                     'conflict_reason': plan.link_plan(leaf.path, name).conflict_reason,
+                    'link_same_quantity_as': plan.link_plan(leaf.path, name).same_quantity_as,
                 }
                 for name in leaf.template_names
             ]

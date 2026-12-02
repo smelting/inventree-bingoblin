@@ -122,7 +122,9 @@ export type ParameterResolution =
   | 'name_match'
   | 'chosen'
   | 'chosen_skip'
+  | 'merged_name'
   | 'starter_alias'
+  | 'same_quantity'
   | 'remembered'
   | 'remembered_skip'
   | 'unmatched';
@@ -142,6 +144,8 @@ export type ReceivePlanParameter = {
   value: string | null;
   will_fill: boolean;
   skip_reason: string | null;
+  /** Whether the template is one of the part category's; null while no category is known (provisional). */
+  in_category?: boolean | null;
 };
 
 export type ParameterFilled = {
@@ -203,6 +207,8 @@ export type ReceivePlan = {
   photo_will_be_added: boolean;
   /** new_part only (else []): every DigiKey parameter, in DigiKey's order, and what it will fill. */
   parameters: ReceivePlanParameter[];
+  /** True while no part category is picked or remembered: the matches may change once one is. */
+  parameters_provisional?: boolean;
   /**
    * new_part with a category picked (part_category_id) or remembered, while the user may change parts: every template
    * of that category and its source (categoryParameterForm.ts); null otherwise.

@@ -52,7 +52,8 @@ An existing family, or the chosen parent, that is not structural is reused with 
 
 The tree file also holds each supplier's own names, keyed `digikey`, `lcsc` and `mouser`. The plan and apply endpoints do not return them; the receive uses them (docs/api/receive.md).
 
-- A **template's `aliases`** are the names a supplier gives the same parameter where it differs from the template name, for example LCSC's `Pd - Power Dissipation` for `Power - Max`. A DigiKey, LCSC or Mouser parameter whose name is one of that supplier's aliases fills the template, but only when the user already has an enabled template with that name. A receive never creates a template. A name match and the user's pick win over an alias, and an alias wins over a remembered mapping.
+- A **template's `aliases`** are the names a supplier gives the same parameter where it differs from the template name, for example LCSC's `Pd - Power Dissipation` for `Power - Max`. A DigiKey, LCSC or Mouser parameter whose name is one of that supplier's aliases fills the template, but only when the user already has an enabled template with that name. A receive never creates a template. Matching is category-first and one template per quantity (receive.md, *One template per quantity*): an alias wins over a template named like the alias, and over a remembered mapping.
+- **One template per quantity.** Each quantity has one starter template; the other names suppliers use for it are aliases (for example "Voltage Rating" for "Voltage - Rated", LCSC's "Package" for "Package / Case"). Every leaf lists only the canonical template, and no global alias names two quantities. A test guards both.
 - An alias may be **scoped** to supplier categories: `{"name": "Resistance @ 25℃", "supplier_categories": ["NTC Thermistors", "PTC Thermistors"]}`. It fills the template only when the product's supplier category (DigiKey's category, LCSC's `catalogName`, Mouser's `Category`) is one of those. A plain string alias applies in every category. A scoped alias is checked before plain ones, so one supplier name can fill different templates in different categories, for example LCSC's `Resonant Frequency` fills `Frequency` for a buzzer and `Frequency - Self Resonant (Hz)` for a speaker.
 - No alias may equal a template name, compared trimmed and case-insensitively. A plain alias may not be another template's plain alias for the same supplier, and a scoped alias may not be another template's scoped alias for the same supplier and supplier category. Every scoped alias's supplier categories must be listed by some leaf for that supplier. A file that breaks any of this is refused.
 - A **leaf's `supplier_categories`** are the supplier categories its parts are filed under. When a new part's DigiKey, LCSC or Mouser category has no remembered InvenTree category, and exactly one existing, non-structural InvenTree category is a leaf listing it, the card preselects that category as a suggestion. The part is filed there only once the user confirms it. Families carry no supplier categories.
@@ -84,8 +85,8 @@ Query: `parent_category_id` (optional). It names the category the families go un
           "status": "create", "category_id": null, "existing_pathstring": null, "existing_structural": null,
           "structural_change": null, "conflict_reason": null, "notes": [],
           "templates": [
-            {"name": "Capacitance", "units": "F", "template_status": "create", "link_status": "create", "conflict_reason": null},
-            {"name": "Tolerance", "units": "", "template_status": "create", "link_status": "create", "conflict_reason": null}
+            {"name": "Capacitance", "units": "F", "template_status": "create", "link_status": "create", "conflict_reason": null, "link_same_quantity_as": null},
+            {"name": "Tolerance", "units": "", "template_status": "create", "link_status": "create", "conflict_reason": null, "link_same_quantity_as": null}
           ]
         }
       ]
@@ -114,7 +115,7 @@ Query: `parent_category_id` (optional). It names the category the families go un
 
 | Key | Meaning |
 |---|---|
-| `families[].leaves[].templates[]` | The leaf's templates, in order. `template_status` is the template's own status. `link_status` is the status of the category parameter that ties the template to this leaf. |
+| `families[].leaves[].templates[]` | The leaf's templates, in order. `template_status` is the template's own status. `link_status` is the status of the category parameter that ties the template to this leaf. `link_same_quantity_as` names a template already linked to the category that holds the same quantity (for example "Voltage Rating" from an older tree); the link then counts as `exists` and nothing is added. Otherwise null. |
 | `optional` | A leaf most stocks do not need. The page leaves it unticked. |
 | `status` | `create`, `exists` or `conflict` (see the rules). |
 | `existing_structural` | The matched category's current flag. It is null when the category does not exist yet. |

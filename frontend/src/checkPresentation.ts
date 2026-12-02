@@ -123,3 +123,8 @@ export function parameterChangedLine(row: {
   const before = (row.value_before ?? '').trim();
   return before ? `${row.template.name}: ${before} → ${row.value} (${PARAMETER_CHECK_STATUS_TITLES[row.status]})` : `${row.template.name}: ${row.value} (filled)`;
 }
+
+/** The note on a part-check row whose quantity the part already holds in another template. */
+export function sameQuantityHeldInLine(templateName: string): string {
+  return `The part already has this in “${templateName}”; merge it in Settings › Duplicate parameters.`;
+}

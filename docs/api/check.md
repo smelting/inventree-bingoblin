@@ -145,7 +145,7 @@ Response: a new top-level key `check_plan`, always present, null without `check_
 }
 ```
 
-Each parameter row is a receive plan parameter (receive.md, *Parameters*): the template and value are decided exactly as for a new part (template name, the pick on the card, the remembered mapping; the same value rules). Three keys are added:
+Each parameter row is a receive plan parameter (receive.md, *Parameters*): the template and value are decided exactly as for a new part (category templates first, one template per quantity; see receive.md, *One template per quantity*; the same value rules). Three keys are added:
 
 | `status` | Meaning | `ticked_by_default` |
 |---|---|---|
@@ -156,7 +156,7 @@ Each parameter row is a receive plan parameter (receive.md, *Parameters*): the t
 | `no_value` | DigiKey's value cannot be stored for certain (`skip_reason`). | false |
 | `no_template` | No template; the card offers the template picker, as for Receive. | false |
 
-`current_value` is the part's stored text, or null. `ticked_by_default` is the page's starting tick; only what is sent in `parameter_selections` is ever written.
+`current_value` is the part's stored text, or null. `same_quantity_held_in` names another template of the part that already holds this quantity (say "Package" for a `fill` of "Package / Case"); such a `fill` is not ticked by default, so a part check never adds the same quantity twice unless the user ticks it. Merge the two in Settings › Duplicate parameters ([duplicate-parameters.md](duplicate-parameters.md)). `ticked_by_default` is the page's starting tick; only what is sent in `parameter_selections` is ever written.
 
 `photo.status`:
 

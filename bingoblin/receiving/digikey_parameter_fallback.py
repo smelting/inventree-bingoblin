@@ -17,7 +17,8 @@ that count (packaging variants DigiKey lists apart) give a template a value only
 stored value.
 
 Values: DigiKey's parameters are matched to templates and turned into stored text exactly as for a DigiKey bag
-(part_parameters.py, with DigiKey's starter aliases and DigiKey's remembered mappings). Only parameters are taken: the
+(part_parameters.py, with DigiKey's starter aliases and DigiKey's remembered mappings), with the wanted templates as
+the category: a DigiKey parameter fills a wanted template of its quantity before any other template. Only parameters are taken: the
 part's name, manufacturer, MPN and supplier parts never come from here, and no DigiKey supplier part is created.
 
 Every way it can end is a DigiKeyFallbackStatus with a one-line message for the card; none of them blocks the receive.
@@ -103,7 +104,13 @@ def digikey_manufacturer_is_same_company(
 def _stored_values_by_template_id(
     product: DigiKeyProduct, wanted_template_ids: set[int], digikey_mappings: RememberedParameterMappings
 ) -> dict[int, DigiKeyFallbackValue]:
-    plan = part_parameter_plan_for(product.parameters, (), digikey_mappings, may_write_part_parameters=True)
+    plan = part_parameter_plan_for(
+        product.parameters,
+        (),
+        digikey_mappings,
+        may_write_part_parameters=True,
+        category_template_ids=frozenset(wanted_template_ids),
+    )
     return {
         entry.template.pk: DigiKeyFallbackValue(entry.template.pk, entry.value, entry.digikey_parameter.parameter_text)
         for entry in plan.entries

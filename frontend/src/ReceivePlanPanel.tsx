@@ -42,6 +42,7 @@ import {
 import {
   leftOutEmptyParametersLine,
   notFilledSummary,
+  provisionalParametersLine,
   parameterCanBeMapped,
   parameterPickerOptions,
   parameterPickerValue,
@@ -238,6 +239,11 @@ function PlanParametersSection({
       <Text size='sm' fw={600}>
         Part parameters from {supplierName}
       </Text>
+      {provisionalParametersLine(plan) && (
+        <Text size='xs' c='dimmed' data-plan-parameters-provisional='true'>
+          {provisionalParametersLine(plan)}
+        </Text>
+      )}
       {filled.length === 0 && (
         <Text size='xs' c='dimmed'>
           None of {supplierName}'s parameters fill an InvenTree parameter yet.

@@ -9,6 +9,7 @@ SETTINGS_SUB_TABS = (
     ('Remembered categories', 'remembered-categories'),
     ('Parameter mapping', 'parameter-mapping'),
     ('Starter categories', 'starter-categories'),
+    ('Duplicate parameters', 'duplicate-parameters'),
 )
 
 

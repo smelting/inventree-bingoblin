@@ -432,19 +432,21 @@ class PartParameterReceiveTest(PartParameterTestCase):
 
     def test_a_category_parameter_is_copied_and_updated_never_duplicated(self):
         PartCategoryParameterTemplate.objects.create(category=self.resistors, template=self.resistance, default_value='0')
-        PartCategoryParameterTemplate.objects.create(category=self.resistors, template=self.package, default_value='SMD')
+        assembly = ParameterTemplate.objects.create(name='Assembly')
+        PartCategoryParameterTemplate.objects.create(category=self.resistors, template=assembly, default_value='SMD')
         self.digikey_answers(product_33r0_with_category_chain())
         data = self.received()
         part_id = data['created']['part']['part_id']
         self.assertEqual(Parameter.objects.filter(model_id=part_id, model_type=self.part_content_type, template=self.resistance).count(), 1)
-        self.assertEqual(self.parameters_of(part_id), {'resistance': '33', 'Tolerance': '±1%', 'Package': 'SMD'})
+        self.assertEqual(self.parameters_of(part_id), {'resistance': '33', 'Tolerance': '±1%', 'Assembly': 'SMD'})
 
     def attach_category_templates_digikey_has_no_value_for(self):
-        """ESR and Ripple Current with empty defaults, as if the category held electrolytics too; Package's default
+        """ESR and Ripple Current with empty defaults, as if the category held electrolytics too; Assembly's default
         is SMD and resistance's empty default is filled from DigiKey."""
         esr = ParameterTemplate.objects.create(name='ESR', units='ohm')
         ripple_current = ParameterTemplate.objects.create(name='Ripple Current', units='A')
-        for template, default_value in ((esr, ''), (ripple_current, ''), (self.package, 'SMD'), (self.resistance, '')):
+        assembly = ParameterTemplate.objects.create(name='Assembly')
+        for template, default_value in ((esr, ''), (ripple_current, ''), (assembly, 'SMD'), (self.resistance, '')):
             PartCategoryParameterTemplate.objects.create(
                 category=self.resistors, template=template, default_value=default_value
             )
@@ -455,7 +457,7 @@ class PartParameterReceiveTest(PartParameterTestCase):
         self.digikey_answers(product_33r0_with_category_chain())
         data = self.received(receive_id='card-empty', leave_missing_parameters_empty=True)
         part_id = data['created']['part']['part_id']
-        self.assertEqual(self.parameters_of(part_id), {'resistance': '33', 'Tolerance': '±1%', 'Package': 'SMD'})
+        self.assertEqual(self.parameters_of(part_id), {'resistance': '33', 'Tolerance': '±1%', 'Assembly': 'SMD'})
         self.assertEqual(
             data['parameters_left_out_empty'],
             [
@@ -473,7 +475,7 @@ class PartParameterReceiveTest(PartParameterTestCase):
         data = self.received(leave_missing_parameters_empty=True)
         self.assertEqual(
             self.parameters_of(data['created']['part']['part_id']),
-            {'resistance': '33', 'Tolerance': '±1%', 'Package': 'SMD', 'ESR': '', 'Ripple Current': ''},
+            {'resistance': '33', 'Tolerance': '±1%', 'Assembly': 'SMD', 'ESR': '', 'Ripple Current': ''},
         )
         self.assertEqual(data['parameters_left_out_empty'], [])
 
