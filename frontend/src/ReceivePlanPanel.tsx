@@ -60,6 +60,8 @@ import { planPhotoLine, receivedDetailLines } from './partPhotoPresentation.ts';
 import { storedPricesLines } from './pricing.ts';
 import { missingPermissionText, receiveOutcomePresentation } from './receiveOutcomePresentation.ts';
 import type { ReceiveForm, ScanReceive } from './receiveQueue.ts';
+import type { ScannedLabel } from './scanEndpoint.ts';
+import { variantPickerQuestion } from './tiLabel.ts';
 
 export const PICKER_OPTIONS_SHOWN_AT_ONCE = 100;
 
@@ -267,10 +269,12 @@ function PlanPhotoNote({ plan, identify }: { plan: ReceivePlan; identify: Identi
 
 function VariantPicker({
   plan,
+  label,
   actions,
   disabled,
 }: {
   plan: ReceivePlan;
+  label: ScannedLabel | null;
   actions: ReceivePlanActions;
   disabled: boolean;
 }) {
@@ -278,7 +282,7 @@ function VariantPicker({
   return (
     <Stack gap={4} data-variant-picker='true'>
       <Text size='sm' fw={600}>
-        Which {supplierName} part number is this bag? {supplierName} did not know the label's number, so pick the variant.
+        {variantPickerQuestion(supplierName, label)}
       </Text>
       <Group gap='xs'>
         {plan.variant_options.map((option) => (
@@ -749,7 +753,7 @@ export function ReceivePlanPanel({
         disabled={formDisabled}
         actions={actions}
       />
-      {plan.variant_choice_needed && <VariantPicker plan={plan} actions={actions} disabled={formDisabled} />}
+      {plan.variant_choice_needed && <VariantPicker plan={plan} label={identify.label} actions={actions} disabled={formDisabled} />}
       {planNeedsCategory(plan) && (
         <CategoryPicker
           plan={plan}

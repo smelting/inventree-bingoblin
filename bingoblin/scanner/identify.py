@@ -1,5 +1,8 @@
 """Entry point: turn one scanner line (or a hand-typed supplier SKU) into a ScannedLabel.
 
+An ISO/IEC 15434 label is tried as DigiKey, then Mouser, then as TI's own 2D label (scanner/ti.py), which is received
+as a DigiKey part.
+
 A short code of letters, digits and hyphens that no supplier label has the shape of (the one-dimensional barcodes on
 a reel, such as LCSC reels' X plus 8 digits and AL plus 6 digits) is refused as not a supplier label, never read as a
 part number: the user types the supplier part number instead. For those two LCSC reel shapes the page preselects
@@ -8,7 +11,7 @@ LCSC for that.
 
 import re
 
-from . import digikey, lcsc, mouser
+from . import digikey, lcsc, mouser, ti
 from .iso15434 import looks_like_iso15434_envelope, parse_iso15434_envelope
 from .garbled_scan_detection import MANUFACTURER_PART_NUMBER_RULE, ScanAudit
 from .keyboard_wedge_normalization import normalize_keyboard_wedge_scan
@@ -34,8 +37,11 @@ def decode_scanned_barcode(typed_text: str) -> ScannedLabel:
             return digikey.parse_digikey_envelope(normalized_scan, envelope)
         if mouser.envelope_is_mouser(envelope):
             return mouser.parse_mouser_envelope(normalized_scan, envelope)
+        if ti.envelope_is_ti(envelope):
+            return ti.parse_ti_envelope(normalized_scan, envelope)
         raise UnrecognizedBarcodeError(
-            'This ISO/IEC 15434 label is neither a DigiKey nor a Mouser label; enter the supplier part number by hand.'
+            'This ISO/IEC 15434 label is neither a DigiKey nor a Mouser label, nor a TI 2D label; enter the supplier '
+            'part number by hand.'
         )
 
     if digikey.is_digikey_part_number(normalized_scan):

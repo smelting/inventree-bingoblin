@@ -39,6 +39,7 @@ from .errors import DigiKeyProductNotFoundError
 from .identity_check import (
     IdentityCheckOutcome,
     IdentityCheckResult,
+    IdentityConflict,
     ConflictKind,
     LabelIdentityClaim,
     LookupKind,
@@ -50,7 +51,7 @@ from .identity_check import (
     present_or_none,
     verified_identity_for_product,
 )
-from .products import DigiKeyProduct
+from .products import DigiKeyProduct, KeywordSearchResult
 from .rate_limit import RateLimitStatus
 
 MAXIMUM_CANDIDATES_TO_PICK_FROM = 5
@@ -386,14 +387,8 @@ class LabelLookupFlow:
             )
             return self.result(LabelLookupOutcome.NOT_FOUND, check, **search_fields)
 
-        try:
-            lookup = self.client.keyword_search(searched_mpn)
-        except self.not_found_error:
-            search_result = None
-        else:
-            self.rate_limit = lookup.rate_limit
-            search_result = lookup.result
-        exact_products = exact_manufacturer_part_number_matches(searched_mpn, search_result)
+        search_result = self.search_result_for(searched_mpn)
+        exact_products = self.exact_products_in(searched_mpn, search_result)
         search_is_truncated = bool(search_result and search_result.is_truncated)
         common = dict(looked_up_by=LookupKind.MANUFACTURER_PART_NUMBER, looked_up_value=searched_mpn)
         search_fields['exact_match_count'] = len(exact_products)
@@ -496,6 +491,25 @@ class LabelLookupFlow:
             **search_fields,
         )
 
+    def search_result_for(self, searched_mpn: str) -> KeywordSearchResult | None:
+        try:
+            lookup = self.client.keyword_search(searched_mpn)
+        except self.not_found_error:
+            return None
+        self.rate_limit = lookup.rate_limit
+        return lookup.result
+
+    def exact_products_in(
+        self, searched_mpn: str, search_result: KeywordSearchResult | None
+    ) -> tuple[DigiKeyProduct, ...]:
+        return exact_manufacturer_part_number_matches(searched_mpn, search_result)
+
+    def verified_product_notices(self, product: DigiKeyProduct) -> tuple[str, ...]:
+        return ()
+
+    def label_manufacturer_part_number_conflict(self, product: DigiKeyProduct) -> IdentityConflict | None:
+        return manufacturer_part_number_conflict(self.label_mpn, product) if self.label_mpn is not None else None
+
     def verified_by_search(
         self, product: DigiKeyProduct, how_it_was_chosen: str, common: dict, search_fields: dict
     ) -> LabelLookupResult:
@@ -513,9 +527,10 @@ class LabelLookupFlow:
                 f'number). This product\'s current {self.supplier_name} part numbers are '
                 f'{", ".join(product.digikey_product_numbers) or "(none)"}.'
             )
+        notices.extend(self.verified_product_notices(product))
         lifecycle_notices = lifecycle_notices_for_product(product)
         searched_mpn = common['looked_up_value']
-        if self.label_mpn is not None and (conflict := manufacturer_part_number_conflict(self.label_mpn, product)):
+        if conflict := self.label_manufacturer_part_number_conflict(product):
             check = IdentityCheckResult(
                 outcome=IdentityCheckOutcome.CONFLICT,
                 digikey_product=product,

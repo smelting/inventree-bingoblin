@@ -1,0 +1,316 @@
+{
+  "_fixture_provenance": "synthetic: written by hand in the shape of a recorded Product Information v4 keyword search response, for TI 2D labels (server tests, browser tests and wiki screenshots); not a DigiKey recording. One Texas Instruments product with its Cut Tape, Tape & Reel and Digi-Reel variations; DigiKey part numbers, product id, photo path and prices are dummies.",
+  "request": {
+    "method": "POST",
+    "path": "/products/v4/search/keyword",
+    "json_body": {
+      "Keywords": "TL082IDR",
+      "Limit": 50
+    }
+  },
+  "status_code": 200,
+  "rate_limit_headers": {
+    "x-ratelimit-limit": "1000",
+    "x-ratelimit-remaining": "950"
+  },
+  "body": {
+    "Products": [
+      {
+        "Description": {
+          "ProductDescription": "IC OPAMP JFET 2 CIRCUIT 8SOIC",
+          "DetailedDescription": "J-FET Amplifier 2 Circuit 8-SOIC"
+        },
+        "Manufacturer": {
+          "Id": 296,
+          "Name": "Texas Instruments"
+        },
+        "ManufacturerProductNumber": "TL082IDR",
+        "UnitPrice": 0.5,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/texas-instruments/TL082IDR/0000000",
+        "DatasheetUrl": "https://www.ti.com/lit/ds/symlink/tl082.pdf",
+        "PhotoUrl": "https://mm.digikey.com/Volume0/opasdata/d220001/medias/images/0000/8-SOIC.jpg",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "296-00000-1-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.5,
+                "TotalPrice": 0.5
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.4,
+                "TotalPrice": 4.0
+              }
+            ],
+            "MarketPlace": false,
+            "Supplier": {
+              "Id": 296,
+              "Name": "Texas Instruments"
+            },
+            "QuantityAvailableforPackageType": 10000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "296-00000-2-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 2500,
+                "UnitPrice": 0.15,
+                "TotalPrice": 375.0
+              },
+              {
+                "BreakQuantity": 5000,
+                "UnitPrice": 0.14,
+                "TotalPrice": 700.0
+              }
+            ],
+            "MarketPlace": false,
+            "Supplier": {
+              "Id": 296,
+              "Name": "Texas Instruments"
+            },
+            "QuantityAvailableforPackageType": 10000,
+            "MinimumOrderQuantity": 2500,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "296-00000-6-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.5,
+                "TotalPrice": 0.5
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.4,
+                "TotalPrice": 4.0
+              }
+            ],
+            "MarketPlace": false,
+            "Supplier": {
+              "Id": 296,
+              "Name": "Texas Instruments"
+            },
+            "QuantityAvailableforPackageType": 10000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "QuantityAvailable": 10000,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Parameters": [
+          {
+            "ParameterId": 990001,
+            "ParameterText": "Amplifier Type",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "J-FET"
+          },
+          {
+            "ParameterId": 990002,
+            "ParameterText": "Number of Circuits",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "2"
+          },
+          {
+            "ParameterId": 990003,
+            "ParameterText": "Mounting Type",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "Surface Mount"
+          },
+          {
+            "ParameterId": 990004,
+            "ParameterText": "Package / Case",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "8-SOIC (0.154\", 3.90mm Width)"
+          }
+        ],
+        "Category": {
+          "CategoryId": 32,
+          "ParentId": 0,
+          "Name": "Integrated Circuits (ICs)"
+        },
+        "Series": {
+          "Id": 0,
+          "Name": "-"
+        }
+      }
+    ],
+    "ProductsCount": 1,
+    "ExactMatches": [
+      {
+        "Description": {
+          "ProductDescription": "IC OPAMP JFET 2 CIRCUIT 8SOIC",
+          "DetailedDescription": "J-FET Amplifier 2 Circuit 8-SOIC"
+        },
+        "Manufacturer": {
+          "Id": 296,
+          "Name": "Texas Instruments"
+        },
+        "ManufacturerProductNumber": "TL082IDR",
+        "UnitPrice": 0.5,
+        "ProductUrl": "https://www.digikey.com/en/products/detail/texas-instruments/TL082IDR/0000000",
+        "DatasheetUrl": "https://www.ti.com/lit/ds/symlink/tl082.pdf",
+        "PhotoUrl": "https://mm.digikey.com/Volume0/opasdata/d220001/medias/images/0000/8-SOIC.jpg",
+        "ProductVariations": [
+          {
+            "DigiKeyProductNumber": "296-00000-1-ND",
+            "PackageType": {
+              "Id": 2,
+              "Name": "Cut Tape (CT)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.5,
+                "TotalPrice": 0.5
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.4,
+                "TotalPrice": 4.0
+              }
+            ],
+            "MarketPlace": false,
+            "Supplier": {
+              "Id": 296,
+              "Name": "Texas Instruments"
+            },
+            "QuantityAvailableforPackageType": 10000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "296-00000-2-ND",
+            "PackageType": {
+              "Id": 1,
+              "Name": "Tape & Reel (TR)"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 2500,
+                "UnitPrice": 0.15,
+                "TotalPrice": 375.0
+              },
+              {
+                "BreakQuantity": 5000,
+                "UnitPrice": 0.14,
+                "TotalPrice": 700.0
+              }
+            ],
+            "MarketPlace": false,
+            "Supplier": {
+              "Id": 296,
+              "Name": "Texas Instruments"
+            },
+            "QuantityAvailableforPackageType": 10000,
+            "MinimumOrderQuantity": 2500,
+            "DigiReelFee": 0.0
+          },
+          {
+            "DigiKeyProductNumber": "296-00000-6-ND",
+            "PackageType": {
+              "Id": 243,
+              "Name": "Digi-Reel®"
+            },
+            "StandardPricing": [
+              {
+                "BreakQuantity": 1,
+                "UnitPrice": 0.5,
+                "TotalPrice": 0.5
+              },
+              {
+                "BreakQuantity": 10,
+                "UnitPrice": 0.4,
+                "TotalPrice": 4.0
+              }
+            ],
+            "MarketPlace": false,
+            "Supplier": {
+              "Id": 296,
+              "Name": "Texas Instruments"
+            },
+            "QuantityAvailableforPackageType": 10000,
+            "MinimumOrderQuantity": 1,
+            "DigiReelFee": 7.0
+          }
+        ],
+        "QuantityAvailable": 10000,
+        "ProductStatus": {
+          "Id": 0,
+          "Status": "Active"
+        },
+        "Discontinued": false,
+        "EndOfLife": false,
+        "Parameters": [
+          {
+            "ParameterId": 990001,
+            "ParameterText": "Amplifier Type",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "J-FET"
+          },
+          {
+            "ParameterId": 990002,
+            "ParameterText": "Number of Circuits",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "2"
+          },
+          {
+            "ParameterId": 990003,
+            "ParameterText": "Mounting Type",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "Surface Mount"
+          },
+          {
+            "ParameterId": 990004,
+            "ParameterText": "Package / Case",
+            "ParameterType": "String",
+            "ValueId": "x",
+            "ValueText": "8-SOIC (0.154\", 3.90mm Width)"
+          }
+        ],
+        "Category": {
+          "CategoryId": 32,
+          "ParentId": 0,
+          "Name": "Integrated Circuits (ICs)"
+        },
+        "Series": {
+          "Id": 0,
+          "Name": "-"
+        }
+      }
+    ],
+    "SearchLocaleUsed": {
+      "Site": "US",
+      "Language": "en",
+      "Currency": "USD"
+    }
+  }
+}

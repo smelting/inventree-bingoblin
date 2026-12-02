@@ -137,6 +137,7 @@ import {
   writeRememberedStockLocationId,
 } from './stockLocationMemory';
 import { SupplierNameContext, supplierNameOfLabel } from './supplierWording';
+import { TI_2D_LABEL_FORMAT, TI_LABEL_EXPLANATION, TI_SHIP_TRACE_CODE_FIELD_NAME, isTiLabel, tiShipTraceCodeOf } from './tiLabel';
 
 const MANUFACTURER_PART_NUMBER_CHOICE = 'Manufacturer part number';
 const SUPPLIER_CHOICES = ['DigiKey', 'Mouser', 'LCSC'];
@@ -148,6 +149,7 @@ const BARCODE_FORMAT_DESCRIPTIONS: Record<string, string> = {
   supplier_sku_only: 'Part number barcode',
   manual_entry: 'Typed by hand',
   mpn_search: 'Manufacturer part number search',
+  [TI_2D_LABEL_FORMAT]: 'TI 2D label, matched to DigiKey',
 };
 
 function ValueOrAbsent({ value }: { value: string | number | null | undefined }) {
@@ -167,6 +169,7 @@ function labelFieldRows(label: ScannedLabel): [string, string | number | null][]
     ['Date code', label.date_code],
     ['Country of origin', label.country_of_origin],
     ['Customer part number', label.customer_part_number],
+    ...(isTiLabel(label) ? ([[TI_SHIP_TRACE_CODE_FIELD_NAME, tiShipTraceCodeOf(label)]] as [string, string | null][]) : []),
   ];
 }
 
@@ -231,6 +234,11 @@ function DecodedLabelCard({ label, typedText }: { label: ScannedLabel; typedText
   return (
     <Stack gap='sm'>
       <LabelBadges label={label} />
+      {isTiLabel(label) && (
+        <Alert color='blue' variant='light' title='TI label' data-ti-label-explanation='true'>
+          {TI_LABEL_EXPLANATION}
+        </Alert>
+      )}
       <Table withRowBorders={false} verticalSpacing={4}>
         <Table.Tbody>
           {labelFieldRows(label).map(([fieldName, value]) => (

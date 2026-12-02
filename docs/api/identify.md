@@ -108,6 +108,7 @@ The outcome decides what the page shows. Those marked **blocks** must not lead t
 | `mouser_request_rejected` | blocks | Mouser reported an error other than a key or limit problem. |
 | `mouser_malformed_response` | blocks | Mouser answered with something unreadable, so nothing was verified. |
 | `mouser_not_found` | asks | Mouser has no part with exactly this MPN (or typed Mouser part number). `digikey.manual_mpn_entry_offered` is true: ask for the MPN from the bag and send it as `typed_manufacturer_part_number`. |
+| `ti_no_digikey_match` | blocks | A TI 2D label whose TI part number (1P) DigiKey does not list exactly, made by Texas Instruments. `message` says so and names any other manufacturer DigiKey lists it by. Nothing is received; the label's lot, date code and ship trace code stay on the card. See [TI 2D labels](#ti-2d-labels). |
 | `mpn_search_choose_manufacturer` | asks | A typed MPN belongs to several manufacturers, or to one while a supplier failed or cut its list short. Show `mpn_search.manufacturers` with nothing preselected; send the picked `key` as `mpn_manufacturer_key`. |
 | `mpn_search_no_match` | asks | No configured supplier and no InvenTree part has exactly this MPN. Ask for the manufacturer on the bag (`mpn_typed_manufacturer_name`), or offer typing a supplier part number instead. |
 | `digikey_not_found` | asks | `digikey.manual_mpn_entry_offered` is true. Ask the user to type the MPN from the bag, then send it as `typed_manufacturer_part_number`. |
@@ -1340,6 +1341,32 @@ The part is looked up with Mouser's Search API, `POST https://api.mouser.com/api
 - A failure is one of the `mouser_*` outcomes, with `digikey_error` filled in as for DigiKey (never the key). Every failure blocks.
 
 BinGoblin waits at most 15 s, asks Mouser at most 30 times in any 60 s and 1,000 times in any 24 h per server process (Mouser's own limits per key), and keeps each answer for an hour. Failures are not kept.
+
+## TI 2D labels
+
+Texas Instruments' own label on reels, tubes, trays and bags is an ISO/IEC 15434 format-06 DataMatrix (`label.supplier` `"DigiKey"`, `barcode_format` `"ti_2d_label"`). It is recognised by `V0033317` (TI's supplier id) together with 1P and at least one identifier only TI prints (4W, 31T, 20L to 23L, 3Z, E), and none of DigiKey's or Mouser's markers; DigiKey and Mouser labels are tried first. A scan with backticks for GS decodes the same; one whose separators were lost is refused.
+
+| Field | Label JSON | Meaning |
+|---|---|---|
+| 1P | `manufacturer_part_number` | TI's orderable part number, the MPN, kept letter for letter (suffixes such as `R`, `T`, `/NOPB` included) |
+| P | `customer_part_number` | The customer's own part number, never the MPN; usually empty |
+| Q | `quantity` | Quantity in the container |
+| 31T | `lot_code` | Lot (batch) |
+| D | `date_code` | `YYWW`, optionally `+N` extra shelf-life years |
+| 23L | `country_of_origin` | Assembly country: ISO 3166 alpha-3 converted to alpha-2 (`MEX` becomes `MX`); an unknown code is kept as printed |
+| 1T | `data_identifier_fields` | Ship trace code, one per shipping container (not the lot) |
+| V, 4W, 2P, 6P, 20L to 22L, E, 3Z, L, 2T to 26T | `data_identifier_fields` | Kept as printed, not interpreted |
+
+`manufacturer_name` is always `"Texas Instruments"` and `supplier_sku` is null: a TI label names no supplier part. The label is looked up at DigiKey:
+
+- DigiKey's keyword search for exactly the 1P. Only products whose MPN equals it (case and surrounding spaces aside) and whose DigiKey manufacturer is named exactly `Texas Instruments` count. A suffix is never stripped or added.
+- The search follows the DigiKey fallback's quota rule: an answer DigiKey gave within the last hour is reused, and while fewer than 100 DigiKey requests are left today no new search is made (`digikey_rate_limited`, `message` says why).
+- One match: matched to InvenTree as a DigiKey bag. `notices` says it is a TI label matched to DigiKey by the TI part number with manufacturer Texas Instruments, and why. The receive plan always asks which DigiKey packaging the bag is (`variant_choice_needed`, see [receive.md](receive.md#ti-2d-labels)).
+- Several matches, or one in a search DigiKey cut short: `choose_digikey_candidate`.
+- None: `ti_no_digikey_match`. Nothing is received.
+- `typed_manufacturer_part_number` never applies (listed in `rejected_choices`). No DigiKey credentials: `credentials_not_set`, its `message` naming the TI label.
+
+Engineering material (4W `SWR`) and every other field give no warning. TI's own API is not used.
 
 ## Manufacturer part number search
 

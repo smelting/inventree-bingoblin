@@ -312,6 +312,16 @@ A Mouser bag is received the same way, with these differences:
 - A label-versus-Mouser conflict is resolved and recorded as for DigiKey (`identity_conflict_resolutions`), the note reading `label and Mouser disagreed, chosen: …`.
 - Remembered manufacturers, categories and parameter mappings are Mouser's own (`remembered_*_mouser` in the plugin's metadata); `DELETE` takes `?supplier=Mouser`.
 
+## TI 2D labels
+
+A TI 2D label ([identify.md](identify.md#ti-2d-labels)) is received as a DigiKey bag, with these differences:
+
+- The label names no DigiKey part number, so `variant_choice_needed` is always true: the user picks the DigiKey packaging (Cut Tape, Tape & Reel, Digi-Reel) and sends it as `digikey_variant_product_number`. Nothing is guessed.
+- Manufacturer, part, DigiKey supplier part, parameters, photo and prices come from DigiKey, as for a DigiKey bag. Mouser and LCSC are not asked.
+- The lot (31T) is the batch.
+- Receipt metadata under `bingoblin`: `digikey_product_number` is the picked packaging, plus `ti_ship_trace_code` (1T); `lot_code`, `date_code`, `country_of_origin` (alpha-2), `label_quantity` and the raw scan as for DigiKey. The tracking note says `TI label, ship trace code <1T>`.
+- `receipt_key` is `ti:trace:<1P>|<1T>|<31T>` (the lot empty when the label has none), null unless the label has 1P and 1T. A previous receipt of the same container is one with the same `receipt_key`. **Provisional:** chosen from TI's published label spec; real TI-store scans may change which fields it holds.
+
 ## Manufacturer part number search
 
 A typed MPN searched at every configured supplier ([identify.md](identify.md#manufacturer-part-number-search)) is received the same way, with these differences. The bag has no supplier origin, so nothing names it:

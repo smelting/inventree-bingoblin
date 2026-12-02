@@ -53,6 +53,7 @@ export type IdentifyOutcome =
   | 'choose_manufacturer'
   | 'mpn_search_choose_manufacturer'
   | 'mpn_search_no_match'
+  | 'ti_no_digikey_match'
   | 'choose_existing_part'
   | 'add_stock_to_existing_part'
   | 'new_part';

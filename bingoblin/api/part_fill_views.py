@@ -30,7 +30,7 @@ from ..checking.part_fill_sources import (
     part_fill_sources_of_part,
     scan_attributes_of,
 )
-from ..receiving.digikey_parameter_fallback import DIGIKEY_DAILY_REQUESTS_KEPT_IN_RESERVE
+from ..suppliers.digikey_api.rate_limit import DIGIKEY_DAILY_REQUESTS_KEPT_IN_RESERVE
 from ..receiving.django_catalog import part_record
 from ..receiving.identify_response_json import part_json
 from .check_views import CheckRefused, PartCheckView, refused_response
