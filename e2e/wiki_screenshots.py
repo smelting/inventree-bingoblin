@@ -158,6 +158,9 @@ DIGIKEY_PHOTO_HOST_ROUTE = '**://mm.digikey.com/**'
 PARAMETERS_PATH = '/api/parameter/'
 USER_SETTINGS_PATH = '/api/settings/user/'
 DISPLAY_HISTORY_TAB_SETTING_KEY = 'DISPLAY_HISTORY_TAB'
+PART_FILL_PANEL_KEY = 'bingoblin-part-fill'
+PART_PAGE_MOUSER_SKU = '80-C0805C152K5RAC'
+PART_PAGE_AGED_VALUES = {'Capacitance': '1500 pF', 'Tolerance': '±20%'}
 
 
 @dataclasses.dataclass
@@ -758,6 +761,70 @@ def existing_stock_hint_scene(receive_page, catalog: WikiCatalog, screenshot_wri
     receive_page.scan_card(1).locator('[data-existing-stock]').wait_for(state='visible')
     receive_page.scan_input.click()
     save_card_down_to(receive_page, screenshot_writer, 1, '[data-existing-stock]', 'receive-existing-stock-hint')
+
+
+def part_page_fill_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
+    """The capacitor as a part made by hand in InvenTree, with a DigiKey and a Mouser supplier part, its Capacitance
+    written the old way, another Tolerance and no photo: the panel on its part page with the source picker open, the
+    preview, and the part after Apply."""
+    rest_api = catalog.rest_api
+    manufacturer = rest_api.companies_named(CAPACITOR_MANUFACTURER_NAME)[0]
+    digikey_supplier = rest_api.companies_named(DIGIKEY_SUPPLIER_NAME)[0]
+    mouser_supplier = rest_api.create_company(MOUSER_SUPPLIER_NAME, is_manufacturer=False, is_supplier=True)
+    part = rest_api.create(
+        '/api/part/',
+        {
+            'name': 'KEMET 1.5nF 0805 capacitor',
+            'IPN': 'CAP-1N5-0805',
+            'description': 'Ceramic capacitor',
+            'category': catalog.category['pk'],
+            'component': True,
+            'purchaseable': True,
+        },
+    )
+    manufacturer_part = rest_api.create_manufacturer_part(part['pk'], manufacturer['pk'], CAPACITOR_MANUFACTURER_PART_NUMBER)
+    rest_api.create_supplier_part(part['pk'], digikey_supplier['pk'], CAPACITOR_DIGIKEY_PART_NUMBER, manufacturer_part['pk'])
+    rest_api.create_supplier_part(part['pk'], mouser_supplier['pk'], PART_PAGE_MOUSER_SKU, manufacturer_part['pk'])
+    existing_parameters = rest_api.request(
+        'GET', PARAMETERS_PATH, params={'model_type': 'part.part', 'model_id': part['pk'], 'template_detail': True}
+    )
+    existing_by_name = {each['template_detail']['name']: each for each in existing_parameters}
+    for template_name, value in PART_PAGE_AGED_VALUES.items():
+        if template_name in existing_by_name:
+            rest_api.request('PATCH', f'{PARAMETERS_PATH}{existing_by_name[template_name]["pk"]}/', json={'data': value})
+        else:
+            rest_api.create_part_parameter(part['pk'], catalog.templates_by_name[template_name]['pk'], value)
+
+    page = receive_page.page.context.new_page()
+    page.goto(f'{receive_page.page.url.split("/web/")[0]}/web/part/{part["pk"]}/{PART_FILL_PANEL_KEY}')
+    panel = page.locator(f'[data-part-fill-panel="{part["pk"]}"]')
+    panel.wait_for(state='visible', timeout=30_000)
+    page.locator('[data-part-fill-source-picker]').click()
+    page.get_by_role('option').first.wait_for()
+    tidy_inventree_page(page)
+    screenshot_writer.save(page, 'part-page-fill-sources')
+    page.keyboard.press('Escape')
+
+    panel.locator('button[data-part-fill-preview]').click()
+    check = panel.locator('[data-check-panel="part_check"]')
+    check.wait_for(state='visible', timeout=30_000)
+    check.locator('[data-check-parameter="Capacitance"]').wait_for()
+    for folded_group_toggle in check.locator('button[data-check-parameters-toggle]').all():
+        folded_group_toggle.click()
+    leave_the_rest_of_the_category_parameters_empty(check)
+    tidy_inventree_page(page)
+    screenshot_writer.save_top_of(panel, panel.locator('button[data-check-apply="part_check"]'), 'part-page-fill-preview')
+
+    check.locator('button[data-check-apply="part_check"]').click()
+    panel.locator('[data-check-result="checked"]').wait_for(state='visible', timeout=30_000)
+    tidy_inventree_page(page)
+    page.evaluate('window.scrollTo(0, 0)')
+    screenshot_writer.save(page, 'part-page-fill-applied')
+    page.close()
+
+
+def test_take_part_page_screenshots(wiki_catalog, wiki_page, screenshot_writer):
+    part_page_fill_scenes(wiki_page, wiki_catalog, screenshot_writer)
 
 
 def test_take_existing_stock_hint_screenshot(wiki_catalog, wiki_page, screenshot_writer):

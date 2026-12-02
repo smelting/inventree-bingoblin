@@ -38,6 +38,7 @@ It is built around one rule: **the component's identity must be right.** The man
 - **Part parameters.** A new part gets DigiKey's parameters (resistance, tolerance, package, ...) in the InvenTree parameter templates you made. A template with DigiKey's parameter name is filled; any other DigiKey parameter can be mapped to a template once, on the card. Numbers with units are stored only when certain, never guessed. Every template of the part's category is accounted for: one no supplier filled is shown on the card to type in (an LCSC or Mouser bag first gets DigiKey's value for it, labelled "from DigiKey"), and Receive waits until each is filled or you tick "leave the rest empty". A receive never changes an existing part; Part check can (below).
 - **Stock check mode.** Scan a bag you already have, type what you counted, and BinGoblin records it on the stock item that bag was received into, through InvenTree's own stock count (with a tracking entry). Before and after quantities are shown.
 - **Part check mode.** Scan a bag of an existing part to compare its parameters and photo with DigiKey. Missing values are ticked, values that differ are shown side by side and left unticked, and only what you tick is written. Use it to fix parts received before 0.4.1, whose values had doubled units.
+- **Fill from supplier on the part page.** InvenTree's own part page gets a "Fill from supplier" panel: the same part check, without a bag. It uses the part's DigiKey supplier part by default, else its Mouser or LCSC one, else its MPN and manufacturer; with several to choose from you pick. Preview shows the matched product and why, then the ticks; Apply writes only what you tick.
 - **Starter categories.** One click creates a recommended electronics category tree: 17 families, 74 leaves and 217 parameter templates named after DigiKey's parameters, with the LCSC and Mouser names for the same parameters and categories. Only what is missing is created, and nothing is changed or deleted. A receive then fills a template from a supplier's differently named parameter (a "starter alias"), and suggests the starter leaf for a DigiKey, LCSC or Mouser category nobody has picked yet. You confirm the suggestion before it is used.
 - **Supplier prices.** A receive or check saves the supplier's quantity price breaks for the bag's SKU as InvenTree supplier price breaks, in the supplier's currency, and the card shows the price table. An optional periodic refresh keeps every DigiKey, Mouser and LCSC supplier part's prices current inside each supplier's quota and flags parts the supplier reports obsolete or no longer lists. See [Supplier prices](#supplier-prices).
 - **Remembered choices.** Your manufacturer, category and parameter-mapping picks are remembered and reused on later scans. You can list and forget them.
@@ -184,6 +185,14 @@ A typed manufacturer part number can be checked too: the part is found by MPN an
 
 Details: [Check Mode](https://github.com/smelting/inventree-bingoblin/wiki/Check-Mode).
 
+### On the part page
+
+No bag at hand? Open the part in InvenTree and pick the **Fill from supplier** panel. It lists the part's DigiKey, Mouser and LCSC supplier parts and its manufacturer parts, preselects one only when it is certain which (DigiKey first, then Mouser, then LCSC, then the MPN and manufacturer), and says why. **Preview** identifies the product exactly as a scan would, names it, and shows the part check: empty values ticked, differing ones unticked, the photo when the part has none, the category's missing parameters to fill or leave. When the product is not certain, or is another part, nothing is offered. Viewing needs `part.view`, **Apply ticked changes** needs `part.change`, and the DigiKey requests kept in reserve for scanning are never spent here. What was applied is recorded in the part's metadata, as for a part check.
+
+![The Fill from supplier panel on a part page: the matched KEMET capacitor, a differing tolerance left unticked, missing values ticked](docs/images/part-page-fill-preview.png)
+
+Details: [Part Page](https://github.com/smelting/inventree-bingoblin/wiki/Part-Page) and [docs/api/part-fill.md](docs/api/part-fill.md).
+
 ## Supported scanners
 
 Any USB 2D scanner that works as a keyboard (HID keyboard-wedge) and ends each scan with Enter should work.
@@ -211,8 +220,9 @@ More: [Scanner Setup](https://github.com/smelting/inventree-bingoblin/wiki/Scann
 | 6 | Starter categories: a recommended category tree with parameter templates | Done in 0.7.0 |
 | 7 | BinGoblin page with Scan and Settings tabs | Done in 0.8.0 |
 | 8 | Manufacturer part number search for bags with no supplier label | Done in 0.16.0 |
+| 9 | Fill from supplier on InvenTree's part page | Done in 0.17.0 |
 | 10 | Supplier prices: price breaks on receive and check, periodic refresh | Done in 0.18.0 |
-| Later | Part check button on the part page, bulk part check, check out stock from a rescan | Planned |
+| Later | Bulk part check, check out stock from a rescan | Planned |
 
 ## Documentation
 

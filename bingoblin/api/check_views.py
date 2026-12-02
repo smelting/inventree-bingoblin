@@ -78,7 +78,7 @@ REPLAYED_CHECK_NOTICE = (
 MAXIMUM_PARAMETER_SELECTIONS = 200
 
 
-class _CheckRefused(Exception):
+class CheckRefused(Exception):
     """Raised inside the transaction to roll it back and answer with this outcome."""
 
     def __init__(self, outcome: str, message: str, **extra):
@@ -145,7 +145,10 @@ class _CheckView(APIView):
     request_serializer_class = CheckRequestSerializer
 
     def post(self, request, *args, **kwargs):
-        check_request = self.request_serializer_class(data=request.data)
+        request_data = self.request_data(request, **kwargs)
+        if isinstance(request_data, Response):
+            return request_data
+        check_request = self.request_serializer_class(data=request_data)
         check_request.is_valid(raise_exception=True)
         attributes = check_request.validated_data
         label = decoded_label_or_error_response(attributes)
@@ -173,6 +176,9 @@ class _CheckView(APIView):
         if isinstance(looked_up, IdentifyResult):
             identify_json = add_check_plan_to_identify_json(identify_response_json_with_receive_plan(looked_up, None), None)
             return refused_response(identify_json, 'not_checkable', f'This bag cannot be checked yet: {looked_up.message}')
+        late_refusal = self.refusal_after_lookup(identify_request)
+        if late_refusal is not None:
+            return refused_response(None, late_refusal.outcome, late_refusal.message, **late_refusal.extra)
 
         identify_json = None
         try:
@@ -200,7 +206,7 @@ class _CheckView(APIView):
                 self.check_identified_part(attributes, result, check_plan)
                 written = self.written_check(attributes, check_plan, result.label, request.user, check_id, now_iso8601)
                 supplier_prices = stored_supplier_prices_on_check(receive_plan, request.user, now_iso8601)
-        except _CheckRefused as refusal:
+        except CheckRefused as refusal:
             return refused_response(identify_json, refusal.outcome, refusal.message, **refusal.extra)
         except CategoryParameterRefused as refusal:
             return refused_response(
@@ -220,18 +226,25 @@ class _CheckView(APIView):
     @staticmethod
     def check_identified_part(attributes: dict, result: IdentifyResult, check_plan: CheckPlan | None) -> None:
         if check_plan is None:
-            raise _CheckRefused('not_checkable', f'This bag cannot be checked yet: {result.message}')
+            raise CheckRefused('not_checkable', f'This bag cannot be checked yet: {result.message}')
         if check_plan.blocked_reason:
-            raise _CheckRefused('not_checkable', f'This bag cannot be checked: {check_plan.blocked_reason}')
+            raise CheckRefused('not_checkable', f'This bag cannot be checked: {check_plan.blocked_reason}')
         expected_part_id = attributes.get('expected_part_id')
         if expected_part_id is not None and expected_part_id != check_plan.part.pk:
-            raise _CheckRefused(
+            raise CheckRefused(
                 'not_checkable',
                 f'This bag changed since it was shown: it is now part "{check_plan.part.full_name}". Check the card '
                 'again.',
             )
 
-    def refusal_before_lookup(self, attributes: dict) -> _CheckRefused | None:
+    def request_data(self, request, **kwargs) -> dict | Response:
+        """The request body to validate; a subclass may build it, or answer instead (a Response)."""
+        return request.data
+
+    def refusal_before_lookup(self, attributes: dict) -> CheckRefused | None:
+        return None
+
+    def refusal_after_lookup(self, identify_request) -> CheckRefused | None:
         return None
 
     def accepted_category_proposal_ids(self, attributes: dict) -> set[int] | None:
@@ -271,9 +284,9 @@ class StockCheckView(_CheckView):
     mode = CheckMode.STOCK_CHECK
     request_serializer_class = StockCheckRequestSerializer
 
-    def refusal_before_lookup(self, attributes: dict) -> _CheckRefused | None:
+    def refusal_before_lookup(self, attributes: dict) -> CheckRefused | None:
         if whole_count_or_none(attributes.get('counted_quantity')) is None:
-            return _CheckRefused('quantity_invalid', 'Type the counted quantity: a whole number, 0 or more.')
+            return CheckRefused('quantity_invalid', 'Type the counted quantity: a whole number, 0 or more.')
         return None
 
     def replayed_check_or_none(self, check_id: str | None, user, label) -> Response | None:
@@ -292,7 +305,7 @@ class StockCheckView(_CheckView):
         stock_item_id = positive_whole_number_or_none(attributes.get('stock_item_id'))
         candidate = stock_check.candidate(stock_item_id)
         if candidate is None:
-            raise _CheckRefused(
+            raise CheckRefused(
                 'stock_item_invalid',
                 'Pick which stock item this bag is.'
                 if stock_item_id is None
@@ -301,7 +314,7 @@ class StockCheckView(_CheckView):
             )
         count = whole_count_or_none(attributes.get('counted_quantity'))
         if count_would_delete_stock_item(candidate.stock_item, count):
-            raise _CheckRefused(
+            raise CheckRefused(
                 'quantity_invalid',
                 f'Counting stock item {candidate.stock_item.pk} to 0 would delete it in InvenTree, which BinGoblin '
                 'leaves to InvenTree itself. Remove the stock item there.',
@@ -358,6 +371,9 @@ class PartCheckView(_CheckView):
     def accepted_category_proposal_ids(self, attributes: dict) -> set[int] | None:
         return {each['parameter_template_id'] for each in attributes.get('parameter_selections') or ()}
 
+    def extra_record_fields(self, attributes: dict) -> dict:
+        return {}
+
     def replayed_check_or_none(self, check_id: str | None, user, label) -> Response | None:
         part = part_checked_by_check_id(check_id)
         if part is None:
@@ -374,7 +390,7 @@ class PartCheckView(_CheckView):
         refusal = refusal_message_for(category_parameters) if category_parameters is not None else None
         if refusal is not None:
             outcome, message = refusal
-            raise _CheckRefused(
+            raise CheckRefused(
                 outcome, message, category_parameter_errors=category_parameter_errors_json(category_parameters)
             )
         selections = tuple(
@@ -402,6 +418,7 @@ class PartCheckView(_CheckView):
                 recorded_conflict_resolution_json(each, user.get_username(), now_iso8601)
                 for each in check_plan.identity_conflict_resolutions
             ],
+            **self.extra_record_fields(attributes),
         }
         if check_id:
             record_part_check(check_plan.part.pk, check_id, record)

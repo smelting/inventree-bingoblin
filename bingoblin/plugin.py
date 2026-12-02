@@ -1,10 +1,12 @@
-"""Plugin registration: settings, the scan, identify, receive, check, picker, remembered-choice and starter-category
-endpoints, the receiving page route and its navigation entry."""
+"""Plugin registration: settings, the scan, identify, receive, check, part fill, picker, remembered-choice and
+starter-category endpoints, the receiving page route and its navigation entry, and the part page's fill panel."""
 
 from django.urls import path
 
+from part.models import Part
 from plugin import InvenTreePlugin
 from plugin.mixins import ScheduleMixin, SettingsMixin, UrlsMixin, UserInterfaceMixin
+from users.permissions import check_user_role
 
 from . import PLUGIN_VERSION
 from .api.catalog_views import (
@@ -29,6 +31,7 @@ from .api.duplicate_parameter_views import (
     DuplicateParameterMergeView,
     DuplicateParameterPreviewView,
 )
+from .api.part_fill_views import PartFillApplyView, PartFillPreviewView, PartFillSourcesView
 from .api.pricing_views import PriceRefreshNowView, PriceRefreshStatusView
 from .api.receive_views import ReceiveView
 from .api.scan_views import ScanBarcodeView
@@ -58,6 +61,7 @@ from .suppliers.supplier_profiles import (
 )
 
 RECEIVE_PAGE_ROUTE_PATH = 'receive'
+PART_FILL_PANEL_KEY = 'bingoblin-part-fill'
 DIGIKEY_CLIENT_ID_SETTING = 'DIGIKEY_CLIENT_ID'
 DIGIKEY_CLIENT_SECRET_SETTING = 'DIGIKEY_CLIENT_SECRET'
 LCSC_LOOKUPS_SETTING = 'LCSC_LOOKUPS'
@@ -268,6 +272,9 @@ class BinGoblinPlugin(ScheduleMixin, SettingsMixin, UrlsMixin, UserInterfaceMixi
             path('pricing/refresh/', PriceRefreshNowView.as_view(plugin=self), name='pricing-refresh'),
             path('stock-check/', StockCheckView.as_view(plugin=self), name='stock-check'),
             path('part-check/', PartCheckView.as_view(plugin=self), name='part-check'),
+            path('part-fill/<int:part_id>/', PartFillSourcesView.as_view(plugin=self), name='part-fill-sources'),
+            path('part-fill/<int:part_id>/preview/', PartFillPreviewView.as_view(plugin=self), name='part-fill-preview'),
+            path('part-fill/<int:part_id>/apply/', PartFillApplyView.as_view(plugin=self), name='part-fill-apply'),
             path('part-categories/', PartCategoryListView.as_view(plugin=self), name='part-categories'),
             path('stock-locations/', StockLocationListView.as_view(plugin=self), name='stock-locations'),
             path(
@@ -335,6 +342,27 @@ class BinGoblinPlugin(ScheduleMixin, SettingsMixin, UrlsMixin, UserInterfaceMixi
                 'title': 'BinGoblin',
                 'source': self.plugin_static_file('ReceivePage.js:renderReceivePage'),
                 'options': {'path': RECEIVE_PAGE_ROUTE_PATH},
+            }
+        ]
+
+    def get_ui_panels(self, request, context, **kwargs):
+        """The "Fill from supplier" panel on InvenTree's part page, for a user who may view parts, on a part that is
+        purchaseable or has a manufacturer or supplier part (an assembly built in house has no supplier to fill from)."""
+        context = context or {}
+        if context.get('target_model') != 'part' or not str(context.get('target_id') or '').isdigit():
+            return []
+        if not check_user_role(request.user, 'part', 'view'):
+            return []
+        part = Part.objects.filter(pk=int(context['target_id'])).first()
+        if part is None or not (part.purchaseable or part.manufacturer_parts.exists() or part.supplier_parts.exists()):
+            return []
+        return [
+            {
+                'key': PART_FILL_PANEL_KEY,
+                'title': 'Fill from supplier',
+                'description': 'Fill this part\'s parameters and photo from DigiKey, Mouser or LCSC',
+                'icon': 'ti:wand:outline',
+                'source': self.plugin_static_file('PartFillPanel.js:renderPartFillPanel'),
             }
         ]
 

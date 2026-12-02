@@ -1,8 +1,24 @@
 {
+  "_scanEndpoint-B3QwyjK0.js": {
+    "file": "assets/scanEndpoint-B3QwyjK0.js",
+    "name": "scanEndpoint"
+  },
+  "src/PartFillPanel.tsx": {
+    "file": "PartFillPanel-BoOrjlVK.js",
+    "name": "PartFillPanel",
+    "src": "src/PartFillPanel.tsx",
+    "isEntry": true,
+    "imports": [
+      "_scanEndpoint-B3QwyjK0.js"
+    ]
+  },
   "src/ReceivePage.tsx": {
-    "file": "ReceivePage-DV18ZOyS.js",
+    "file": "ReceivePage-CIi8xmC3.js",
     "name": "ReceivePage",
     "src": "src/ReceivePage.tsx",
-    "isEntry": true
+    "isEntry": true,
+    "imports": [
+      "_scanEndpoint-B3QwyjK0.js"
+    ]
   }
 }
