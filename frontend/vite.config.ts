@@ -22,7 +22,7 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       preserveEntrySignatures: 'exports-only',
-      input: ['./src/ReceivePage.tsx'],
+      input: ['./src/ReceivePage.tsx', './src/PartFillPanel.tsx'],
       output: [
         {
           dir: '../bingoblin/static',

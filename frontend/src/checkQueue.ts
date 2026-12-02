@@ -38,6 +38,7 @@ import type {
   ParameterCheck,
   ParameterSelection,
   PartCheckPlan,
+  PartCheckRequestBody,
   PartPhotoCheck,
   StockCheckCandidate,
   StockCheckPlan,
@@ -222,6 +223,24 @@ export function checkDecision(attempt: ScanAttempt): CheckDecision {
   }
   const partPlan = plan.part_check;
   if (!partPlan) return refused(null);
+  const partFields = partCheckFields(partPlan, form);
+  return partFields.fields ? { body: { ...common, ...partFields.fields }, reason: null } : refused(partFields.reason);
+}
+
+export type PartCheckFields = Pick<
+  PartCheckRequestBody,
+  'parameter_selections' | 'photo_action' | 'category_parameter_values' | 'leave_missing_parameters_empty'
+>;
+
+/**
+ * What a part check's Apply writes, from the plan and the ticks: the ticked rows and kept proposals, the photo action
+ * and the category template values; null with the reason while a category template is blank or nothing is ticked.
+ * Shared by the scan card and the part page panel, so both send the same decisions.
+ */
+export function partCheckFields(
+  partPlan: PartCheckPlan,
+  form: CheckForm,
+): { fields: PartCheckFields | null; reason: string | null } {
   const categoryParameters = categoryParametersAsTicked(partPlan, form);
   const categoryInputs = checkCategoryParameterInputsOf(form);
   const parameterSelections = [
@@ -235,14 +254,11 @@ export function checkDecision(attempt: ScanAttempt): CheckDecision {
   const typedCategoryValues = categoryFields.category_parameter_values.filter((each) => each.value.trim() !== '');
   const photoAction = photoIsTicked(partPlan.photo, form) ? (partPlan.photo.status as 'add' | 'replace') : null;
   const categoryBlocker = categoryParametersBlockerText(categoryParameters, categoryInputs);
-  if (categoryBlocker) return refused(categoryBlocker);
+  if (categoryBlocker) return { fields: null, reason: categoryBlocker };
   if (parameterSelections.length === 0 && photoAction === null && typedCategoryValues.length === 0) {
-    return refused('Nothing is ticked, so nothing would change.');
+    return { fields: null, reason: 'Nothing is ticked, so nothing would change.' };
   }
-  return {
-    body: { ...common, parameter_selections: parameterSelections, photo_action: photoAction, ...categoryFields },
-    reason: null,
-  };
+  return { fields: { parameter_selections: parameterSelections, photo_action: photoAction, ...categoryFields }, reason: null };
 }
 
 function withCheckUpdated(
