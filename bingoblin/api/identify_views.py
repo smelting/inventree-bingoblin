@@ -7,7 +7,7 @@ scan good. Every follow-up answer is checked against a fresh DigiKey lookup and 
 is 200 with an outcome for every DigiKey failure; 400 only for a request that is malformed or not a supported label.
 """
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from django.utils import timezone
 
@@ -317,30 +317,42 @@ class IdentifyLabelView(APIView):
     def post(self, request, *args, **kwargs):
         identify_request = IdentifyRequestSerializer(data=request.data)
         identify_request.is_valid(raise_exception=True)
-        attributes = identify_request.validated_data
-        label = decoded_label_or_error_response(attributes)
-        if isinstance(label, Response):
-            return label
-        identify_request = identify_request_from_attributes(attributes, label, request.user.get_username())
-        identify_request, looked_up = look_up_identify_request(identify_request, self.plugin)
-        if isinstance(looked_up, IdentifyResult):
-            result = looked_up
-        else:
-            result = match_verified_lookup_to_inventree(
-                identify_request,
-                looked_up,
-                catalog_for_identify_request(self.plugin, identify_request),
-                timezone.now().isoformat(),
-            )
-        plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
-        identify_json = identify_response_json_with_receive_plan(result, plan)
-        check_mode = attributes.get('check_mode')
-        check_plan = (
-            check_plan_for(result, identify_request, CheckMode(check_mode), self.plugin, request.user)
-            if check_mode
-            else None
+        identified = identified_for_attributes(self.plugin, identify_request.validated_data, request.user)
+        return identified if isinstance(identified, Response) else Response(identified.identify_json)
+
+
+@dataclass(frozen=True)
+class Identified:
+    """What /identify/ answers (identify_json) and what it was built from; check_plan is None without check_mode."""
+
+    identify_request: IdentifyRequest
+    result: IdentifyResult
+    check_plan: object
+    identify_json: dict
+
+
+def identified_for_attributes(plugin, attributes: dict, user) -> Identified | Response:
+    """The whole of /identify/ for validated request attributes: decode, look up, match, plan; the 400 response for a
+    scan that is not a supported label. Writes nothing."""
+    label = decoded_label_or_error_response(attributes)
+    if isinstance(label, Response):
+        return label
+    identify_request = identify_request_from_attributes(attributes, label, user.get_username())
+    identify_request, looked_up = look_up_identify_request(identify_request, plugin)
+    if isinstance(looked_up, IdentifyResult):
+        result = looked_up
+    else:
+        result = match_verified_lookup_to_inventree(
+            identify_request,
+            looked_up,
+            catalog_for_identify_request(plugin, identify_request),
+            timezone.now().isoformat(),
         )
-        return Response(add_check_plan_to_identify_json(identify_json, check_plan))
+    plan = receive_plan_for_request(result, identify_request, plugin, user)
+    identify_json = identify_response_json_with_receive_plan(result, plan)
+    check_mode = attributes.get('check_mode')
+    check_plan = check_plan_for(result, identify_request, CheckMode(check_mode), plugin, user) if check_mode else None
+    return Identified(identify_request, result, check_plan, add_check_plan_to_identify_json(identify_json, check_plan))
 
 
 def remembered_choice_listing_json(choice, catalog: DjangoInventreeCatalog) -> dict:
