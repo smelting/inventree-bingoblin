@@ -25,11 +25,13 @@ It is built around one rule: **the component's identity must be right.** The man
 | DigiKey | Yes: picked and prepacked bags (2D DataMatrix), and the 1D part number barcode | Yes, via the DigiKey API | Yes |
 | Mouser | Yes: the 2D DataMatrix on Mouser bags | Yes, via the Mouser Search API (free key) | Yes |
 | LCSC | Yes: the QR code on LCSC bags | Yes, via LCSC's public product data (no key needed) | Yes |
+| No supplier (MPN only) | Type the MPN: "Manufacturer part number" in the manual entry | Yes: searched at DigiKey and Mouser at once (LCSC cannot be searched by MPN) | Yes, with no supplier part unless you tick one |
 
 - **BinGoblin page** in the InvenTree web UI. Scans queue in order and none are dropped, even if you scan faster than the server answers.
 - **DigiKey lookup.** Every good scan is checked against DigiKey's Product Information API. A label that disagrees with DigiKey waits until you choose, per difference, the label's value, DigiKey's or (for the MPN, after confirming you checked the bag) a typed one; the choices are recorded with the stock item or check. A cut-tape number DigiKey no longer lists is recognised as the same part in other packaging.
 - **Mouser lookup.** A Mouser bag is looked up by its MPN with Mouser's Search API, exactly. The manufacturer name on the label (often short, like "TI") must agree with Mouser's through an exact name or a remembered pick, or you are asked. Several Mouser part numbers for one MPN make you pick. Manufacturer, category, attributes and photo come from Mouser, and Mouser is its own supplier company with its own remembered choices. Needs a free Mouser Search API key in the plugin settings.
 - **LCSC lookup.** An LCSC bag is looked up by its LCSC part number (C17168) on LCSC's public product data; no account or key is needed. A label whose MPN or part number LCSC does not confirm waits for the same per-difference choice. Manufacturer, category, parameters and photo come from LCSC, and LCSC is its own supplier company with its own remembered choices.
+- **Manufacturer part number search.** For a bag with no supplier label, pick "Manufacturer part number" and type the MPN. DigiKey and Mouser are searched at the same time, each only when configured, and a failing one never stops the other. Only an exact MPN counts (case and surrounding spaces aside; `#PBF` or `-TR` variants are different parts). One manufacturer is used as is; several are shown for you to pick, with nothing preselected; none lets you type the manufacturer or retry with a supplier part number. You pick which supplier's data fills the card (DigiKey by default). No supplier part is added unless you tick "Also add <supplier> <SKU> as a supplier part". LCSC is left out: it offers MPN search only through its keyed partner API. See the [MPN search](https://github.com/smelting/inventree-bingoblin/wiki/MPN-Search) wiki page.
 - **Matching to your InvenTree data.** Existing manufacturers, parts and DigiKey supplier parts are found by exact values. Similar manufacturer names are suggested, never picked for you.
 - **One-click receive.** Creates whatever is missing (manufacturer, part, manufacturer part, supplier part) plus a new stock item for the bag, in one all-or-nothing transaction. Or adds a stock item to an existing part.
 - **Product photos.** A new part gets DigiKey's product photo as its part image, checked and re-encoded first. A photo problem never stops a receive; the card says why it was skipped. A receive never changes an existing part; Part check can (below).
@@ -158,6 +160,7 @@ Card outcomes and what to do about each: [Scanning and Receiving](https://github
 ## Stock check and part check
 
 The toggle at the top of the **Scan** tab picks what a scan does: **Receive** (the default), **Stock check** or **Part check**. The browser remembers the choice, and each card keeps the mode it was scanned in. A check finds the part as a receive does (by the DigiKey supplier part, otherwise by MPN and manufacturer); when that is not certain, or the part does not exist, the card says why and nothing is written (a missing part can be switched to Receive on the card).
+A typed manufacturer part number can be checked too: the part is found by MPN and manufacturer, and a stock check lets you pick the stock item.
 
 - **Stock check** needs the InvenTree permission `stock.change`. The stock item this bag was received into is chosen; otherwise pick one from the part's stock items. Type the count (or press *Use label quantity*) and press **Record count**.
 - **Part check** needs `part.change`. Nothing is written until **Apply ticked changes**. Missing parameters and a reformat of the same value are ticked; a different value is not. A part without an image is offered DigiKey's photo, ticked; replacing an existing image is offered unticked.
@@ -190,6 +193,7 @@ More: [Scanner Setup](https://github.com/smelting/inventree-bingoblin/wiki/Scann
 | 5 | Stock check and part check modes on the scan page | Done in 0.5.0 |
 | 6 | Starter categories: a recommended category tree with parameter templates | Done in 0.7.0 |
 | 7 | BinGoblin page with Scan and Settings tabs | Done in 0.8.0 |
+| 8 | Manufacturer part number search for bags with no supplier label | Done in 0.16.0 |
 | Later | Part check button on the part page, bulk part check, check out stock from a rescan | Planned |
 
 ## Documentation

@@ -923,3 +923,84 @@ def duplicate_parameters_scene(receive_page, screenshot_writer) -> None:
 def test_take_one_template_per_quantity_screenshots(quantity_catalog, quantity_page, screenshot_writer):
     one_template_per_quantity_scene(quantity_page, quantity_catalog, screenshot_writer)
     duplicate_parameters_scene(quantity_page, screenshot_writer)
+
+
+MPN_SEARCH_ONE_MANUFACTURER_MPN = 'BGX7001-Q1'
+MPN_SEARCH_TWO_MANUFACTURERS_MPN = 'BGX7002'
+MPN_SEARCH_UNLISTED_MPN = 'BGX9999'
+MPN_SEARCH_MANUFACTURER_NAMES = ('Acme Semiconductor', 'Globex Devices')
+MPN_SEARCH_TICKED_OPTION = 'Mouser|999-BGX7001-Q1'
+
+
+@pytest.fixture
+def mpn_search_manufacturers(wiki_catalog):
+    """Both dummy manufacturers of the hand-written searches (e2e/mpn_search_responses/) and the fake Mouser key, set
+    before the page opens; every part of their MPNs is deleted before and after."""
+    rest_api = wiki_catalog.rest_api
+
+    def delete_mpn_search_parts_and_manufacturers():
+        for manufacturer_part_number in (
+            MPN_SEARCH_ONE_MANUFACTURER_MPN,
+            MPN_SEARCH_TWO_MANUFACTURERS_MPN,
+            MPN_SEARCH_UNLISTED_MPN,
+        ):
+            rest_api.delete_parts_with_manufacturer_part_number(manufacturer_part_number)
+        rest_api.delete_companies_named(*MPN_SEARCH_MANUFACTURER_NAMES)
+
+    delete_mpn_search_parts_and_manufacturers()
+    rest_api.set_plugin_setting(MOUSER_KEY_SETTING_KEY, FAKE_MOUSER_SEARCH_API_KEY)
+    for name in MPN_SEARCH_MANUFACTURER_NAMES:
+        rest_api.create_company(name)
+    yield
+    delete_mpn_search_parts_and_manufacturers()
+
+
+def search_manufacturer_part_number_on_the_page(receive_page, manufacturer_part_number: str, then_press_enter=True):
+    page = receive_page.page
+    page.locator('input[data-manual-supplier-select]').click()
+    page.get_by_role('option', name='Manufacturer part number', exact=True).click()
+    mpn_input = page.locator('input[data-manual-sku-input]')
+    mpn_input.fill(manufacturer_part_number)
+    if then_press_enter:
+        mpn_input.press('Enter')
+
+
+def mpn_search_scenes(receive_page, catalog: WikiCatalog, screenshot_writer) -> None:
+    """The manual entry set to "Manufacturer part number", an MPN two manufacturers make, one only Acme makes (its plan
+    with the Mouser supplier part ticked, then the received card) and one no supplier lists."""
+    page = receive_page.page
+    choose_page_location(receive_page, catalog.location)
+    choose_scan_mode(receive_page, 'Receive', 'receive')
+    search_manufacturer_part_number_on_the_page(receive_page, MPN_SEARCH_ONE_MANUFACTURER_MPN, then_press_enter=False)
+    look_up_button = page.get_by_role('button', name='Look up')
+    save_viewport_down_to(page, look_up_button, screenshot_writer, 'mpn-search-entry')
+    page.locator('input[data-manual-sku-input]').fill('')
+
+    search_manufacturer_part_number_on_the_page(receive_page, MPN_SEARCH_TWO_MANUFACTURERS_MPN)
+    receive_page.wait_for_outcome(1, 'mpn_search_choose_manufacturer')
+    receive_page.scan_input.click()
+    save_whole_card(receive_page, screenshot_writer, 1, 'mpn-search-pick-manufacturer')
+
+    search_manufacturer_part_number_on_the_page(receive_page, MPN_SEARCH_ONE_MANUFACTURER_MPN)
+    card = receive_page.wait_for_outcome(2, 'new_part')
+    card.locator(f'[data-mpn-supplier-part-option="{MPN_SEARCH_TICKED_OPTION}"] input').click()
+    expect(card.locator('[data-receive-plan-row="mpn_supplier_part"]')).to_have_count(1, timeout=20_000)
+    pick_category(receive_page, 2, catalog.resistor_category)
+    card = receive_page.wait_for_outcome(2, 'new_part')
+    leave_the_rest_of_the_category_parameters_empty(card)
+    card.locator('input[data-receive-quantity-input]').fill('100')
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 2, 'button[data-receive-submit]', 'mpn-search-receive-plan')
+    press_receive(receive_page, 2)
+    wait_for_receive_answer(receive_page, 2, 'received')
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 2, '[data-received-details]', 'mpn-search-received-card')
+
+    search_manufacturer_part_number_on_the_page(receive_page, MPN_SEARCH_UNLISTED_MPN)
+    receive_page.wait_for_outcome(3, 'mpn_search_no_match')
+    receive_page.scan_input.click()
+    save_whole_card(receive_page, screenshot_writer, 3, 'mpn-search-no-match')
+
+
+def test_take_mpn_search_screenshots(wiki_catalog, mpn_search_manufacturers, wiki_page, screenshot_writer):
+    mpn_search_scenes(wiki_page, wiki_catalog, screenshot_writer)

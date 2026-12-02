@@ -191,6 +191,17 @@ class DjangoInventreeCatalog:
         rows = ManufacturerPart.objects.filter(MPN__icontains=wanted).select_related('manufacturer', 'part')
         return tuple(manufacturer_part_record(each) for each in rows.order_by('pk') if (each.MPN or '').strip() == wanted)
 
+    def manufacturer_parts_with_manufacturer_part_number_ignoring_case(
+        self, manufacturer_part_number: str
+    ) -> tuple[ManufacturerPartRecord, ...]:
+        wanted = manufacturer_part_number.strip().lower()
+        if not wanted:
+            return ()
+        rows = ManufacturerPart.objects.filter(MPN__icontains=wanted).select_related('manufacturer', 'part')
+        return tuple(
+            manufacturer_part_record(each) for each in rows.order_by('pk') if (each.MPN or '').strip().lower() == wanted
+        )
+
     def supplier_parts_with_skus(
         self, supplier_company_id: int, skus: tuple[str, ...]
     ) -> tuple[SupplierPartRecord, ...]:

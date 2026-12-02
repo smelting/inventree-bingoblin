@@ -139,7 +139,7 @@ Response 200, always with `outcome`, `message`, `identify` (the full identify re
 
 | `outcome` | Meaning | Extra keys |
 |---|---|---|
-| `received` | Written. | `created`: `{manufacturer, part, manufacturer_part, supplier_part, digikey_supplier}` each the created record or null when reused; `stock_item`; `notices`: list of strings; `part_photo_attached`: bool, true when the part created by this receive now has the supplier's photo as its image (false for `add_stock`, and when the photo was not added: a notice then says why); `parameters_filled`: `[{digikey_parameter_id, digikey_name, template: {parameter_template_id, name}, value}]`; `parameters_skipped`: `[{digikey_parameter_id, digikey_name, digikey_value, template: {parameter_template_id, name} \| null, reason}]`; `parameters_left_out_empty`: `[{parameter_template_id, name}]`, the empty category parameters deleted again (all three `[]` for `add_stock`); `identity_conflict_resolutions`: the recorded choices above (`[]` when there were none); `category_parameters`: how each template of the new part's category was filled, as recorded in `bingoblin.category_parameters` (`[]` for `add_stock`) |
+| `received` | Written. | `created`: `{manufacturer, part, manufacturer_part, supplier_part, digikey_supplier}` each the created record or null when reused, plus `supplier_parts` and `supplier_companies`, every supplier part and supplier company this receive created (one entry at most for a scanned bag; each ticked option for a [manufacturer part number search](#manufacturer-part-number-search)); `stock_item`; `notices`: list of strings; `part_photo_attached`: bool, true when the part created by this receive now has the supplier's photo as its image (false for `add_stock`, and when the photo was not added: a notice then says why); `parameters_filled`: `[{digikey_parameter_id, digikey_name, template: {parameter_template_id, name}, value}]`; `parameters_skipped`: `[{digikey_parameter_id, digikey_name, digikey_value, template: {parameter_template_id, name} \| null, reason}]`; `parameters_left_out_empty`: `[{parameter_template_id, name}]`, the empty category parameters deleted again (all three `[]` for `add_stock`); `identity_conflict_resolutions`: the recorded choices above (`[]` when there were none); `category_parameters`: how each template of the new part's category was filled, as recorded in `bingoblin.category_parameters` (`[]` for `add_stock`) |
 | `not_receivable` | The identify outcome is not `new_part`/`add_stock_to_existing_part` (a question or a block, possibly because the data changed since the card was shown), or `receive_plan.blocked_reason` is set, or `expected_receive_plan_kind` no longer holds. The UI shows `identify` as the card's new state. | |
 | `variant_choice_needed` | `digikey_variant_product_number` missing or invalid. | |
 | `category_needed` | Category missing, unknown or structural. | |
@@ -310,6 +310,30 @@ A Mouser bag is received the same way, with these differences:
 - `receipt_key` is `mouser:line:<11K>|<14K>|<1P>`, null unless the label has all three. One Mouser bag holds one line of one sales order, so the sales order, the customer's order line and the MPN name the bag; a reprinted label of the same bag gives the same key, and a second line of the same part in one order (another 14K) is another bag. A previous receipt of the same bag is one with the same `receipt_key`, and `receive_duplicate_anyway` receives it again all the same.
 - A label-versus-Mouser conflict is resolved and recorded as for DigiKey (`identity_conflict_resolutions`), the note reading `label and Mouser disagreed, chosen: …`.
 - Remembered manufacturers, categories and parameter mappings are Mouser's own (`remembered_*_mouser` in the plugin's metadata); `DELETE` takes `?supplier=Mouser`.
+
+## Manufacturer part number search
+
+A typed MPN searched at every configured supplier ([identify.md](identify.md#manufacturer-part-number-search)) is received the same way, with these differences. The bag has no supplier origin, so nothing names it:
+
+| | Scanned or typed supplier part number | Manufacturer part number search |
+|---|---|---|
+| Supplier part on the stock item | the bag's | none |
+| Supplier parts created | the bag's, unless reused | only the options the user ticked, each with its supplier company when InvenTree has none (the supplier's setting is then set to it) |
+| Product data (description, category, parameters, photo) | the bag's supplier | the data source the user picked (default DigiKey, else Mouser); none when the manufacturer was typed by hand |
+| Quantity | the label's, editable | typed by the user |
+| `receipt_key`, `previous_receipts`, `receive_duplicate_anyway` | as for the supplier | null, `[]`, never needed |
+
+`receive_plan.mpn_search` (null otherwise):
+
+| Key | Content |
+|---|---|
+| `data_source` | `{supplier, skus}` of the product whose data fills the part, or null. |
+| `identified_by_hand` | True when the manufacturer was typed, no supplier data. |
+| `supplier_part_options` | One per "Also add <supplier> <SKU> as a supplier part": `key`, `supplier`, `sku`, `packaging`, `ticked`, `status` (`will_create`; `exists`, already a supplier part of this part; `blocked`, the SKU belongs to another part), `will_be_created` (ticked and `will_create`), `supplier_company` (null when it will be created), `existing`, `message`. A ticked `blocked` option makes the plan `not_receivable`. |
+
+The plan's own `supplier_part` and `digikey_supplier` rows are never `will_create`. `digikey_variant_product_number` is rejected: no packaging variant is asked.
+
+Receipt metadata under `bingoblin`: `supplier` (the data source's, null when typed by hand) and `mpn_search`: `typed_manufacturer_part_number`, `data_source`, `typed_manufacturer_name`, `sources` (`[{supplier, status}]`), `supplier_parts_added` (`[{supplier, sku}]`), `created_supplier_part_ids`, `created_supplier_company_ids`, `manufacturer_part_id`. The note reads `Received by the BinGoblin plugin (bingoblin) for <user>: identified by manufacturer part number search for "BGX7001-Q1" (data from DigiKey BGX7001-Q1-ND / BGX7001-Q1CT-ND), added Mouser supplier part 999-BGX7001-Q1`.
 
 ## 3. Pickers
 

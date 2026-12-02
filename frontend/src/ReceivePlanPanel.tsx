@@ -10,8 +10,11 @@
  * A new part's supplier (DigiKey, LCSC or Mouser) parameters are listed as the InvenTree parameters they fill, then a collapsed list of the ones
  * that will not be filled, with why and a template picker for each one that can be mapped. A pick re-identifies the
  * card and is remembered only when the bag is received.
+ *
+ * A card from a manufacturer part number search adds no supplier part unless the user ticks one of the "Also add
+ * <supplier> <SKU> as a supplier part" options; each tick re-identifies the card so the plan says what it would create.
  */
-import { Alert, Anchor, Badge, Button, Group, Image, Select, Stack, Table, Text, TextInput } from '@mantine/core';
+import { Alert, Anchor, Badge, Button, Checkbox, Group, Image, Select, Stack, Table, Text, TextInput } from '@mantine/core';
 import React, { useState } from 'react';
 
 import { CategoryParametersSection } from './CategoryParametersSection.tsx';
@@ -24,6 +27,7 @@ import type {
   PartCategory,
   PreviousReceipt,
   ReceivePlan,
+  ReceivePlanMpnSupplierPartOption,
   ReceiveResponse,
   StockLocation,
 } from './receiveEndpoint.ts';
@@ -63,6 +67,8 @@ export type ReceivePlanActions = {
   pickVariant: (digikeyProductNumber: string) => void;
   /** templateId null = skip it always; undefined = drop this card's pick. */
   pickParameterTemplate: (digikeyParameterId: number, templateId: number | null | undefined) => void;
+  /** Manufacturer part number search: ticks or unticks one "also add as a supplier part" option. */
+  tickMpnSupplierPart: (optionKey: string, ticked: boolean) => void;
   receive: (receiveDuplicateAnyway: boolean) => void;
 };
 
@@ -149,6 +155,7 @@ function CreatedAndReusedTable({ plan }: { plan: ReceivePlan }) {
             <Text size='sm'>{plan.manufacturer_part.manufacturer_part_number}</Text>
           </NewTabLink>
         </PlanRow>
+        {!plan.mpn_search && (
         <PlanRow rowName='supplier_part' title={`${supplierName} supplier part`} willCreate={plan.supplier_part.will_create}>
           <NewTabLink url={existingSupplierPart?.web_url}>
             <Text size='sm'>
@@ -160,13 +167,85 @@ function CreatedAndReusedTable({ plan }: { plan: ReceivePlan }) {
             </Text>
           </NewTabLink>
         </PlanRow>
+        )}
+        {!plan.mpn_search && (
         <PlanRow rowName='digikey_supplier' title='Supplier company' willCreate={plan.digikey_supplier.will_create}>
           <NewTabLink url={plan.digikey_supplier.company?.web_url}>
             <Text size='sm'>{plan.digikey_supplier.company?.name ?? plan.digikey_supplier.name}</Text>
           </NewTabLink>
         </PlanRow>
+        )}
+        {plan.mpn_search?.supplier_part_options
+          .filter((option) => option.will_be_created)
+          .map((option) => (
+            <PlanRow
+              key={option.key}
+              rowName='mpn_supplier_part'
+              title={`${option.supplier} supplier part`}
+              willCreate={true}
+            >
+              <Text size='sm'>
+                {[option.sku, option.packaging].filter(Boolean).join(' · ')}
+                {option.supplier_company ? '' : ` (and the ${option.supplier} supplier company)`}
+              </Text>
+            </PlanRow>
+          ))}
       </Table.Tbody>
     </Table>
+  );
+}
+
+function mpnSupplierPartOptionStatusText(option: ReceivePlanMpnSupplierPartOption): string | null {
+  if (option.status === 'exists') return 'already on this part';
+  if (option.status === 'blocked') return option.message;
+  return option.supplier_company ? null : `creates the ${option.supplier} supplier company too`;
+}
+
+/**
+ * Where a manufacturer part number search's card data comes from, and one unticked checkbox per supplier part number
+ * of the chosen manufacturer: the bag has no supplier origin, so none is added unless ticked.
+ */
+function MpnSupplierPartOptions({
+  plan,
+  actions,
+  disabled,
+}: {
+  plan: ReceivePlan;
+  actions: ReceivePlanActions;
+  disabled: boolean;
+}) {
+  const mpnSearch = plan.mpn_search;
+  if (!mpnSearch) return null;
+  return (
+    <Stack gap={4} data-mpn-supplier-part-options={mpnSearch.supplier_part_options.length}>
+      <Text size='sm' fw={600}>
+        No supplier origin: no supplier part is added unless you tick one.
+      </Text>
+      {mpnSearch.supplier_part_options.length === 0 && (
+        <Text size='xs' c='dimmed'>
+          No supplier lists this manufacturer's part, so there is nothing to add.
+        </Text>
+      )}
+      {mpnSearch.supplier_part_options.map((option) => {
+        const statusText = mpnSupplierPartOptionStatusText(option);
+        return (
+          <Checkbox
+            key={option.key}
+            size='sm'
+            checked={option.ticked}
+            disabled={disabled || (option.status === 'exists' && !option.ticked)}
+            onChange={(event) => actions.tickMpnSupplierPart(option.key, event.currentTarget.checked)}
+            label={`Also add ${option.supplier} ${option.sku}${option.packaging ? ` (${option.packaging})` : ''} as a supplier part`}
+            description={statusText ?? undefined}
+            color={option.status === 'blocked' ? 'red' : undefined}
+            wrapperProps={{
+              'data-mpn-supplier-part-option': option.key,
+              'data-mpn-supplier-part-status': option.status,
+            }}
+          />
+        );
+      })}
+    </Stack>
   );
 }
 
@@ -661,6 +740,7 @@ export function ReceivePlanPanel({
         </Alert>
       )}
       <CreatedAndReusedTable plan={plan} />
+      <MpnSupplierPartOptions plan={plan} actions={actions} disabled={formDisabled} />
       <PlanPhotoNote plan={plan} identify={identify} />
       <PlanParametersSection
         plan={plan}
@@ -799,14 +879,23 @@ export function ReceivedLinks({ stockItemUrl, partUrl }: { stockItemUrl: string 
 /** What the receive created; everything not listed already existed and was reused. */
 export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
   const supplierName = useSupplierName();
-  const created = CREATED_RECORD_NAMES_IN_A_SENTENCE.filter(([key]) => response.created?.[key]);
+  const foundByMpnSearch = response.identify?.label?.barcode_format === 'mpn_search';
+  const created = CREATED_RECORD_NAMES_IN_A_SENTENCE.filter(
+    ([key]) => response.created?.[key] && !(foundByMpnSearch && (key === 'supplier_part' || key === 'digikey_supplier')),
+  );
+  const otherCreatedSupplierParts = (response.created?.supplier_parts ?? []).filter(
+    (each) => foundByMpnSearch || each.supplier_part_id !== response.created?.supplier_part?.supplier_part_id,
+  );
+  const otherCreatedSupplierCompanies = (response.created?.supplier_companies ?? []).filter(
+    (each) => foundByMpnSearch || each.company_id !== response.created?.digikey_supplier?.company_id,
+  );
   const parametersLine = receivedParametersLine(response, supplierName);
   const leftOutLine = leftOutEmptyParametersLine(response, supplierName);
   return (
     <Alert color='green' variant='light' title='Received' data-received-details='true'>
       <Stack gap={2}>
         <Text size='sm'>{response.message}</Text>
-        {created.length === 0 && <Text size='sm'>Only the stock item was created; everything else was reused.</Text>}
+        {created.length + otherCreatedSupplierParts.length + otherCreatedSupplierCompanies.length === 0 && <Text size='sm'>Only the stock item was created; everything else was reused.</Text>}
         {parametersLine && (
           <Text
             size='sm'
@@ -845,6 +934,16 @@ export function ReceivedDetails({ response }: { response: ReceiveResponse }) {
             </Text>
           ),
         )}
+        {otherCreatedSupplierParts.map((record) => (
+          <Text key={`supplier_part:${record.supplier_part_id}`} size='sm' data-created-record='mpn_supplier_part'>
+            Created {record.supplier.name} supplier part: <NewTabLink url={record.web_url}>{record.sku}</NewTabLink>
+          </Text>
+        ))}
+        {otherCreatedSupplierCompanies.map((record) => (
+          <Text key={`supplier_company:${record.company_id}`} size='sm' data-created-record='mpn_supplier_company'>
+            Created supplier company: <NewTabLink url={record.web_url}>{record.name}</NewTabLink>
+          </Text>
+        ))}
         {created.map(([key, recordName]) => {
           const record: any = response.created![key];
           return (

@@ -87,6 +87,11 @@ class InventreeCatalog(Protocol):
     ) -> tuple[ManufacturerPartRecord, ...]:
         """Every manufacturer part, of any manufacturer, whose MPN is exactly this after trimming whitespace."""
 
+    def manufacturer_parts_with_manufacturer_part_number_ignoring_case(
+        self, manufacturer_part_number: str
+    ) -> tuple[ManufacturerPartRecord, ...]:
+        """Every manufacturer part whose MPN is this after trimming whitespace, upper and lower case alike."""
+
     def supplier_parts_with_skus(
         self, supplier_company_id: int, skus: tuple[str, ...]
     ) -> tuple[SupplierPartRecord, ...]:

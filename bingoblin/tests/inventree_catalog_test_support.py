@@ -57,6 +57,10 @@ class InMemoryCatalog:
         wanted = manufacturer_part_number.strip()
         return tuple(each for each in self.manufacturer_parts if each.manufacturer_part_number.strip() == wanted)
 
+    def manufacturer_parts_with_manufacturer_part_number_ignoring_case(self, manufacturer_part_number):
+        wanted = manufacturer_part_number.strip().lower()
+        return tuple(each for each in self.manufacturer_parts if each.manufacturer_part_number.strip().lower() == wanted)
+
     def supplier_parts_with_skus(self, supplier_company_id, skus):
         wanted = {each.strip() for each in skus}
         return tuple(

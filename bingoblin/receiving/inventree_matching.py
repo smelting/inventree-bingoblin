@@ -32,6 +32,11 @@ remembered for the label's name (or, through the usual pick, for Mouser's). When
 question is asked and its answer is remembered for both names; a new manufacturer is named as Mouser names it and is
 remembered for both once created. A pick or a new manufacturer contradicting what the label's name stands for is
 rejected.
+
+A component found by manufacturer part number search (receiving/mpn_search.py) has no supplier origin: its
+found_by_manufacturer_part_number_search is True, so steps 1, 2 and 4 are skipped and no supplier company or supplier
+part is looked at, and an existing manufacturer part's MPN counts as the same ignoring case (the search's identity
+rule).
 """
 
 from dataclasses import dataclass, replace
@@ -75,7 +80,8 @@ class InventreeConflictKind(StrEnum):
 @dataclass(frozen=True)
 class VerifiedComponent:
     """What the supplier verified; digikey_skus are the label's SKU (when any) and every supplier part number of the
-    product, and the manufacturer id is in the supplier's numbering."""
+    product, and the manufacturer id is in the supplier's numbering. found_by_manufacturer_part_number_search marks a
+    bag with no supplier origin, whose stock gets no supplier part."""
 
     digikey_manufacturer_id: int
     digikey_manufacturer_name: str
@@ -84,6 +90,7 @@ class VerifiedComponent:
     supplier: Supplier = Supplier.DIGIKEY
     label_manufacturer_name: str | None = None
     label_manufacturer_id: int | None = None
+    found_by_manufacturer_part_number_search: bool = False
 
     @property
     def supplier_name(self) -> str:
@@ -233,23 +240,8 @@ class _Matcher:
             )
 
     def run(self) -> InventreeMatch:
-        supplier_resolution = self.catalog.digikey_supplier()
-        if supplier_resolution.problem:
-            return self.match(
-                InventreeMatchOutcome.DIGIKEY_SUPPLIER_COMPANY_UNCLEAR,
-                supplier_resolution.problem,
-                unclear_digikey_suppliers=supplier_resolution.unclear_between,
-            )
-        self.digikey_supplier = supplier_resolution.company
-        if self.digikey_supplier is None:
-            self.notices.append(
-                f'InvenTree has no {self.component.supplier_name} supplier company, so no '
-                f'{self.component.supplier_name} supplier part was checked for conflicts.'
-            )
-        else:
-            self.digikey_supplier_parts = self.catalog.supplier_parts_with_skus(
-                self.digikey_supplier.company_id, self.component.digikey_skus
-            )
+        if not self.component.found_by_manufacturer_part_number_search and (unclear_supplier := self.look_up_supplier_parts()) is not None:
+            return unclear_supplier
 
         if conflicts := self.supplier_part_number_conflicts():
             return self.conflict_match(conflicts)
@@ -268,6 +260,28 @@ class _Matcher:
             if choice is not None:
                 self.catalog.remember_manufacturer_choice(choice)
         return match
+
+    def look_up_supplier_parts(self) -> InventreeMatch | None:
+        """Sets the supplier company and its supplier parts with the component's SKUs; the blocking match when the
+        supplier company cannot be decided."""
+        supplier_resolution = self.catalog.digikey_supplier()
+        if supplier_resolution.problem:
+            return self.match(
+                InventreeMatchOutcome.DIGIKEY_SUPPLIER_COMPANY_UNCLEAR,
+                supplier_resolution.problem,
+                unclear_digikey_suppliers=supplier_resolution.unclear_between,
+            )
+        self.digikey_supplier = supplier_resolution.company
+        if self.digikey_supplier is None:
+            self.notices.append(
+                f'InvenTree has no {self.component.supplier_name} supplier company, so no '
+                f'{self.component.supplier_name} supplier part was checked for conflicts.'
+            )
+        else:
+            self.digikey_supplier_parts = self.catalog.supplier_parts_with_skus(
+                self.digikey_supplier.company_id, self.component.digikey_skus
+            )
+        return None
 
     def conflict_match(self, conflicts: list[InventreeConflict]) -> InventreeMatch:
         return self.match(
@@ -553,7 +567,11 @@ class _Matcher:
 
     def part_match(self) -> InventreeMatch:
         component = self.component
-        same_mpn_parts = self.catalog.manufacturer_parts_with_manufacturer_part_number(component.manufacturer_part_number)
+        same_mpn_parts = (
+            self.catalog.manufacturer_parts_with_manufacturer_part_number_ignoring_case(component.manufacturer_part_number)
+            if component.found_by_manufacturer_part_number_search
+            else self.catalog.manufacturer_parts_with_manufacturer_part_number(component.manufacturer_part_number)
+        )
         if self.manufacturer is None:
             matched_parts, other_manufacturer_parts = (), same_mpn_parts
         else:

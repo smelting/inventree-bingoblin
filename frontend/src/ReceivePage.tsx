@@ -61,7 +61,7 @@ import {
   parsePageTab,
   settingsPageTab,
 } from './pageTabs';
-import { identifyRequestBodyForMode, parameterTemplateChoicesWithPick } from './identifyAnswers';
+import { identifyRequestBodyForMode, parameterTemplateChoicesWithPick, supplierPartKeysWithTick } from './identifyAnswers';
 import { IDENTIFY_ENDPOINT, type IdentifyAnswers, rememberedManufacturerEndpoint } from './identifyEndpoint';
 import { isOutcomeAQuestion, scanAttemptSummary } from './identifyOutcomePresentation';
 import {
@@ -137,13 +137,16 @@ import {
 } from './stockLocationMemory';
 import { SupplierNameContext, supplierNameOfLabel } from './supplierWording';
 
+const MANUFACTURER_PART_NUMBER_CHOICE = 'Manufacturer part number';
 const SUPPLIER_CHOICES = ['DigiKey', 'Mouser', 'LCSC'];
+const MANUAL_ENTRY_CHOICES = [...SUPPLIER_CHOICES, MANUFACTURER_PART_NUMBER_CHOICE];
 
 const BARCODE_FORMAT_DESCRIPTIONS: Record<string, string> = {
   iso15434: '2D label',
   iso15434_separators_lost: '2D label, separators lost',
   supplier_sku_only: 'Part number barcode',
   manual_entry: 'Typed by hand',
+  mpn_search: 'Manufacturer part number search',
 };
 
 function ValueOrAbsent({ value }: { value: string | number | null | undefined }) {
@@ -169,8 +172,8 @@ function labelFieldRows(label: ScannedLabel): [string, string | number | null][]
 function LabelBadges({ label }: { label: ScannedLabel }) {
   return (
     <Group gap='sm'>
-      <Badge size='lg'>{label.supplier}</Badge>
-      <Badge size='lg' variant='light'>
+      {label.barcode_format !== 'mpn_search' && <Badge size='lg'>{label.supplier}</Badge>}
+      <Badge size='lg' variant='light' data-barcode-format={label.barcode_format}>
         {BARCODE_FORMAT_DESCRIPTIONS[label.barcode_format] ?? label.barcode_format}
       </Badge>
     </Group>
@@ -765,7 +768,11 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
 
   const submitManualEntry = () => {
     if (!manualSupplier || manualSku.trim() === '') return;
-    enqueueScan(manualSku, { supplier: manualSupplier, supplier_sku: manualSku }, manualEntryCarriedQuantity);
+    if (manualSupplier === MANUFACTURER_PART_NUMBER_CHOICE) {
+      enqueueScan(manualSku, { manufacturer_part_number: manualSku }, manualEntryCarriedQuantity);
+    } else {
+      enqueueScan(manualSku, { supplier: manualSupplier, supplier_sku: manualSku }, manualEntryCarriedQuantity);
+    }
     setManualSku('');
     setManualEntryCarriedQuantity(null);
     focusScanInput();
@@ -782,10 +789,16 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
     },
     enterManually: () => {
       const label = attempts.find((each) => each.attemptId === attemptId)?.lookup?.response?.label;
-      if (!label?.supplier_sku) return;
-      setManualSupplier(SUPPLIER_CHOICES.includes(label.supplier) ? label.supplier : 'DigiKey');
-      setManualSku(label.supplier_sku);
-      setManualEntryCarriedQuantity(label.quantity);
+      if (label?.barcode_format === 'mpn_search') {
+        setManualSupplier('DigiKey');
+        setManualSku('');
+        setManualEntryCarriedQuantity(null);
+      } else {
+        if (!label?.supplier_sku) return;
+        setManualSupplier(SUPPLIER_CHOICES.includes(label.supplier) ? label.supplier : 'DigiKey');
+        setManualSku(label.supplier_sku);
+        setManualEntryCarriedQuantity(label.quantity);
+      }
       window.setTimeout(() => {
         manualSkuInputRef.current?.focus();
         manualSkuInputRef.current?.scrollIntoView({ block: 'center' });
@@ -825,6 +838,15 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
       focusScanInput();
     },
     pickParameterTemplate: pickParameterTemplateForAttempt(attemptId),
+    tickMpnSupplierPart: (optionKey, ticked) => {
+      setAttempts((previous) => {
+        const settledKeys = previous.find((each) => each.attemptId === attemptId)?.lookup?.settledAnswers
+          .mpn_supplier_part_keys;
+        const keys = supplierPartKeysWithTick(settledKeys, optionKey, ticked);
+        return attemptsWithAnswerQueued(previous, attemptId, { mpn_supplier_part_keys: keys });
+      });
+      focusScanInput();
+    },
     receive: (receiveDuplicateAnyway) => {
       setAttempts((previous) => {
         const attempt = previous.find((each) => each.attemptId === attemptId);
@@ -934,15 +956,20 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
       <Group align='end' gap='sm'>
         <Select
           label='Supplier'
-          data={SUPPLIER_CHOICES}
+          data={MANUAL_ENTRY_CHOICES}
           value={manualSupplier}
           onChange={setManualSupplier}
           allowDeselect={false}
-          w={140}
+          w={230}
+          data-manual-supplier-select='true'
         />
         <TextInput
           ref={manualSkuInputRef}
-          label='Or type a supplier part number'
+          label={
+            manualSupplier === MANUFACTURER_PART_NUMBER_CHOICE
+              ? 'Or type a manufacturer part number (searched at every configured supplier)'
+              : 'Or type a supplier part number'
+          }
           value={manualSku}
           description={
             manualEntryCarriedQuantity !== null

@@ -48,6 +48,8 @@ export const PRESENTATION_BY_OUTCOME: Record<IdentifyOutcome, OutcomePresentatio
   too_many_matches: question('Too many matches', 'Narrow down'),
   choose_manufacturer: question('Pick the manufacturer', 'Pick manufacturer'),
   choose_existing_part: question('Pick the InvenTree part', 'Pick part'),
+  mpn_search_choose_manufacturer: question('Pick the manufacturer of this MPN', 'Pick manufacturer'),
+  mpn_search_no_match: question('No supplier lists this MPN', 'Type the manufacturer'),
   identity_conflict: blocking('Blocked: the label and DigiKey disagree', 'Blocked: label vs DigiKey'),
   inventree_conflict: blocking('Blocked: an InvenTree supplier part disagrees with DigiKey', 'Blocked: InvenTree conflict'),
   refused_garbled_scan: blocking('Garbled scan — rescan this label', 'Garbled'),

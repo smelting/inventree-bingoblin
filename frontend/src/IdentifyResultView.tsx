@@ -3,6 +3,10 @@
  * (final, a question, or blocking), the verified supplier identity, the manufacturer as InvenTree knows it, and every notice the server sent. A question's answer is handed to
  * onAnswer, which re-sends the scan with all answers so far; nothing is ever preselected. A final outcome with a
  * receive plan shows the receive panel the page passes in.
+ *
+ * A typed manufacturer part number shows its search first (MpnSearchPanel): what each supplier answered, the
+ * manufacturers the exact MPN belongs to (picked by the user when there are several, never preselected), which
+ * supplier product fills the card, and, when no supplier lists it, the manufacturer typed by hand.
  */
 import { Alert, Anchor, Badge, Button, Checkbox, Group, Image, Radio, Stack, Table, Text, TextInput } from '@mantine/core';
 import React, { useState } from 'react';
@@ -25,6 +29,10 @@ import type {
   InvenTreeConflict,
   IdentityConflict,
   ManufacturerOption,
+  MpnManufacturerGroup,
+  MpnSearchProduct,
+  MpnSearchSection,
+  MpnSourceSearch,
 } from './identifyEndpoint.ts';
 import type { ScanMode } from './checkEndpoint.ts';
 import {
@@ -45,6 +53,10 @@ const ANSWER_NAME_DESCRIPTIONS: Record<string, string> = {
   manufacturer_choice: 'The manufacturer you picked',
   manufacturer_part_choice: 'The InvenTree part you picked',
   digikey_variant_product_number: 'The DigiKey variant you picked',
+  mpn_manufacturer_key: 'The manufacturer you picked for the MPN',
+  mpn_data_source_key: 'The supplier product you took the data from',
+  mpn_typed_manufacturer_name: 'The manufacturer you typed',
+  mpn_supplier_part_keys: 'The supplier part you ticked',
 };
 
 export type IdentifyResultActions = {
@@ -850,6 +862,268 @@ function ExistingPartPicker({ response, actions }: { response: IdentifyResponse;
   );
 }
 
+const MPN_SOURCE_STATUS_WORDING: Record<string, { text: string; color: string }> = {
+  matched: { text: 'found', color: 'green' },
+  no_match: { text: 'no exact match', color: 'gray' },
+  not_configured: { text: 'not configured', color: 'gray' },
+  not_searchable: { text: 'cannot search by MPN', color: 'gray' },
+  failed: { text: 'failed', color: 'red' },
+};
+
+function MpnSourceBadges({ sources }: { sources: MpnSourceSearch[] }) {
+  const explained = sources.filter((source) => source.status !== 'matched' || !source.returned_every_match);
+  return (
+    <Stack gap={2}>
+      <Group gap='xs'>
+        <Text size='sm' c='dimmed'>
+          Searched:
+        </Text>
+        {sources.map((source) => {
+          const wording = MPN_SOURCE_STATUS_WORDING[source.status] ?? { text: source.status, color: 'gray' };
+          return (
+            <Badge
+              key={source.supplier}
+              color={wording.color}
+              variant={source.status === 'matched' ? 'light' : 'outline'}
+              data-mpn-source={source.supplier}
+              data-mpn-source-status={source.status}
+            >
+              {source.supplier}: {wording.text}
+              {source.status === 'matched' ? ` (${source.products.length})` : ''}
+            </Badge>
+          );
+        })}
+      </Group>
+      {explained.map((source) => (
+        <Text key={source.supplier} size='xs' c='dimmed' data-mpn-source-message={source.supplier}>
+          {source.supplier}: {source.message}
+        </Text>
+      ))}
+    </Stack>
+  );
+}
+
+function mpnProductLine(product: MpnSearchProduct): string {
+  return `${product.supplier} ${digikeyPartNumbersText(product)}`;
+}
+
+function MpnManufacturerCard({
+  group,
+  chosen,
+  onPick,
+  pickLabel,
+}: {
+  group: MpnManufacturerGroup;
+  chosen: boolean;
+  onPick: (() => void) | null;
+  pickLabel: string;
+}) {
+  return (
+    <Group
+      justify='space-between'
+      wrap='nowrap'
+      p='xs'
+      style={{
+        border: `1px solid ${chosen ? 'var(--mantine-color-green-6)' : 'var(--mantine-color-default-border)'}`,
+        borderRadius: 4,
+      }}
+      data-mpn-manufacturer-option={group.key}
+      data-mpn-manufacturer-chosen={chosen ? 'true' : 'false'}
+    >
+      <Stack gap={0}>
+        <Group gap='xs'>
+          <Text fw={600}>{group.company?.name ?? group.name}</Text>
+          {group.company ? (
+            <InvenTreeLink webUrl={group.company.web_url}>
+              <Badge size='sm' variant='light' color='green'>
+                in InvenTree
+              </Badge>
+            </InvenTreeLink>
+          ) : (
+            <Badge size='sm' variant='outline' color='gray'>
+              not in InvenTree yet
+            </Badge>
+          )}
+          {group.inventree_parts.length > 0 && (
+            <Badge size='sm' variant='light' color='blue'>
+              InvenTree part exists
+            </Badge>
+          )}
+        </Group>
+        {group.company && group.company.name !== group.name && (
+          <Text size='xs' c='dimmed'>
+            listed as "{group.name}"
+          </Text>
+        )}
+        {group.products.map((product) => (
+          <Text key={product.data_source_key} size='xs' c='dimmed'>
+            {mpnProductLine(product)}
+            {product.product_description ? ` — ${product.product_description}` : ''}
+          </Text>
+        ))}
+        {group.inventree_parts.map((manufacturerPart) => (
+          <Text key={manufacturerPart.manufacturer_part_id} size='xs'>
+            InvenTree:{' '}
+            <InvenTreeLink webUrl={manufacturerPart.part.web_url}>
+              {manufacturerPart.part.full_name || manufacturerPart.part.name}
+            </InvenTreeLink>
+          </Text>
+        ))}
+      </Stack>
+      {onPick && (
+        <Button variant='light' onClick={onPick} data-mpn-manufacturer-pick={group.key}>
+          {pickLabel}
+        </Button>
+      )}
+    </Group>
+  );
+}
+
+function MpnDataSourcePicker({
+  mpnSearch,
+  group,
+  actions,
+}: {
+  mpnSearch: MpnSearchSection;
+  group: MpnManufacturerGroup;
+  actions: IdentifyResultActions;
+}) {
+  if (group.products.length < 2) return null;
+  return (
+    <Radio.Group
+      label='Fill the card from'
+      description='The description, photo, category suggestion and parameters come from this product.'
+      value={mpnSearch.data_source_key}
+      onChange={(dataSourceKey) => actions.answer({ mpn_data_source_key: dataSourceKey })}
+      data-mpn-data-source-picker='true'
+    >
+      <Stack gap={4} mt={4}>
+        {group.products.map((product) => (
+          <Radio
+            key={product.data_source_key}
+            value={product.data_source_key}
+            label={mpnProductLine(product)}
+            description={product.product_description ?? undefined}
+            data-mpn-data-source-option={product.data_source_key}
+          />
+        ))}
+      </Stack>
+    </Radio.Group>
+  );
+}
+
+function MpnTypedManufacturerForm({ actions }: { actions: IdentifyResultActions }) {
+  const [typedName, setTypedName] = useState('');
+  const submit = () => typedName.trim() && actions.answer({ mpn_typed_manufacturer_name: typedName.trim() });
+  return (
+    <Stack gap='xs' data-mpn-typed-manufacturer-form='true'>
+      <Group align='end' gap='sm'>
+        <TextInput
+          label='Manufacturer on the bag'
+          description='Creates the part by hand: its category and parameters are asked for as usual.'
+          value={typedName}
+          onChange={(event) => setTypedName(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              submit();
+            }
+          }}
+          autoComplete='off'
+          spellCheck={false}
+          style={{ flexGrow: 1 }}
+          data-mpn-typed-manufacturer-input='true'
+        />
+        <Button onClick={submit} disabled={!typedName.trim()} data-mpn-typed-manufacturer-submit='true'>
+          Use this manufacturer
+        </Button>
+      </Group>
+      {actions.enterManually && (
+        <Group>
+          <Button variant='subtle' size='xs' onClick={actions.enterManually} data-mpn-retry-with-supplier-part-number='true'>
+            Retry with a supplier part number instead
+          </Button>
+        </Group>
+      )}
+    </Stack>
+  );
+}
+
+/** Everything a manufacturer part number search found and the answers it needs; null for any other scan. */
+function MpnSearchPanel({ response, actions }: { response: IdentifyResponse; actions: IdentifyResultActions }) {
+  const mpnSearch = response.mpn_search;
+  if (!mpnSearch) return null;
+  const chosenGroup = mpnSearch.manufacturers.find((group) => group.key === mpnSearch.chosen_manufacturer_key) ?? null;
+  const pickingManufacturer = response.outcome === 'mpn_search_choose_manufacturer';
+  const otherGroups = mpnSearch.manufacturers.filter((group) => group !== chosenGroup);
+  return (
+    <Stack gap='xs' data-mpn-search-panel={mpnSearch.typed_manufacturer_part_number}>
+      <Group gap='xs'>
+        <Badge color='violet' variant='filled' data-mpn-search-badge='true'>
+          MPN search
+        </Badge>
+        <Text size='sm' fw={600}>
+          {mpnSearch.typed_manufacturer_part_number}
+        </Text>
+        <Text size='xs' c='dimmed'>
+          exact match only: letter for letter, case aside
+        </Text>
+      </Group>
+      <MpnSourceBadges sources={mpnSearch.sources} />
+      {pickingManufacturer && (
+        <Stack gap='xs' data-mpn-manufacturer-picker='true'>
+          <Text size='sm' fw={600}>
+            Which manufacturer is on the bag?
+          </Text>
+          {mpnSearch.manufacturers.map((group) => (
+            <MpnManufacturerCard
+              key={group.key}
+              group={group}
+              chosen={false}
+              pickLabel='This manufacturer'
+              onPick={() => actions.answer({ mpn_manufacturer_key: group.key })}
+            />
+          ))}
+        </Stack>
+      )}
+      {!pickingManufacturer && chosenGroup && (
+        <Stack gap='xs'>
+          <Group gap='xs'>
+            <Text size='sm'>Manufacturer of this MPN:</Text>
+            <Badge size='sm' variant='light' color={mpnSearch.manufacturer_chosen_by_user ? 'blue' : 'green'}>
+              {mpnSearch.manufacturer_chosen_by_user ? 'your pick' : 'the only one'}
+            </Badge>
+          </Group>
+          <MpnManufacturerCard group={chosenGroup} chosen={true} onPick={null} pickLabel='' />
+          {mpnSearch.manufacturer_chosen_by_user &&
+            otherGroups.map((group) => (
+              <Group key={group.key} gap='xs'>
+                <Button
+                  size='compact-xs'
+                  variant='subtle'
+                  onClick={() => actions.answer({ mpn_manufacturer_key: group.key })}
+                  data-mpn-manufacturer-pick={group.key}
+                >
+                  Use {group.company?.name ?? group.name} instead
+                </Button>
+              </Group>
+            ))}
+          <MpnDataSourcePicker mpnSearch={mpnSearch} group={chosenGroup} actions={actions} />
+        </Stack>
+      )}
+      {mpnSearch.identified_by_hand && (
+        <Text size='sm' data-mpn-identified-by-hand='true'>
+          {mpnSearch.typed_manufacturer_name
+            ? `Manufacturer typed by hand: "${mpnSearch.typed_manufacturer_name}". `
+            : ''}
+          No supplier data: the category and every parameter are asked for.
+        </Text>
+      )}
+      {response.outcome === 'mpn_search_no_match' && <MpnTypedManufacturerForm actions={actions} />}
+    </Stack>
+  );
+}
+
 function QuestionForm({ response, actions }: { response: IdentifyResponse; actions: IdentifyResultActions }) {
   switch (response.outcome) {
     case 'digikey_not_found':
@@ -920,7 +1194,9 @@ function ManufacturerResolutionLine({
   if (manufacturer.resolution === 'new_manufacturer') {
     return (
       <Text size='sm'>
-        Manufacturer: <b>new</b> ("{response.digikey?.product?.manufacturer_name}"), created when the bag is received.
+        Manufacturer: <b>new</b> ("
+        {response.digikey?.product?.manufacturer_name ?? response.mpn_search?.typed_manufacturer_name}"), created when
+        the bag is received.
       </Text>
     );
   }
@@ -1093,6 +1369,9 @@ export function IdentifyResultView({
         </div>
       )}
       {response.outcome !== 'identity_conflict' && <ResolvedConflictsSummary response={response} actions={actions} />}
+      <div style={lookupInProgress ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
+        <MpnSearchPanel response={response} actions={actions} />
+      </div>
       {checkPanel}
       {!checkPanel && presentation.kind === 'final' && receivePanel}
       {!checkPanel && presentation.kind === 'question' && (

@@ -37,6 +37,11 @@ bag; when Mouser splits a line into several bags, the second bag is flagged too 
 Every message names the label's supplier (supplier_profiles.py), whose supplier company and supplier parts the match
 already holds; DigiKey's wording is unchanged.
 
+Manufacturer part number search (receiving/mpn_search.py): the bag has no supplier origin, so the plan has no supplier
+part, no receipt_key and no previous_receipts (nothing names the bag). mpn_supplier_parts are the "Also add <supplier>
+<sku> as a supplier part" options of the chosen manufacturer, each will_create, exists (already on this part) or
+blocked; a ticked blocked option blocks the receive, and only ticked will_create options are written.
+
 Receive idempotency: every receive may carry the client's receive_id (one per card submission, kept across retries of
 it). It is stored in the stock item's receipt metadata, and stock_item_written_by_receive_id finds the stock item an
 earlier attempt of the same submission wrote, so a retry after a lost answer is answered with that item instead of
@@ -67,7 +72,7 @@ from stock.models import StockItem
 
 from ..scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
 from ..scanner.mouser import mouser_order_line_of
-from ..scanner.scanned_label import ScannedLabel, Supplier
+from ..scanner.scanned_label import BarcodeFormat, ScannedLabel, Supplier
 from ..suppliers.digikey_api.conflict_resolution import AppliedConflictResolution
 from ..suppliers.digikey_api.products import DigiKeyCategory, DigiKeyProduct, DigiKeyProductVariation
 from ..suppliers.product_photos import ProductPhotoSource, photo_url_is_downloadable, product_photo_source_for
@@ -89,6 +94,7 @@ from .identify_response_json import (
 )
 from .inventree_catalog import CompanyRecord, ManufacturerPartRecord, SupplierPartRecord
 from .inventree_matching import InventreeMatch, MatchRejectedChoice, VerifiedComponent
+from .mpn_search_report import MpnSearchReport, PlannedSupplierPartOption, PlannedSupplierPartStatus
 from .part_parameters import (
     PartParameterPlan,
     part_parameter_plan_for,
@@ -150,6 +156,16 @@ class ReceivePlan:
     starter_category_suggestion: StarterCategorySuggestion | None = None
     category_parameters: CategoryParameterPlan | None = None
     existing_stock: ExistingStock | None = None
+    mpn_search: MpnSearchReport | None = None
+    mpn_supplier_parts: tuple[PlannedSupplierPartOption, ...] = ()
+
+    @property
+    def is_mpn_search(self) -> bool:
+        return self.mpn_search is not None
+
+    @property
+    def mpn_supplier_parts_to_create(self) -> tuple[PlannedSupplierPartOption, ...]:
+        return tuple(each for each in self.mpn_supplier_parts if each.will_be_created)
 
     @property
     def proposed_part_name(self) -> str:
@@ -173,10 +189,16 @@ class ReceivePlan:
 
     @property
     def creates_supplier_part(self) -> bool:
+        if self.is_mpn_search:
+            return bool(self.mpn_supplier_parts_to_create)
         return self.existing_supplier_part is None
 
     @property
     def creates_any_company(self) -> bool:
+        if self.is_mpn_search:
+            return self.manufacturer is None or any(
+                each.supplier_company is None for each in self.mpn_supplier_parts_to_create
+            )
         return self.manufacturer is None or self.digikey_supplier is None
 
 
@@ -215,6 +237,8 @@ def _mouser_receipt_key_for_label(label: ScannedLabel) -> str | None:
 
 
 def receipt_key_for_label(label: ScannedLabel) -> str | None:
+    if label.barcode_format is BarcodeFormat.MPN_SEARCH:
+        return None
     if label.supplier is Supplier.LCSC:
         return _lcsc_receipt_key_for_label(label)
     if label.supplier is Supplier.MOUSER:
@@ -268,7 +292,10 @@ def _previous_lcsc_receipts_for(label: ScannedLabel) -> tuple[StockItem, ...]:
 
 def previous_receipts_for(label: ScannedLabel) -> tuple[StockItem, ...]:
     """LCSC and Mouser: see the module docstring. Prepack: the same J license plate. Picked: the same DigiKey part number, lot and label quantity, and the same
-    sales order unless one of the two scans lacks it (a scan whose separators were lost has no sales order)."""
+    sales order unless one of the two scans lacks it (a scan whose separators were lost has no sales order). A
+    manufacturer part number search names no bag, so it has none."""
+    if label.barcode_format is BarcodeFormat.MPN_SEARCH:
+        return ()
     if label.supplier is Supplier.LCSC:
         return _previous_lcsc_receipts_for(label)
     if label.supplier is Supplier.MOUSER:
@@ -450,6 +477,7 @@ def receive_plan_for(
     may_write_part_parameters: bool,
     may_view_stock: bool = False,
     picked_part_category: PartCategory | None = None,
+    mpn_supplier_parts: tuple[PlannedSupplierPartOption, ...] = (),
 ) -> ReceivePlan | None:
     """picked_part_category is the category picked on the card (else the remembered one) whose templates the part
     parameters are matched against first; without either they are provisional. None unless the identify outcome is new_part or add_stock_to_existing_part; download_part_photos is the
@@ -460,7 +488,12 @@ def receive_plan_for(
     product = result.lookup.verified_product
     match = result.match
     kind = ReceivePlanKind.NEW_PART if result.outcome is IdentifyOutcome.NEW_PART else ReceivePlanKind.ADD_STOCK
-    supplier_part = _supplier_part_decision(result, product, variant_answer)
+    mpn_search = result.mpn_search
+    supplier_part = (
+        _mpn_supplier_part_decision(mpn_supplier_parts, variant_answer)
+        if mpn_search is not None
+        else _supplier_part_decision(result, product, variant_answer)
+    )
     digikey_category = product.deepest_category
     if kind is ReceivePlanKind.NEW_PART:
         remembered_category, remembered_entry = _remembered_category(remembered_categories, digikey_category)
@@ -513,7 +546,33 @@ def receive_plan_for(
         part_photo_source=product_photo_source_for(result.label.supplier, product.photo_url)
         if kind is ReceivePlanKind.NEW_PART and download_part_photos
         else None,
+        mpn_search=mpn_search,
+        mpn_supplier_parts=mpn_supplier_parts if mpn_search is not None else (),
     )
+
+
+def _mpn_supplier_part_decision(
+    mpn_supplier_parts: tuple[PlannedSupplierPartOption, ...], variant_answer: str | None
+) -> _SupplierPartDecision:
+    """No supplier part of its own; a ticked option that cannot be added blocks the receive."""
+    rejected = ()
+    if _trimmed(variant_answer):
+        rejected = (
+            MatchRejectedChoice(
+                VARIANT_CHOICE_ANSWER,
+                _trimmed(variant_answer),
+                'A manufacturer part number search adds no supplier part unless you tick one.',
+            ),
+        )
+    blocked = next(
+        (
+            each
+            for each in mpn_supplier_parts
+            if each.option.ticked and each.status is PlannedSupplierPartStatus.BLOCKED
+        ),
+        None,
+    )
+    return _SupplierPartDecision(rejected_choices=rejected, blocked_reason=blocked.message if blocked else None)
 
 
 def stock_item_json(stock_item: StockItem) -> dict:
@@ -592,13 +651,13 @@ def receive_plan_json(plan: ReceivePlan | None) -> dict | None:
         },
         'supplier_part': {
             'existing': supplier_part_json(existing_supplier_part) if existing_supplier_part else None,
-            'will_create': existing_supplier_part is None,
+            'will_create': existing_supplier_part is None and not plan.is_mpn_search,
             'sku': existing_supplier_part.sku if existing_supplier_part else plan.supplier_part_sku,
             'packaging': plan.supplier_part_packaging,
         },
         'digikey_supplier': {
             'company': company_json(plan.digikey_supplier),
-            'will_create': plan.digikey_supplier is None,
+            'will_create': plan.digikey_supplier is None and not plan.is_mpn_search,
             'name': plan.digikey_supplier.name if plan.digikey_supplier else profile_of(plan.label.supplier).company_name,
         },
         'variant_choice_needed': plan.variant_choice_needed,
@@ -617,6 +676,38 @@ def receive_plan_json(plan: ReceivePlan | None) -> dict | None:
         'parameters_provisional': plan.part_parameters.provisional,
         'category_parameters': category_parameter_plan_json(plan.category_parameters),
         'existing_stock': existing_stock_json(plan.existing_stock),
+        'mpn_search': _mpn_search_plan_json(plan),
+    }
+
+
+def _mpn_search_plan_json(plan: ReceivePlan) -> dict | None:
+    report = plan.mpn_search
+    if report is None:
+        return None
+    source = report.data_source_product
+    return {
+        'data_source': {
+            'supplier': source.supplier.value,
+            'skus': [each.digikey_product_number for each in source.variations],
+        }
+        if source is not None
+        else None,
+        'identified_by_hand': report.identified_by_hand,
+        'supplier_part_options': [
+            {
+                'key': each.option.key,
+                'supplier': each.option.supplier.value,
+                'sku': each.option.sku,
+                'packaging': each.option.packaging,
+                'ticked': each.option.ticked,
+                'status': each.status.value,
+                'will_be_created': each.will_be_created,
+                'supplier_company': company_json(each.supplier_company),
+                'existing': supplier_part_json(each.existing) if each.existing else None,
+                'message': each.message,
+            }
+            for each in plan.mpn_supplier_parts
+        ],
     }
 
 

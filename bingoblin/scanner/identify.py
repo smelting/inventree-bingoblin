@@ -10,6 +10,7 @@ import re
 
 from . import digikey, lcsc, mouser
 from .iso15434 import looks_like_iso15434_envelope, parse_iso15434_envelope
+from .garbled_scan_detection import MANUFACTURER_PART_NUMBER_RULE, ScanAudit
 from .keyboard_wedge_normalization import normalize_keyboard_wedge_scan
 from .scanned_label import BarcodeFormat, ScannedLabel, Supplier, UnrecognizedBarcodeError
 
@@ -77,4 +78,23 @@ def label_from_manually_entered_sku(supplier: Supplier, supplier_sku: str) -> Sc
         barcode_format=BarcodeFormat.MANUAL_ENTRY,
         supplier_sku=cleaned_sku,
         warnings=warnings,
+    )
+
+
+def label_for_manufacturer_part_number_search(typed_manufacturer_part_number: str) -> ScannedLabel:
+    """A typed manufacturer part number to search every configured supplier for (receiving/mpn_search.py). Its
+    supplier is nominal (DigiKey) until a data source is chosen; it never carries a supplier part number, lot or
+    quantity, so no receipt key and no duplicate-bag check apply to it."""
+    cleaned = typed_manufacturer_part_number.strip()
+    if not cleaned:
+        raise UnrecognizedBarcodeError('Enter a manufacturer part number.')
+    if ScanAudit().checked_value(MANUFACTURER_PART_NUMBER_RULE, cleaned) is None:
+        raise UnrecognizedBarcodeError(
+            f'"{cleaned}" contains characters a manufacturer part number cannot have; type it again.'
+        )
+    return ScannedLabel(
+        raw_barcode=cleaned,
+        supplier=Supplier.DIGIKEY,
+        barcode_format=BarcodeFormat.MPN_SEARCH,
+        manufacturer_part_number=cleaned,
     )

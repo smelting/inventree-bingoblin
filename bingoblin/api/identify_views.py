@@ -27,22 +27,35 @@ from ..receiving.category_parameters import (
 from ..receiving.digikey_parameter_fallback import digikey_fallback_asker
 from ..receiving.part_parameters import parameter_quantities_for
 from ..receiving.django_catalog import DjangoInventreeCatalog, RememberedManufacturerChoices
-from ..receiving.identify_label import IdentifyRequest, IdentifyResult, ParameterTemplateChoice, identify_label
+from ..receiving.identify_label import (
+    IdentifyRequest,
+    IdentifyResult,
+    ParameterTemplateChoice,
+    look_up_label_for_identify,
+    match_verified_lookup_to_inventree,
+)
 from ..receiving.identify_response_json import company_json, remembered_choice_json
 from ..receiving.inventree_matching import ManufacturerChoice
+from ..receiving.mpn_search import (
+    CatalogWithoutRememberedChoices,
+    MpnSearchSuppliers,
+    look_up_manufacturer_part_number,
+    plan_supplier_part_options,
+)
 from ..receiving.receive_plan import ReceivePlan, ReceivePlanKind, identify_response_json_with_receive_plan, receive_plan_for
 from ..receiving.remembered_categories import RememberedCategoryChoices
 from ..receiving.remembered_parameter_mappings import RememberedParameterMappings
 from ..scanner.garbled_scan_detection import MANUFACTURER_PART_NUMBER_RULE, ScanAudit
-from ..scanner.identify import decode_scanned_barcode, label_from_manually_entered_sku
-from ..scanner.scanned_label import ScannedLabel, Supplier, UnrecognizedBarcodeError
+from ..scanner.scanned_label import BarcodeFormat, ScannedLabel, Supplier, UnrecognizedBarcodeError
+from ..suppliers.digikey_api.label_lookup import LabelLookupResult
 from ..suppliers.digikey_api.conflict_resolution import ConflictResolutionChoice, RequestedConflictResolution
-from .scan_views import ScanRequestSerializer
+from .scan_views import ScanRequestSerializer, label_from_scan_request_attributes, scanned_text_of
 from .supplier_query import listing_of_every_supplier, supplier_of_request_or_error_response
 
 
 MAXIMUM_PARAMETER_TEMPLATE_CHOICES = 200
 MAXIMUM_CONFLICT_RESOLUTIONS = 10
+MAXIMUM_MPN_SUPPLIER_PART_KEYS = 50
 
 
 class ManufacturerChoiceSerializer(serializers.Serializer):
@@ -115,6 +128,23 @@ class IdentifyRequestSerializer(ScanRequestSerializer):
         many=True, required=False, allow_null=True, max_length=MAXIMUM_CATEGORY_PARAMETER_VALUES
     )
     leave_missing_parameters_empty = serializers.BooleanField(required=False, default=False)
+    mpn_manufacturer_key = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=200)
+    mpn_data_source_key = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=2000)
+    mpn_typed_manufacturer_name = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=100
+    )
+    mpn_supplier_part_keys = serializers.ListField(
+        child=serializers.CharField(max_length=200),
+        required=False,
+        allow_null=True,
+        max_length=MAXIMUM_MPN_SUPPLIER_PART_KEYS,
+    )
+
+    def validate_mpn_typed_manufacturer_name(self, value):
+        typed = (value or '').strip()
+        if any(not character.isprintable() for character in typed):
+            raise serializers.ValidationError('The manufacturer name contains characters a name cannot have.')
+        return typed
 
     def validate_typed_manufacturer_part_number(self, value):
         typed = value.strip()
@@ -130,13 +160,11 @@ def _blank_to_none(value: str | None) -> str | None:
 
 
 def decoded_label_or_error_response(attributes: dict) -> ScannedLabel | Response:
-    """The server's own decode of the scan or manual entry, or the 400 response for an unsupported label."""
+    """The server's own decode of the scan, manual entry or typed MPN, or the 400 response for an unsupported one."""
     try:
-        if 'barcode' in attributes:
-            return decode_scanned_barcode(attributes['barcode'])
-        return label_from_manually_entered_sku(Supplier(attributes['supplier']), attributes['supplier_sku'])
+        return label_from_scan_request_attributes(attributes)
     except UnrecognizedBarcodeError as error:
-        return Response(error.response_body(attributes.get('barcode', attributes.get('supplier_sku', ''))), status=400)
+        return Response(error.response_body(scanned_text_of(attributes)), status=400)
 
 
 def identify_request_from_attributes(attributes: dict, label: ScannedLabel, username: str) -> IdentifyRequest:
@@ -173,7 +201,45 @@ def identify_request_from_attributes(attributes: dict, label: ScannedLabel, user
             (each['parameter_template_id'], each['value']) for each in attributes.get('category_parameter_values') or ()
         ),
         leave_missing_parameters_empty=bool(attributes.get('leave_missing_parameters_empty')),
+        mpn_manufacturer_key=_blank_to_none(attributes.get('mpn_manufacturer_key')),
+        mpn_data_source_key=_blank_to_none(attributes.get('mpn_data_source_key')),
+        mpn_typed_manufacturer_name=_blank_to_none(attributes.get('mpn_typed_manufacturer_name')),
+        mpn_supplier_part_keys=tuple(attributes.get('mpn_supplier_part_keys') or ()),
     )
+
+
+def look_up_identify_request(
+    identify_request: IdentifyRequest, plugin
+) -> tuple[IdentifyRequest, IdentifyResult | LabelLookupResult]:
+    """Every check before matching: the supplier lookup of a scanned or typed supplier part number, or the search of
+    every configured supplier for a typed manufacturer part number. The request returned is the one to match with: an
+    MPN search's names the chosen data source's supplier and carries the search report."""
+    if identify_request.label.barcode_format is BarcodeFormat.MPN_SEARCH:
+        credentials = plugin.digikey_credentials()
+        suppliers = MpnSearchSuppliers(
+            digikey_client=plugin.digikey_client_provider().client_for(credentials) if credentials else None,
+            mouser_client=plugin.mouser_client(),
+        )
+        return look_up_manufacturer_part_number(
+            identify_request, suppliers, lambda supplier: inventree_catalog_for(plugin, supplier)
+        )
+    return identify_request, look_up_label_for_identify(
+        identify_request,
+        plugin.digikey_credentials(),
+        plugin.digikey_client_provider(),
+        plugin.lcsc_client(),
+        plugin.mouser_client(),
+    )
+
+
+def catalog_for_identify_request(plugin, identify_request: IdentifyRequest):
+    """The catalog of the label's supplier; for a manufacturer part number with no supplier data (typed by hand or
+    known only from InvenTree) one that remembers no manufacturer pick, having no supplier manufacturer id."""
+    catalog = inventree_catalog_for(plugin, identify_request.label.supplier)
+    report = identify_request.mpn_search
+    if report is not None and report.data_source_product is None:
+        return CatalogWithoutRememberedChoices(catalog)
+    return catalog
 
 
 def with_category_parameters(plan: ReceivePlan | None, identify_request: IdentifyRequest, plugin, may_write: bool):
@@ -209,8 +275,17 @@ def with_category_parameters(plan: ReceivePlan | None, identify_request: Identif
 
 def receive_plan_for_request(result: IdentifyResult, identify_request: IdentifyRequest, plugin, user):
     """The receive plan with the plugin's settings, its remembered choices, the user's part parameter rights and the
-    category's parameter templates (receiving/category_parameters.py)."""
+    category's parameter templates (receiving/category_parameters.py); for an MPN search, what each "also add as a
+    supplier part" option would do."""
     may_write_part_parameters = check_user_role(user, 'part', 'change')
+    mpn_supplier_parts = ()
+    if result.mpn_search is not None and result.match is not None:
+        chosen_part = result.match.chosen_part
+        mpn_supplier_parts = plan_supplier_part_options(
+            result.mpn_search,
+            chosen_part.manufacturer_part_id if chosen_part is not None else None,
+            lambda supplier: inventree_catalog_for(plugin, supplier),
+        )
     plan = receive_plan_for(
         result,
         RememberedCategoryChoices(plugin.SLUG, result.label.supplier),
@@ -221,6 +296,7 @@ def receive_plan_for_request(result: IdentifyResult, identify_request: IdentifyR
         may_write_part_parameters=may_write_part_parameters,
         may_view_stock=check_user_role(user, 'stock', 'view'),
         picked_part_category=usable_part_category_or_none(identify_request.part_category_id),
+        mpn_supplier_parts=mpn_supplier_parts,
     )
     return with_category_parameters(plan, identify_request, plugin, may_write_part_parameters)
 
@@ -246,15 +322,16 @@ class IdentifyLabelView(APIView):
         if isinstance(label, Response):
             return label
         identify_request = identify_request_from_attributes(attributes, label, request.user.get_username())
-        result = identify_label(
-            identify_request,
-            credentials=self.plugin.digikey_credentials(),
-            client_provider=self.plugin.digikey_client_provider(),
-            catalog=inventree_catalog_for(self.plugin, label.supplier),
-            now_iso8601=timezone.now().isoformat(),
-            lcsc_client=self.plugin.lcsc_client(),
-            mouser_client=self.plugin.mouser_client(),
-        )
+        identify_request, looked_up = look_up_identify_request(identify_request, self.plugin)
+        if isinstance(looked_up, IdentifyResult):
+            result = looked_up
+        else:
+            result = match_verified_lookup_to_inventree(
+                identify_request,
+                looked_up,
+                catalog_for_identify_request(self.plugin, identify_request),
+                timezone.now().isoformat(),
+            )
         plan = receive_plan_for_request(result, identify_request, self.plugin, request.user)
         identify_json = identify_response_json_with_receive_plan(result, plan)
         check_mode = attributes.get('check_mode')

@@ -50,6 +50,8 @@ export type IdentifyOutcome =
   | 'digikey_supplier_company_unclear'
   | 'inventree_conflict'
   | 'choose_manufacturer'
+  | 'mpn_search_choose_manufacturer'
+  | 'mpn_search_no_match'
   | 'choose_existing_part'
   | 'add_stock_to_existing_part'
   | 'new_part';
@@ -243,9 +245,58 @@ export type IdentifyAnswerName =
   | 'manufacturer_choice'
   | 'manufacturer_part_choice'
   | 'digikey_variant_product_number'
-  | 'parameter_template_choices';
+  | 'parameter_template_choices'
+  | 'mpn_manufacturer_key'
+  | 'mpn_data_source_key'
+  | 'mpn_typed_manufacturer_name'
+  | 'mpn_supplier_part_keys';
 
 export type RejectedChoice = { choice: IdentifyAnswerName; sent_value: string; message: string };
+
+export type MpnSourceStatus = 'matched' | 'no_match' | 'not_configured' | 'not_searchable' | 'failed';
+
+export type MpnSearchProduct = DigiKeyProduct & { supplier: string; data_source_key: string };
+
+/** One supplier's answer to a manufacturer part number search; products only those whose MPN equals the typed one. */
+export type MpnSourceSearch = {
+  supplier: string;
+  status: MpnSourceStatus;
+  message: string;
+  returned_every_match: boolean;
+  products: MpnSearchProduct[];
+};
+
+/** One manufacturer the typed MPN belongs to: key "company:<id>" for an InvenTree company, else "name:<name>". */
+export type MpnManufacturerGroup = {
+  key: string;
+  name: string;
+  company: InvenTreeCompany | null;
+  inventree_parts: InvenTreeManufacturerPart[];
+  products: MpnSearchProduct[];
+};
+
+export type MpnSupplierPartOption = {
+  key: string;
+  supplier: string;
+  sku: string;
+  packaging: string | null;
+  ticked: boolean;
+};
+
+/** Null unless the scan was a typed manufacturer part number (docs/api/identify.md, "Manufacturer part number search"). */
+export type MpnSearchSection = {
+  typed_manufacturer_part_number: string;
+  sources: MpnSourceSearch[];
+  every_source_answered_without_doubt: boolean;
+  manufacturers: MpnManufacturerGroup[];
+  chosen_manufacturer_key: string | null;
+  manufacturer_chosen_by_user: boolean;
+  data_source_key: string | null;
+  data_source_supplier: string | null;
+  typed_manufacturer_name: string | null;
+  identified_by_hand: boolean;
+  supplier_part_options: MpnSupplierPartOption[];
+};
 
 export type DigiKeyError = {
   error_type: string;
@@ -277,6 +328,7 @@ export type IdentifyResponse = {
   rejected_choices: RejectedChoice[];
   digikey_error: DigiKeyError | null;
   rate_limit: DigiKeyRateLimit | null;
+  mpn_search?: MpnSearchSection | null;
   receive_plan?: ReceivePlan | null;
   /** Set when the request had a check_mode and the identification names one part (or says why it cannot). */
   check_plan?: CheckPlan | null;
@@ -300,6 +352,14 @@ export type IdentifyAnswers = {
    * parameter templates; kept whatever is answered later.
    */
   part_category_id?: number;
+  /** Manufacturer part number search: the manufacturer group picked ("company:<id>" or "name:<name>"). */
+  mpn_manufacturer_key?: string;
+  /** Manufacturer part number search: the product whose data fills the card ("<supplier>|<candidate key>"). */
+  mpn_data_source_key?: string;
+  /** Manufacturer part number search with no supplier match: the manufacturer typed by hand. */
+  mpn_typed_manufacturer_name?: string;
+  /** Manufacturer part number search: the ticked "also add as a supplier part" options ("<supplier>|<sku>"). */
+  mpn_supplier_part_keys?: string[];
 };
 
 export type ParameterTemplateChoice = { digikey_parameter_id: number; parameter_template_id: number | null };

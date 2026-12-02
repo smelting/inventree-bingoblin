@@ -10,7 +10,8 @@ Routes:
 - GET /products/v4/search/<number>/productdetails: product_details_<number>.json, or DigiKey's 404 problem. Besides the
   recordings, e2e/wiki_screenshot_digikey_responses/ holds hand-written products that only the wiki screenshots scan.
 - POST /products/v4/search/keyword: keyword_search_<Keywords>.json (or keyword_search_<Keywords>.<variant>.json), or an
-  empty search result.
+  empty search result. Besides the recordings, e2e/mpn_search_responses/ holds hand-written searches of dummy
+  manufacturer part numbers for the manufacturer part number search.
 - SKU_ANSWERED_WITH_SERVER_ERROR answers 503 and SKU_ANSWERED_WITH_NO_RESPONSE raises a connection error, every time.
 - GET on a DigiKey product photo host (DIGIKEY_PRODUCT_PHOTO_HOSTS): a small generated JPEG, so a receive's part photo
   download never reaches DigiKey's media server either.
@@ -28,6 +29,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 RECORDED_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'bingoblin' / 'tests' / 'digikey_api_responses'
 WIKI_SCREENSHOT_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'e2e' / 'wiki_screenshot_digikey_responses'
 PRODUCT_DETAILS_RESPONSE_DIRECTORIES = (RECORDED_RESPONSES_DIRECTORY, WIKI_SCREENSHOT_RESPONSES_DIRECTORY)
+MPN_SEARCH_RESPONSES_DIRECTORY = REPOSITORY_ROOT / 'e2e' / 'mpn_search_responses'
+KEYWORD_SEARCH_RESPONSE_DIRECTORIES = (RECORDED_RESPONSES_DIRECTORY, MPN_SEARCH_RESPONSES_DIRECTORY)
 DIGIKEY_API_HOSTS = frozenset({'api.digikey.com', 'sandbox-api.digikey.com'})
 DIGIKEY_PRODUCT_PHOTO_HOSTS = frozenset({'mm.digikey.com'})
 FAKE_PRODUCT_PHOTO_SIZE_PIXELS = (64, 48)
@@ -79,11 +82,12 @@ def product_details_response(product_number: str, url: str) -> requests.Response
 
 
 def keyword_search_response(keywords: str, url: str) -> requests.Response:
-    exact_fixture = RECORDED_RESPONSES_DIRECTORY / f'keyword_search_{keywords}.json'
-    variant_fixtures = sorted(RECORDED_RESPONSES_DIRECTORY.glob(f'keyword_search_{keywords}.*.json'))
-    fixture_path = exact_fixture if exact_fixture.is_file() else next(iter(variant_fixtures), None)
-    if fixture_path is not None:
-        return recorded_fixture_response(fixture_path, url)
+    for responses_directory in KEYWORD_SEARCH_RESPONSE_DIRECTORIES:
+        exact_fixture = responses_directory / f'keyword_search_{keywords}.json'
+        variant_fixtures = sorted(responses_directory.glob(f'keyword_search_{keywords}.*.json'))
+        fixture_path = exact_fixture if exact_fixture.is_file() else next(iter(variant_fixtures), None)
+        if fixture_path is not None:
+            return recorded_fixture_response(fixture_path, url)
     empty_result = {'Products': [], 'ProductsCount': 0, 'ExactMatches': [], 'SearchLocaleUsed': {}}
     return fake_response(200, empty_result, url, FAKE_RATE_LIMIT_HEADERS)
 
