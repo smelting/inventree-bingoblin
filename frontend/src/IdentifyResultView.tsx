@@ -40,7 +40,7 @@ import {
   identifyMessageInMode,
   presentationOfOutcomeInMode,
 } from './identifyOutcomePresentation.ts';
-import { SupplierNameContext, supplierNameOfLabel, useSupplierName } from './supplierWording.ts';
+import { SupplierNameContext, messageNamingItsSupplier, supplierNameOfLabel, useSupplierName } from './supplierWording.ts';
 
 export const MANUFACTURER_OPTIONS_SHOWN_BEFORE_FILTERING = 8;
 export const MANUFACTURER_OPTIONS_SHOWN_WHEN_FILTERED = 20;
@@ -896,7 +896,7 @@ function MpnSourceBadges({ sources }: { sources: MpnSourceSearch[] }) {
       </Group>
       {explained.map((source) => (
         <Text key={source.supplier} size='xs' c='dimmed' data-mpn-source-message={source.supplier}>
-          {source.supplier}: {source.message}
+          {messageNamingItsSupplier(source.supplier, source.message)}
         </Text>
       ))}
     </Stack>
@@ -1369,9 +1369,11 @@ export function IdentifyResultView({
         </div>
       )}
       {response.outcome !== 'identity_conflict' && <ResolvedConflictsSummary response={response} actions={actions} />}
-      <div style={lookupInProgress ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
-        <MpnSearchPanel response={response} actions={actions} />
-      </div>
+      {response.mpn_search && (
+        <div style={lookupInProgress ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
+          <MpnSearchPanel response={response} actions={actions} />
+        </div>
+      )}
       {checkPanel}
       {!checkPanel && presentation.kind === 'final' && receivePanel}
       {!checkPanel && presentation.kind === 'question' && (

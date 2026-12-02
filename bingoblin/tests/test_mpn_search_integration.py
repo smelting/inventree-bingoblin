@@ -162,6 +162,7 @@ class MpnSearchIdentifyTest(MpnSearchTestCase):
         data = self.identify_mpn()
         self.assertEqual(data['outcome'], 'mpn_search_choose_manufacturer', data['message'])
         self.assertIsNone(data['mpn_search']['chosen_manufacturer_key'])
+        self.assertTrue(data['message'].startswith('2 manufacturers make a part numbered'), data['message'])
         self.assertEqual(
             sorted(each['name'] for each in data['mpn_search']['manufacturers']), [ACME, GLOBEX]
         )
@@ -378,6 +379,8 @@ class MpnSearchReceiveTest(MpnSearchTestCase):
         self.assertEqual(Company.objects.filter(name='Mouser').count(), 1)
         self.assertEqual([each['sku'] for each in data['created']['supplier_parts']], [ACME_DIGIKEY_SKUS[1], ACME_MOUSER_SKU])
         self.assertEqual([each['name'] for each in data['created']['supplier_companies']], ['Mouser'])
+        self.assertEqual(data['message'].count(ACME_MOUSER_SKU), 0, data['message'])
+        self.assertIn('Mouser supplier part, ', data['message'])
         self.assertEqual(
             self.receipt_of(data)['mpn_search']['supplier_parts_added'],
             [{'supplier': 'DigiKey', 'sku': ACME_DIGIKEY_SKUS[1]}, {'supplier': 'Mouser', 'sku': ACME_MOUSER_SKU}],

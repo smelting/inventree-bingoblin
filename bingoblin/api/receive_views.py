@@ -164,7 +164,7 @@ def received_message(records: ReceivedRecords) -> str:
             ('part', records.created_part),
             ('manufacturer part', records.created_manufacturer_part),
             *(
-                (f'{each.supplier.name} supplier part {each.SKU}', each)
+                (f'{each.supplier.name} supplier part', each)
                 for each in (
                     records.created_supplier_parts
                     or ([records.created_supplier_part] if records.created_supplier_part else [])

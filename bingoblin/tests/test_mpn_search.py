@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from bingoblin.receiving.identify_label import IdentifyRequest
 from bingoblin.receiving.mpn_search import (
     MpnSearchSuppliers,
+    counted,
     mpn_search_report_for,
     plan_supplier_part_options,
     search_digikey,
@@ -114,6 +115,11 @@ class SourceSearchTest(unittest.TestCase):
         self.assertEqual(source.status, MpnSourceStatus.MATCHED)
         self.assertEqual(len(source.products), 2)
         self.assertTrue(source.returned_every_match)
+
+    def test_the_source_message_counts_in_proper_english(self):
+        one = search_digikey(TYPED, FakeDigiKeyClient(KeywordSearchResult((product(),), (), 1)))
+        self.assertIn('lists 1 product with', one.message)
+        self.assertEqual((counted(1, 'manufacturer'), counted(2, 'manufacturer')), ('1 manufacturer', '2 manufacturers'))
 
     def test_a_cut_short_digikey_list_leaves_doubt(self):
         source = search_digikey(TYPED, FakeDigiKeyClient(KeywordSearchResult((product(),), (), 40)))

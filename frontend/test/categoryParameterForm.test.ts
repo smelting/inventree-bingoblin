@@ -17,6 +17,7 @@ import {
   rowsToAsk,
   sameQuantityLine,
   textShown,
+  unitsPlaceholderOf,
 } from '../src/categoryParameterForm.ts';
 import { categoryParameterPlan, categoryParameterRow, parameterTemplate } from './identifyTestSupport.ts';
 
@@ -49,6 +50,14 @@ describe('which templates the card asks about', () => {
     assert.equal(inputKindOf(parameterTemplate({ choices: ['X7R', 'C0G'], units: 'F' })), 'choices');
     assert.equal(inputKindOf(parameterTemplate({ units: 'F' })), 'units');
     assert.equal(inputKindOf(parameterTemplate({ units: ' ' })), 'text');
+  });
+
+  it('gives a units input an example that fits its units, or a neutral placeholder', () => {
+    assert.equal(unitsPlaceholderOf('ohm'), 'for example 4.7k');
+    assert.equal(unitsPlaceholderOf('W'), 'for example 0.25');
+    assert.equal(unitsPlaceholderOf(' V '), 'for example 50');
+    assert.equal(unitsPlaceholderOf('kohm'), 'number');
+    assert.equal(unitsPlaceholderOf('furlong'), 'number');
   });
 });
 

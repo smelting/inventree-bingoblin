@@ -82,7 +82,7 @@ def test_one_manufacturer_is_taken_and_a_ticked_mouser_part_is_the_only_supplier
         for each in panel.locator('[data-mpn-source-status]').all()
     }
     assert statuses == {'DigiKey': 'matched', 'Mouser': 'matched', 'LCSC': 'not_searchable'}
-    assert 'LCSC' in panel.locator('[data-mpn-source-message="LCSC"]').inner_text()
+    assert panel.locator('[data-mpn-source-message="LCSC"]').inner_text().startswith('LCSC is not searched')
     assert NEAR_MISS_DIGIKEY_SKU not in card.inner_text()
     (chosen,) = panel.locator('[data-mpn-manufacturer-chosen="true"]').all()
     assert ACME in chosen.inner_text()
@@ -104,6 +104,7 @@ def test_one_manufacturer_is_taken_and_a_ticked_mouser_part_is_the_only_supplier
     press_receive(receive_page, 1)
     card = wait_for_receive_answer(receive_page, 1, 'received')
     assert card.locator('[data-created-record="mpn_supplier_part"]').is_visible()
+    assert card.locator('[data-received-details]').inner_text().count(ONE_MANUFACTURER_MOUSER_SKU) == 1, card.locator('[data-received-details]').inner_text()
 
     (part,) = rest_api.parts_with_manufacturer_part_number(ONE_MANUFACTURER_MPN)
     (mouser_supplier_part,) = rest_api.supplier_parts_with_sku(ONE_MANUFACTURER_MOUSER_SKU)

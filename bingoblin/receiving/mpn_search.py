@@ -96,6 +96,11 @@ class MpnSearchSuppliers:
     mouser_client: MouserLookupClient | None
 
 
+def counted(count: int, noun: str) -> str:
+    """"1 product", "2 products": the noun's regular English plural."""
+    return f'{count} {noun}' if count == 1 else f'{count} {noun}s'
+
+
 def _trimmed(value: str | None) -> str:
     return (value or '').strip()
 
@@ -119,7 +124,7 @@ def _source_with_products(
     return MpnSourceSearch(
         supplier,
         MpnSourceStatus.MATCHED,
-        f'{supplier.value} lists {len(products)} product(s) with manufacturer part number "{typed}".{cut_short}',
+        f'{supplier.value} lists {counted(len(products), "product")} with manufacturer part number "{typed}".{cut_short}',
         products,
         returned_every_match,
     )
@@ -363,7 +368,7 @@ def _stopping_result(request: IdentifyRequest, report: MpnSearchReport) -> Ident
     )
     return IdentifyResult(
         IdentifyOutcome.MPN_SEARCH_CHOOSE_MANUFACTURER,
-        f'{len(report.groups)} manufacturer(s) make a part numbered "{typed}". Pick the one on the bag.{doubt}',
+        f'{counted(len(report.groups), "manufacturer")} make a part numbered "{typed}". Pick the one on the bag.{doubt}',
         request.label,
         mpn_search=report,
     )
