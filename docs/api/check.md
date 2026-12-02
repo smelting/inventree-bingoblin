@@ -237,6 +237,8 @@ Only ticked rows whose status is `fill`, `reformat` or `different` are written, 
 
 `parameters_not_changed[]` rows are `{digikey_parameter_id, digikey_name, template, current_value, value, reason}`.
 
+**Prices.** A `counted` or `checked` answer also carries `supplier_prices: [{supplier_part_id, sku, outcome, message, prices}]`: the supplier's price breaks for the bag's existing supplier part, saved inside the check's transaction when the user has `purchase_order.add` and `purchase_order.delete` (see [pricing.md](pricing.md)). `[]` when the bag has no supplier part in InvenTree.
+
 ## Outcomes and HTTP status
 
 Both endpoints answer 200 with an `outcome`; 400 only for a malformed body or an unsupported label, 401 for an anonymous request. Every refusal writes nothing.

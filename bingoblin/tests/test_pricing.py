@@ -353,6 +353,20 @@ class PriceRefreshRunTest(PriceRefreshTestCase):
         supplier_part.refresh_from_db()
         self.assertEqual(supplier_part.SKU, 'RMCF0805FT33R0-ND')
 
+    def test_an_obsolete_cut_tape_number_digikey_moved_to_the_reel_is_flagged_obsolete_naming_the_reel(self):
+        supplier_part = self.supplier_part(sku='296-15799-1-ND')
+        self.give_breaks(supplier_part, (1, '0.50'))
+        self.digikey_answers(recorded_response('product_details_296-15799-1-ND'))
+        self.assertEqual(self.refresh()['counts']['flagged'], 1)
+        flag = self.pricing_of(supplier_part)['flag']
+        self.assertEqual(flag['reason'], 'obsolete')
+        self.assertEqual(
+            flag['text'],
+            'DigiKey lists it as "Obsolete". DigiKey no longer lists "296-15799-1-ND"; it sells the product as '
+            '296-15799-2-ND.',
+        )
+        self.assertEqual(self.breaks_of(supplier_part), [(1, Decimal('0.5'), 'USD')])
+
     def test_inactive_parts_and_other_suppliers_parts_are_not_asked(self):
         self.supplier_part(active=False)
         other = Company.objects.create(name='Local shop', is_supplier=True)

@@ -92,10 +92,20 @@ export const REFRESH_COUNT_LABELS: { key: keyof RefreshCounts; label: string; co
 
 const CURRENCY_SYMBOLS: Record<string, string> = { USD: '$', EUR: '€', GBP: '£', JPY: '¥', CNY: '¥' };
 
-/** "$0.027" for the currencies with a well-known symbol, "0.027 CAD" otherwise; the digits stay as sent. */
+/** "0.1" to "0.10": at least two decimals, never fewer digits than the supplier sent. */
+function atLeastTwoDecimals(unitPrice: string): string {
+  const match = /^(\d+)(?:[.,](\d*))?$/.exec(unitPrice.trim());
+  if (!match) return unitPrice;
+  const separator = unitPrice.includes(',') ? ',' : '.';
+  return `${match[1]}${separator}${(match[2] ?? '').padEnd(2, '0')}`;
+}
+
+/** "$0.027" for the currencies with a well-known symbol, "0.027 CAD" otherwise; the supplier's digits stay, padded
+ * to two decimals. */
 export function unitPriceText(unitPrice: string, currency: string): string {
   const symbol = CURRENCY_SYMBOLS[currency];
-  return symbol ? `${symbol}${unitPrice}` : `${unitPrice} ${currency}`;
+  const amount = atLeastTwoDecimals(unitPrice);
+  return symbol ? `${symbol}${amount}` : `${amount} ${currency}`;
 }
 
 /** "1+", "10+", "1,000+": the quantity a break starts at. */
@@ -119,13 +129,14 @@ export function hiddenBreakCount(prices: SupplierPrices | null | undefined, maxi
   return prices ? Math.max(0, prices.breaks.length - maximumRows) : 0;
 }
 
-/** One line for each supplier part a receive or check touched, or null when there is nothing worth saying. */
+/** One line for each supplier part a receive or check touched, or null when there is nothing worth saying (prices
+ * unchanged, or none to save). */
 export function storedPricesLine(stored: StoredSupplierPrices): string | null {
   if (stored.outcome === 'replaced' && stored.prices) {
     const count = stored.prices.breaks.length;
     return `Saved ${count} price break${count === 1 ? '' : 's'} (${stored.prices.currency}) on ${stored.sku}.`;
   }
-  if (stored.outcome === 'unchanged') return null;
+  if (stored.outcome === 'unchanged' || stored.outcome === 'no_prices') return null;
   return stored.message;
 }
 
@@ -148,6 +159,22 @@ export function relativeTimeText(iso: string | null | undefined, now: Date): str
         ? [Math.round(magnitude / 3600), 'h']
         : [Math.round(magnitude / 86400), 'days'];
   return seconds > 0 ? `in ${amount} ${unit}` : `${amount} ${unit} ago`;
+}
+
+export const NEXT_RUN_OVERDUE_MILLISECONDS = 60 * 60 * 1000;
+
+/** The Next run card: "in 12 min"; "any moment" once the scheduled time has passed (the worker picks it up on its
+ * next poll); "overdue" with a hint once it is an hour late, which means no InvenTree worker is running. */
+export function nextRunText(iso: string | null | undefined, now: Date): { text: string; hint: string | null } | null {
+  if (!iso) return null;
+  const next = new Date(iso);
+  if (Number.isNaN(next.getTime())) return null;
+  const lateBy = now.getTime() - next.getTime();
+  if (lateBy >= NEXT_RUN_OVERDUE_MILLISECONDS) {
+    return { text: 'overdue', hint: 'Is InvenTree’s background worker running?' };
+  }
+  if (lateBy >= 0) return { text: 'any moment', hint: null };
+  return { text: relativeTimeText(iso, now) ?? '', hint: null };
 }
 
 export function intervalText(days: number): string {

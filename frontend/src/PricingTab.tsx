@@ -16,6 +16,7 @@ import {
   REFRESH_COUNT_LABELS,
   type RefreshNowAnswer,
   intervalText,
+  nextRunText,
   refreshIdleReason,
   refreshNowLine,
   relativeTimeText,
@@ -39,6 +40,23 @@ function RunCard({ title, iso, empty, now }: { title: string; iso: string | null
       </Text>
       <Text size='xs' c='dimmed'>
         {localTimeText(iso)}
+      </Text>
+    </Card>
+  );
+}
+
+function NextRunCard({ iso, now }: { iso: string | null | undefined; now: Date }) {
+  const next = nextRunText(iso, now);
+  return (
+    <Card withBorder padding='sm' data-pricing-run-card='Next run'>
+      <Text size='xs' c='dimmed' tt='uppercase' fw={600}>
+        Next run
+      </Text>
+      <Text fw={600} size='lg' c={next?.hint ? 'orange' : undefined}>
+        {next?.text ?? 'Not scheduled'}
+      </Text>
+      <Text size='xs' c='dimmed'>
+        {next?.hint ?? localTimeText(iso)}
       </Text>
     </Card>
   );
@@ -143,8 +161,8 @@ function FlaggedList({ status }: { status: PricingStatus }) {
               <Text size='sm'>{each.part_name}</Text>
             </Table.Td>
             <Table.Td>
-              <Group gap={6} wrap='nowrap'>
-                <Badge color={each.reason === 'obsolete' ? 'orange' : 'red'} variant='light'>
+              <Group gap={6} wrap='nowrap' align='flex-start'>
+                <Badge color={each.reason === 'obsolete' ? 'orange' : 'red'} variant='light' style={{ flexShrink: 0 }}>
                   {FLAG_REASON_WORDING[each.reason]}
                 </Badge>
                 <Text size='sm'>{each.text}</Text>
@@ -225,15 +243,10 @@ export function PricingTab({ context, isActive }: { context: InvenTreePluginCont
       )}
       <SimpleGrid cols={{ base: 1, sm: 3 }}>
         <RunCard title='Last run' iso={status.last_run?.finished_at} empty='Never' now={now} />
-        <RunCard
-          title='Next run'
-          iso={status.enabled && status.scheduler_enabled ? status.next_run : null}
-          empty='Not scheduled'
-          now={now}
-        />
+        <NextRunCard iso={status.enabled && status.scheduler_enabled ? status.next_run : null} now={now} />
         <Card withBorder padding='sm' data-pricing-run-card='Due'>
           <Text size='xs' c='dimmed' tt='uppercase' fw={600}>
-            Due now
+            Due for a refresh
           </Text>
           <Text fw={600} size='lg'>
             {status.suppliers.filter((each) => each.included).reduce((sum, each) => sum + each.due, 0)} supplier parts
@@ -253,7 +266,7 @@ export function PricingTab({ context, isActive }: { context: InvenTreePluginCont
           </Alert>
         ))}
       <Group justify='space-between' align='flex-end'>
-        <Text fw={600}>Last run</Text>
+        <Text fw={600}>What the last run did</Text>
         {status.may_refresh_now && (
           <Button size='xs' loading={refreshing} onClick={refreshNow} data-pricing-refresh-now='true'>
             Refresh now

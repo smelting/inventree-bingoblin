@@ -49,6 +49,7 @@ from plugin.models import PluginConfig
 from ..receiving.django_catalog import web_url_or_none
 from ..receiving.digikey_parameter_fallback import DIGIKEY_DAILY_REQUESTS_KEPT_IN_RESERVE
 from ..scanner.scanned_label import Supplier
+from ..suppliers.digikey_api.products import DigiKeyProduct
 from ..suppliers.digikey_api.errors import (
     DigiKeyApiError,
     DigiKeyAuthenticationError,
@@ -67,6 +68,7 @@ from .supplier_part_prices import (
     SUPPLIER_PART_PRICING_METADATA_KEY,
     FlagReason,
     PriceStoreOutcome,
+    SupplierFlag,
     lifecycle_flag_for,
     not_found_flag,
     record_pricing_metadata,
@@ -326,18 +328,30 @@ def _lcsc_fetcher(plugin) -> Callable[[str], object] | str:
 SUPPLIER_API_ERRORS = (DigiKeyApiError, MouserApiError, LcscApiError)
 
 
+def _sku_moved_flag(supplier: Supplier, sku: str, product: DigiKeyProduct) -> SupplierFlag:
+    """The supplier answered for the SKU with a product that no longer lists it (DigiKey sends an obsolete cut tape
+    number to the reel that replaced it): 'obsolete' when the product is, else 'not_found'; the old prices stay."""
+    listed = ', '.join(sorted(each.strip() for each in product.digikey_product_numbers if each.strip()))
+    moved = f'{supplier.value} no longer lists "{sku}"' + (f'; it sells the product as {listed}.' if listed else '.')
+    lifecycle = lifecycle_flag_for(product)
+    if lifecycle is None:
+        return not_found_flag(supplier, sku, moved)
+    return SupplierFlag(lifecycle.reason, f'{lifecycle.text} {moved}')
+
+
+def _record_sku_not_listed(run: _SupplierRun, record: dict, flag: SupplierFlag) -> None:
+    record_pricing_metadata(**record, outcome='not_found', message=flag.text, prices_confirmed=False, flag=flag)
+    run.counts.update(['flagged'])
+
+
 def _refreshed_supplier_part(run: _SupplierRun, supplier_part: SupplierPart, now: datetime) -> None:
     """Asks the supplier for the supplier part's SKU and records the answer; _SupplierStopped passes through."""
     sku = supplier_part.SKU.strip()
     record = {'supplier_part': supplier_part, 'now_iso8601': now.isoformat(), 'source': 'refresh'}
     try:
         product = run.fetch_product(sku)
-        if sku not in {each.strip() for each in product.digikey_product_numbers}:
-            raise _ProductNotFound()
     except _ProductNotFound:
-        flag = not_found_flag(run.supplier, sku)
-        record_pricing_metadata(**record, outcome='not_found', message=flag.text, prices_confirmed=False, flag=flag)
-        run.counts.update(['flagged'])
+        _record_sku_not_listed(run, record, not_found_flag(run.supplier, sku))
         return
     except _SupplierStopped as stopped:
         record_pricing_metadata(
@@ -348,6 +362,9 @@ def _refreshed_supplier_part(run: _SupplierRun, supplier_part: SupplierPart, now
     except SUPPLIER_API_ERRORS as error:
         record_pricing_metadata(**record, outcome='failed', message=str(error), prices_confirmed=False, flag_known=False)
         run.counts.update(['failed'])
+        return
+    if sku not in {each.strip() for each in product.digikey_product_numbers}:
+        _record_sku_not_listed(run, record, _sku_moved_flag(run.supplier, sku, product))
         return
     result = replace_supplier_price_breaks(supplier_part, product.prices_of_sku(sku))
     flag = lifecycle_flag_for(product)

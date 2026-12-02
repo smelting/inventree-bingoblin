@@ -137,6 +137,7 @@ The outcome decides what the page shows. Those marked **blocks** must not lead t
 | `exact_match_count` | The number of DigiKey products whose MPN equals the searched MPN exactly. Null when no MPN search ran. |
 | `exact_match_manufacturer_names` | Their distinct DigiKey manufacturer names. |
 | `candidate_list_may_be_incomplete` | DigiKey had more results than it returned, so an exact match may be missing. |
+| `supplier_prices` | The matched SKU's price breaks, `{currency, breaks: [{quantity, unit_price}]}`, or null. See [pricing.md](pricing.md). |
 | `resolved_by_user` | True when the identity is verified only because the user resolved every label-versus-DigiKey conflict. |
 
 A product is `{manufacturer_name, digikey_manufacturer_id, manufacturer_part_number, product_description, detailed_description, datasheet_url, product_url, product_status, is_discontinued, is_end_of_life, date_last_buy_chance, digikey_product_numbers: [{digikey_product_number, package_type_name}]}`.

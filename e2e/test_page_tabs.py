@@ -10,6 +10,7 @@ SETTINGS_SUB_TABS = (
     ('Parameter mapping', 'parameter-mapping'),
     ('Starter categories', 'starter-categories'),
     ('Duplicate parameters', 'duplicate-parameters'),
+    ('Pricing', 'pricing'),
 )
 
 
@@ -53,7 +54,7 @@ def test_each_settings_sub_tab_opens_under_settings(receive_page, tab_name, tab_
     assert page.url.endswith(f'#settings/{tab_value}')
 
 
-def test_the_settings_tab_lists_all_five_sub_tabs_and_scan_comes_back(receive_page):
+def test_the_settings_tab_lists_every_sub_tab_and_scan_comes_back(receive_page):
     page = receive_page.page
     page.get_by_role('tab', name='Settings', exact=True).click()
     for tab_name, _ in SETTINGS_SUB_TABS:

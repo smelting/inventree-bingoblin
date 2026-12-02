@@ -6,6 +6,7 @@ import {
   breakQuantityText,
   hiddenBreakCount,
   intervalText,
+  nextRunText,
   priceTableRows,
   refreshIdleReason,
   refreshNowLine,
@@ -41,7 +42,7 @@ function pricingStatus(overrides: Partial<PricingStatus> = {}): PricingStatus {
 describe('the price table', () => {
   it('shows quantities and unit prices exactly as sent', () => {
     assert.deepEqual(priceTableRows(DIGIKEY_PRICES), [
-      { quantity: '1+', unitPrice: '$0.1' },
+      { quantity: '1+', unitPrice: '$0.10' },
       { quantity: '10+', unitPrice: '$0.027' },
       { quantity: '5,000+', unitPrice: '$0.00497' },
     ]);
@@ -50,6 +51,8 @@ describe('the price table', () => {
   it('names a currency without a well-known symbol', () => {
     assert.equal(unitPriceText('0.12', 'CAD'), '0.12 CAD');
     assert.equal(unitPriceText('0,12', 'EUR'), '€0,12');
+    assert.equal(unitPriceText('2', 'USD'), '$2.00');
+    assert.equal(unitPriceText('0.00497', 'USD'), '$0.00497');
   });
 
   it('keeps the small quantities and counts the rest', () => {
@@ -61,12 +64,13 @@ describe('the price table', () => {
 });
 
 describe('what a receive did with the prices', () => {
-  it('says what was saved and why nothing was', () => {
+  it('says what was saved and why nothing was, and nothing when the supplier sells it without a price list', () => {
     assert.deepEqual(
       storedPricesLines([
         { supplier_part_id: 1, sku: 'A-ND', outcome: 'replaced', message: '', prices: DIGIKEY_PRICES },
         { supplier_part_id: 2, sku: 'B-ND', outcome: 'unchanged', message: 'unchanged', prices: DIGIKEY_PRICES },
         { supplier_part_id: 3, sku: 'C-ND', outcome: 'not_permitted', message: 'Prices were not saved.', prices: null },
+        { supplier_part_id: 4, sku: 'D-ND', outcome: 'no_prices', message: 'Mouser gave no prices.', prices: null },
       ]),
       ['Saved 3 price breaks (USD) on A-ND.', 'Prices were not saved.'],
     );
@@ -84,6 +88,14 @@ describe('the Pricing tab', () => {
     assert.equal(relativeTimeText('2026-12-02T06:00:20Z', now), 'just now');
     assert.equal(relativeTimeText(null, now), null);
     assert.equal(relativeTimeText('not a time', now), null);
+  });
+
+  it('says a next run whose time has passed is due any moment, and overdue once no worker took it for an hour', () => {
+    assert.deepEqual(nextRunText('2026-12-02T06:30:00Z', now), { text: 'in 30 min', hint: null });
+    assert.deepEqual(nextRunText('2026-12-02T05:59:00Z', now), { text: 'any moment', hint: null });
+    assert.equal(nextRunText('2026-12-02T04:30:00Z', now)?.text, 'overdue');
+    assert.match(nextRunText('2026-12-02T04:30:00Z', now)?.hint ?? '', /worker/);
+    assert.equal(nextRunText(null, now), null);
   });
 
   it('names the interval', () => {
