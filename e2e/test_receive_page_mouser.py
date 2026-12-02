@@ -19,6 +19,9 @@ from bingoblin.tests import barcode_payloads
 
 NTC_SHAPE = barcode_payloads.MOUSER_LABEL_SHAPES[4]
 MOUSER_NTC_SCAN = barcode_payloads.as_group_separated(barcode_payloads.mouser_label_fields(*NTC_SHAPE))
+MOUSER_NTC_SCAN_WITH_LEGACY_HEADER_AND_BACKTICKS = '>' + barcode_payloads.as_backtick_separated(
+    barcode_payloads.mouser_label_fields(*NTC_SHAPE)
+)
 NTC_MANUFACTURER_PART_NUMBER = 'NTCG103JF103JTDS'
 NTC_MOUSER_PART_NUMBER = '810-NTCG103JF103JTDS'
 NTC_MANUFACTURER_NAME = 'TDK'
@@ -110,6 +113,13 @@ def test_a_mouser_bag_is_received_with_mouser_as_its_supplier_and_never_says_dig
     scan(receive_page, MOUSER_NTC_SCAN)
     card = receive_page.wait_for_outcome(2, 'add_stock_to_existing_part')
     assert card.locator('[data-previous-receipts]').is_visible()
+
+
+def test_a_legacy_header_mouser_label_typed_with_backticks_is_recognised(mouser_catalog, receive_page):
+    scan(receive_page, MOUSER_NTC_SCAN_WITH_LEGACY_HEADER_AND_BACKTICKS)
+    card = receive_page.wait_for_outcome(1, 'choose_manufacturer')
+    assert 'verified by mouser' in card.inner_text().lower()
+    assert NTC_MANUFACTURER_PART_NUMBER in card.inner_text()
 
 
 def test_a_label_manufacturer_name_mouser_spells_otherwise_is_confirmed_first(mouser_catalog, receive_page):
