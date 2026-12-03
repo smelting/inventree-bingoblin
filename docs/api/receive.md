@@ -320,7 +320,7 @@ A TI 2D label ([identify.md](identify.md#ti-2d-labels)) is received as a DigiKey
 - Manufacturer, part, DigiKey supplier part, parameters, photo and prices come from DigiKey, as for a DigiKey bag. Mouser and LCSC are not asked.
 - The lot (31T) is the batch.
 - Receipt metadata under `bingoblin`: `digikey_product_number` is the picked packaging, plus `ti_ship_trace_code` (1T); `lot_code`, `date_code`, `country_of_origin` (alpha-2), `label_quantity` and the raw scan as for DigiKey. The tracking note says `TI label, ship trace code <1T>`.
-- `receipt_key` is `ti:trace:<1P>|<1T>|<31T>` (the lot empty when the label has none), null unless the label has 1P and 1T. A previous receipt of the same container is one with the same `receipt_key`. **Provisional:** chosen from TI's published label spec; real TI-store scans may change which fields it holds.
+- `receipt_key` is `ti:trace:<1P>|<1T>|<31T>` (the lot empty when the label has none), null unless the label has 1P and 1T. A previous receipt of the same container is one with the same `receipt_key`. **Provisional:** chosen from TI's published label spec. Real TI-store scans from different orders each had a different 1T; whether bags of one order share a 1T is not yet known.
 
 ## Manufacturer part number search
 

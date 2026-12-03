@@ -6,7 +6,8 @@ altered); P the customer's own part number (optional, usually empty, never the T
 container; V TI's supplier id, always 0033317; 1T the ship trace code, unique per shipping container (not the lot);
 31T the batch or lot; D the date code (YYWW, optionally +N extra shelf-life years); 23L the assembly country (ISO 3166
 alpha-3, converted to alpha-2 with country_codes.py, an unknown code kept as printed). 4W (finish state, SWR for
-engineering material), 2P, 6P, 20L to 22L, 2T to 13T, 15T to 26T, E, 3Z and L are kept as fields only.
+engineering material), 2P (revision), 6P, 20L to 22L, 2T to 13T, 15T to 26T, E, 3Z and L are kept as fields only, as
+are 7K (empty) and N (00), which real TI-store labels end with and TI's specification does not explain.
 
 A TI label names no supplier part number and no order: BinGoblin receives it as a DigiKey part, found by searching
 DigiKey for exactly the 1P with manufacturer Texas Instruments (suppliers/digikey_api/ti_label_lookup.py). Its
@@ -33,7 +34,7 @@ IDENTIFIERS_ONLY_TI_PRINTS = frozenset({'4W', '31T', '20L', '21L', '22L', '23L',
 IDENTIFIERS_OF_DIGIKEY_OR_MOUSER = frozenset({'11Z', '30P', '1K', '10K', '11K'})
 KNOWN_TI_IDENTIFIERS = frozenset(
     {
-        'P', '1P', '2P', '6P', 'Q', 'V', '1T', '31T', '4W', 'D', '20L', '21L', '22L', '23L', 'E', '3Z', 'L',
+        'P', '1P', '2P', '6P', 'Q', 'V', '1T', '31T', '4W', 'D', '20L', '21L', '22L', '23L', 'E', '3Z', 'L', '7K', 'N',
         *(f'{number}T' for number in range(2, 14)),
         *(f'{number}T' for number in range(15, 27)),
     }

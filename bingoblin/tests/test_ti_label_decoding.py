@@ -18,7 +18,7 @@ class TiLabelDecodingTest(unittest.TestCase):
         self.assertEqual(label.manufacturer_name, 'Texas Instruments')
         self.assertEqual(label.quantity, 2500)
         self.assertEqual(label.lot_code, payloads.DUMMY_TI_LOT)
-        self.assertEqual(label.date_code, '2401')
+        self.assertEqual(label.date_code, '2401+5')
         self.assertEqual(label.country_of_origin, 'MX')
         self.assertIsNone(label.supplier_sku)
         self.assertIsNone(label.customer_part_number)
@@ -31,6 +31,10 @@ class TiLabelDecodingTest(unittest.TestCase):
 
     def test_backtick_separated_scan_decodes_the_same(self):
         self.assert_is_the_tl082idr_label(decode_scanned_barcode(payloads.TI_TL082IDR_BACKTICK_SEPARATED))
+
+    def test_pre_production_part_number_starting_with_p_is_kept_as_printed(self):
+        label = decode_scanned_barcode(payloads.as_backtick_separated(payloads.ti_label_fields(ti_part_number='PTL082IDR')))
+        self.assertEqual(label.manufacturer_part_number, 'PTL082IDR')
 
     def test_scan_whose_record_separator_and_trailer_were_dropped_decodes_the_same(self):
         dropped = '[)>06`' + '`'.join(payloads.ti_label_fields())
@@ -58,6 +62,24 @@ class TiLabelDecodingTest(unittest.TestCase):
         )
         self.assertEqual(label.date_code, '2401+2')
         self.assertFalse(label.scan_is_garbled, label.warnings)
+
+    def test_date_code_without_extra_shelf_life_and_ex4_decode_without_warning(self):
+        label = decode_scanned_barcode(
+            payloads.as_backtick_separated(payloads.ti_label_fields(date_code='2401', environmental_category='EX4'))
+        )
+        self.assertEqual(label.date_code, '2401')
+        self.assertFalse(label.scan_is_garbled, label.warnings)
+        self.assertEqual(label.warnings, ())
+
+    def test_empty_7k_and_n00_are_known_fields_while_another_unknown_identifier_is_garbled(self):
+        label = decode_scanned_barcode(payloads.TI_TL082IDR_BACKTICK_SEPARATED)
+        self.assertEqual(
+            [each.identifier for each in label.data_identifier_fields if each.identifier in ('7K', 'N')], ['7K', 'N']
+        )
+        self.assertFalse(label.scan_is_garbled, label.warnings)
+        garbled = decode_scanned_barcode(payloads.as_backtick_separated((*payloads.ti_label_fields(), '8K0000')))
+        self.assertTrue(garbled.scan_is_garbled)
+        self.assertIn('8K', ' '.join(garbled.warnings))
 
     def test_unknown_assembly_country_is_kept_as_printed(self):
         label = decode_scanned_barcode(payloads.as_group_separated(payloads.ti_label_fields(assembly_country='XQZ')))
