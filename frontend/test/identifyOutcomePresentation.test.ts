@@ -33,8 +33,8 @@ const STACKPOLE: InvenTreeCompany = {
 };
 
 describe('presentationOfOutcome', () => {
-  it('covers all 37 outcomes of the contract', () => {
-    assert.equal(EVERY_OUTCOME.length, 37);
+  it('covers all 38 outcomes of the contract', () => {
+    assert.equal(EVERY_OUTCOME.length, 38);
   });
 
   it('makes only add stock and new part final', () => {

@@ -32,7 +32,9 @@ supplier company and its LCSC_SUPPLIER_COMPANY setting, the LCSC supplier part, 
 lcsc_product_number in place of digikey_product_number, plus the label's pick batch (pbn) next to its sales order (on),
 and its bag id (pdi) as lcsc_bag_id, by which the same bag is found again. A Mouser bag records mouser_product_number
 (the Mouser part number of its supplier part) and order_line (the label's 14K, the line of the customer's purchase
-order); its receipt_key finds the same bag again.
+order); its receipt_key finds the same bag again. A TI label (scanner/ti.py) is written as a DigiKey bag whose
+digikey_product_number is the DigiKey packaging variant the user picked, plus ti_ship_trace_code (its 1T); its
+receipt_key finds the same container again, and the tracking note says it was a TI label.
 
 A manufacturer part number search (receiving/mpn_search.py) has no supplier origin: the stock item gets no supplier
 part, only the options the user ticked become supplier parts of the part (each with its supplier company, created and
@@ -56,7 +58,8 @@ from .. import PLUGIN_VERSION
 from ..pricing.supplier_part_prices import store_prices_from_product
 from ..scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
 from ..scanner.mouser import mouser_order_line_of
-from ..scanner.scanned_label import Supplier
+from ..scanner.scanned_label import BarcodeFormat, Supplier
+from ..scanner.ti import ti_ship_trace_code_of
 from ..suppliers.supplier_profiles import profile_of
 from ..suppliers.digikey_api.conflict_resolution import conflict_resolutions_note_text, recorded_conflict_resolution_json
 from .django_catalog import DjangoInventreeCatalog
@@ -162,9 +165,11 @@ def stock_tracking_note(plan: ReceivePlan, username: str) -> str:
         ]
         note = f'Received by the BinGoblin plugin (bingoblin) for {username}: ' + ', '.join(each for each in details if each)
         return note[:TRACKING_NOTE_MAXIMUM_LENGTH]
-    supplier_sku = plan.supplier_part_sku if label.supplier is Supplier.MOUSER else label.supplier_sku
+    is_ti_label = label.barcode_format is BarcodeFormat.TI_2D_LABEL
+    supplier_sku = plan.supplier_part_sku if label.supplier is Supplier.MOUSER or is_ti_label else label.supplier_sku
     details = [
         f'{label.supplier.value} {supplier_sku}' if supplier_sku else None,
+        f'TI label, ship trace code {ti_ship_trace_code_of(label)}' if is_ti_label else None,
         f'lot {label.lot_code}' if label.lot_code else None,
         f'date code {label.date_code}' if label.date_code else None,
         f'country of origin {label.country_of_origin}' if label.country_of_origin else None,
@@ -279,6 +284,11 @@ def receipt_metadata(
         supplier_specific = {
             'mouser_product_number': plan.supplier_part_sku,
             'order_line': mouser_order_line_of(label),
+        }
+    elif label.barcode_format is BarcodeFormat.TI_2D_LABEL:
+        supplier_specific = {
+            'digikey_product_number': plan.supplier_part_sku,
+            'ti_ship_trace_code': ti_ship_trace_code_of(label),
         }
     else:
         supplier_specific = {'digikey_product_number': (label.supplier_sku or '').strip() or None}

@@ -12,6 +12,10 @@ product says which supplier answered (suppliers/lcsc_api/label_lookup.py, suppli
 Mouser label's 1V manufacturer name goes into the matching as well (inventree_matching.py), which must agree with
 Mouser's manufacturer.
 
+A TI 2D label (BarcodeFormat.TI_2D_LABEL) is a DigiKey label without a DigiKey part number: it is looked up by its
+TI part number (1P) with manufacturer Texas Instruments (suppliers/digikey_api/ti_label_lookup.py). No exact match is
+TI_NO_DIGIKEY_MATCH and nothing is received; DigiKey's daily reserve refusing the search is DIGIKEY_RATE_LIMITED.
+
 A typed manufacturer part number (BarcodeFormat.MPN_SEARCH) is looked up by receiving/mpn_search.py instead: every
 configured supplier is searched, the user picks the manufacturer and the data source, and the request then carries the
 search report (mpn_search) and a label naming the data source's supplier. Its matching never looks at supplier parts.
@@ -42,6 +46,7 @@ from ..suppliers.digikey_api.label_lookup import (
     look_up_label_with_digikey,
 )
 from ..suppliers.digikey_api.rate_limit import RateLimitStatus
+from ..suppliers.digikey_api.ti_label_lookup import TiLookupKeptInReserveError, look_up_ti_label_with_digikey
 from ..suppliers.lcsc_api.client import LcscApiClient
 from ..suppliers.lcsc_api.errors import (
     LcscApiError,
@@ -84,6 +89,10 @@ LCSC_LOOKUPS_OFF_MESSAGE = (
 )
 MOUSER_LOOKUPS_OFF_MESSAGE = (
     'Mouser lookups are switched off in Admin Center > Plugins > BinGoblin, so this Mouser bag cannot be identified.'
+)
+TI_CREDENTIALS_NOT_SET_MESSAGE = (
+    'A TI label is received as a DigiKey part, found by its TI part number, but DigiKey API credentials are not set — '
+    'add them in Admin Center > Plugins > BinGoblin'
 )
 MOUSER_API_KEY_NOT_SET_MESSAGE = (
     'The Mouser Search API key is not set — add it in Admin Center > Plugins > BinGoblin'
@@ -128,6 +137,7 @@ class IdentifyOutcome(StrEnum):
     NEW_PART = 'new_part'
     MPN_SEARCH_CHOOSE_MANUFACTURER = 'mpn_search_choose_manufacturer'
     MPN_SEARCH_NO_MATCH = 'mpn_search_no_match'
+    TI_NO_DIGIKEY_MATCH = 'ti_no_digikey_match'
 
 
 LOOKUP_OUTCOME_TO_IDENTIFY_OUTCOME = {
@@ -418,6 +428,30 @@ def _look_up_lcsc_label(request: IdentifyRequest, lcsc_client: LcscApiClient | N
     return lookup
 
 
+def _look_up_ti_label(
+    request: IdentifyRequest, credentials: DigiKeyCredentials | None, client_provider: DigiKeyClientProvider
+) -> IdentifyResult | LabelLookupResult:
+    label = request.label
+    if credentials is None:
+        return IdentifyResult(IdentifyOutcome.CREDENTIALS_NOT_SET, TI_CREDENTIALS_NOT_SET_MESSAGE, label)
+    try:
+        lookup = look_up_ti_label_with_digikey(_lookup_request_of(request), client_provider.client_for(credentials))
+    except TiLookupKeptInReserveError as refusal:
+        return IdentifyResult(IdentifyOutcome.DIGIKEY_RATE_LIMITED, str(refusal), label)
+    except DigiKeyApiError as error:
+        return _digikey_error_result(error, label)
+    if lookup.outcome is LabelLookupOutcome.VERIFIED:
+        return lookup
+    outcome = (
+        IdentifyOutcome.TI_NO_DIGIKEY_MATCH
+        if lookup.outcome is LabelLookupOutcome.NOT_FOUND
+        else LOOKUP_OUTCOME_TO_IDENTIFY_OUTCOME[lookup.outcome]
+    )
+    return IdentifyResult(
+        outcome, lookup.identity_check.explanation, label, lookup=lookup, rate_limit=lookup.rate_limit
+    )
+
+
 def look_up_label_for_identify(
     request: IdentifyRequest,
     credentials: DigiKeyCredentials | None,
@@ -437,6 +471,8 @@ def look_up_label_for_identify(
             'The scan is garbled, so nothing from it is looked up. Rescan the label.',
             label,
         )
+    if label.barcode_format is BarcodeFormat.TI_2D_LABEL:
+        return _look_up_ti_label(request, credentials, client_provider)
     if label.supplier is Supplier.LCSC:
         return _look_up_lcsc_label(request, lcsc_client)
     if label.supplier is Supplier.MOUSER:

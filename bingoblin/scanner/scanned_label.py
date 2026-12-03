@@ -17,6 +17,7 @@ class BarcodeFormat(StrEnum):
     LCSC_QR_CODE = 'lcsc_qr_code'
     MANUAL_ENTRY = 'manual_entry'
     MPN_SEARCH = 'mpn_search'
+    TI_2D_LABEL = 'ti_2d_label'
 
 
 class UnrecognizedBarcodeError(ValueError):

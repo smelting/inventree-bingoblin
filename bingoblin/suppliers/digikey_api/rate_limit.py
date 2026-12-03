@@ -3,6 +3,8 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+DIGIKEY_DAILY_REQUESTS_KEPT_IN_RESERVE = 100
+
 
 def _integer_header(headers: Mapping[str, str], name: str) -> int | None:
     text = headers.get(name.lower())

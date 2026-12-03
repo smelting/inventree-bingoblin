@@ -310,3 +310,45 @@ MOUSER_BAGS_BACKTICK_SEPARATED = tuple(as_backtick_separated(mouser_label_fields
 MOUSER_TCAN332DR = as_group_separated(mouser_label_fields(*MOUSER_LABEL_SHAPES[1]))
 MOUSER_LTC2865 = as_group_separated(mouser_label_fields(*MOUSER_LABEL_SHAPES[2]))
 MOUSER_GRM32 = as_group_separated(mouser_label_fields(*MOUSER_LABEL_SHAPES[0]))
+
+
+DUMMY_TI_SHIP_TRACE_CODE = '0000000AAA'
+DUMMY_TI_LOT = '0000000XXX'
+
+
+def ti_label_fields(
+    ti_part_number: str = 'TL082IDR',
+    quantity: int = 2500,
+    date_code: str = '2401',
+    assembly_country: str = 'MEX',
+    customer_part_number: str = '',
+    ship_trace_code: str = DUMMY_TI_SHIP_TRACE_CODE,
+    lot: str = DUMMY_TI_LOT,
+    finish_state: str = 'TKY',
+) -> tuple[str, ...]:
+    """A TI 2D standard label's fields in the order of TI's published sample: P, 1P, 6P, 2P, Q, V, 1T, 4W, D, 31T,
+    20L to 23L, E, 3Z, L. Ship trace code, lot, seal date and L code are dummies, not TI's sample values."""
+    return (
+        f'P{customer_part_number}',
+        f'1P{ti_part_number}',
+        '6P',
+        '2P-',
+        f'Q{quantity}',
+        'V0033317',
+        f'1T{ship_trace_code}',
+        f'4W{finish_state}',
+        f'D{date_code}',
+        f'31T{lot}',
+        '20LSHE',
+        '21LUSA',
+        '22LMEX',
+        f'23L{assembly_country}',
+        'Ee4',
+        '3Z2/260C/1YEAR;//;000000',
+        'L0000',
+    )
+
+
+TI_TL082IDR = as_group_separated(ti_label_fields())
+TI_TL082IDR_BACKTICK_SEPARATED = as_backtick_separated(ti_label_fields())
+TI_NO_DIGIKEY_MATCH = as_group_separated(ti_label_fields(ti_part_number='TI0000NOMATCH'))

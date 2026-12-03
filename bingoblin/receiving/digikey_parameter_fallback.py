@@ -35,12 +35,11 @@ from ..suppliers.digikey_api.credentials import DigiKeyCredentials
 from ..suppliers.digikey_api.errors import DigiKeyApiError, DigiKeyRateLimitedError
 from ..suppliers.digikey_api.identity_check import exact_manufacturer_part_number_matches
 from ..suppliers.digikey_api.products import DigiKeyManufacturer, DigiKeyProduct
+from ..suppliers.digikey_api.rate_limit import DIGIKEY_DAILY_REQUESTS_KEPT_IN_RESERVE
 from .django_catalog import DjangoInventreeCatalog, RememberedManufacturerChoices
 from .inventree_catalog import InventreeCatalog
 from .part_parameters import part_parameter_plan_for
 from .remembered_parameter_mappings import RememberedParameterMappings
-
-DIGIKEY_DAILY_REQUESTS_KEPT_IN_RESERVE = 100
 
 
 class DigiKeyFallbackStatus(StrEnum):

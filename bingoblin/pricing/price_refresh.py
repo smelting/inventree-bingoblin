@@ -47,7 +47,7 @@ from company.models import SupplierPart
 from plugin.models import PluginConfig
 
 from ..receiving.django_catalog import web_url_or_none
-from ..receiving.digikey_parameter_fallback import DIGIKEY_DAILY_REQUESTS_KEPT_IN_RESERVE
+from ..suppliers.digikey_api.rate_limit import DIGIKEY_DAILY_REQUESTS_KEPT_IN_RESERVE
 from ..scanner.scanned_label import Supplier
 from ..suppliers.digikey_api.products import DigiKeyProduct
 from ..suppliers.digikey_api.errors import (

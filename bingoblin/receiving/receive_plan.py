@@ -34,6 +34,12 @@ customer's purchase order (14K) and the MPN (1P): its key is "mouser:line:<11K>|
 all three, and a previous receipt is one whose recorded receipt_key is the same. One order line normally ships as one
 bag; when Mouser splits a line into several bags, the second bag is flagged too and the user receives it anyway.
 
+A TI 2D label (scanner/ti.py) is received as a DigiKey part without a DigiKey part number, so its supplier part is
+always rule 3: the user names the DigiKey packaging variant. Its key is "ti:trace:<1P>|<1T>|<31T>": the TI part number,
+the ship trace code (unique per shipping container) and the lot (empty when the label has none), null unless the label
+has 1P and 1T; a previous receipt is one whose recorded receipt_key is the same. The key is PROVISIONAL until real
+TI-store scans confirm it (_ti_receipt_key_for_label is its only definition).
+
 Every message names the label's supplier (supplier_profiles.py), whose supplier company and supplier parts the match
 already holds; DigiKey's wording is unchanged.
 
@@ -73,6 +79,7 @@ from stock.models import StockItem
 from ..scanner.lcsc import lcsc_bag_id_of, lcsc_pick_batch_of
 from ..scanner.mouser import mouser_order_line_of
 from ..scanner.scanned_label import BarcodeFormat, ScannedLabel, Supplier
+from ..scanner.ti import ti_ship_trace_code_of
 from ..suppliers.digikey_api.conflict_resolution import AppliedConflictResolution
 from ..suppliers.digikey_api.products import DigiKeyCategory, DigiKeyProduct, DigiKeyProductVariation
 from ..suppliers.product_photos import ProductPhotoSource, photo_url_is_downloadable, product_photo_source_for
@@ -236,9 +243,20 @@ def _mouser_receipt_key_for_label(label: ScannedLabel) -> str | None:
     return 'mouser:line:' + '|'.join(parts) if all(parts) else None
 
 
+def _ti_receipt_key_for_label(label: ScannedLabel) -> str | None:
+    """PROVISIONAL until real TI-store scans confirm which fields tell two containers apart: the only place the TI
+    receipt key is built."""
+    trace_code, ti_part_number = _trimmed(ti_ship_trace_code_of(label)), _trimmed(label.manufacturer_part_number)
+    if not (trace_code and ti_part_number):
+        return None
+    return 'ti:trace:' + '|'.join((ti_part_number, trace_code, _trimmed(label.lot_code)))
+
+
 def receipt_key_for_label(label: ScannedLabel) -> str | None:
     if label.barcode_format is BarcodeFormat.MPN_SEARCH:
         return None
+    if label.barcode_format is BarcodeFormat.TI_2D_LABEL:
+        return _ti_receipt_key_for_label(label)
     if label.supplier is Supplier.LCSC:
         return _lcsc_receipt_key_for_label(label)
     if label.supplier is Supplier.MOUSER:
@@ -291,15 +309,15 @@ def _previous_lcsc_receipts_for(label: ScannedLabel) -> tuple[StockItem, ...]:
 
 
 def previous_receipts_for(label: ScannedLabel) -> tuple[StockItem, ...]:
-    """LCSC and Mouser: see the module docstring. Prepack: the same J license plate. Picked: the same DigiKey part number, lot and label quantity, and the same
+    """LCSC, Mouser and TI: see the module docstring. Prepack: the same J license plate. Picked: the same DigiKey part number, lot and label quantity, and the same
     sales order unless one of the two scans lacks it (a scan whose separators were lost has no sales order). A
     manufacturer part number search names no bag, so it has none."""
     if label.barcode_format is BarcodeFormat.MPN_SEARCH:
         return ()
     if label.supplier is Supplier.LCSC:
         return _previous_lcsc_receipts_for(label)
-    if label.supplier is Supplier.MOUSER:
-        receipt_key = _mouser_receipt_key_for_label(label)
+    if label.barcode_format is BarcodeFormat.TI_2D_LABEL or label.supplier is Supplier.MOUSER:
+        receipt_key = receipt_key_for_label(label)
         if receipt_key is None:
             return ()
         return tuple(

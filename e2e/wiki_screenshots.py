@@ -32,6 +32,10 @@ written capacitor's made-up prices) and its received card, then presses Refresh 
 refresh on for DigiKey only and InvenTree's schedule integration on (no worker runs it): the recorded
 RMCF0805FT33R0CT-ND is refreshed, the recorded obsolete 296-15799-1-ND and the dummy BGX7900-ND are flagged. Last,
 InvenTree's own Supplier Pricing panel of the capacitor's supplier part. Both settings are put back afterwards.
+
+test_take_ti_label_screenshots (select it with -k ti_label) scans a TL082IDR bag with TI's own 2D label: the DigiKey
+packaging pick, the plan, the received card, then a TI part number DigiKey does not list. DigiKey answers from the
+synthetic keyword_search_TL082IDR; the ship trace code and lot are the dummies of barcode_payloads.ti_label_fields.
 """
 
 import dataclasses
@@ -117,6 +121,11 @@ MOUSER_SUPPLIER_NAME = 'Mouser'
 MOUSER_SUPPLIER_SETTING_KEY = 'MOUSER_SUPPLIER_COMPANY'
 MOUSER_KEY_SETTING_KEY = 'MOUSER_SEARCH_API_KEY'
 MOUSER_CATEGORY_NAME = 'CAN transceivers'
+TI_SCAN = barcode_payloads.TI_TL082IDR_BACKTICK_SEPARATED
+TI_NO_DIGIKEY_MATCH_SCAN = barcode_payloads.TI_NO_DIGIKEY_MATCH
+TI_MANUFACTURER_PART_NUMBER = 'TL082IDR'
+TI_CUT_TAPE_DIGIKEY_PART_NUMBER = '296-00000-1-ND'
+TI_CATEGORY_NAME = 'Operational amplifiers'
 DIGIKEY_SUPPLIER_NAME = 'DigiKey'
 DIGIKEY_SUPPLIER_SETTING_KEY = 'DIGIKEY_SUPPLIER_COMPANY'
 TOP_CATEGORY_NAME = 'Capacitors'
@@ -275,6 +284,7 @@ def delete_everything_the_scenes_may_have_written(rest_api) -> None:
         OBSOLETE_CUT_TAPE_MANUFACTURER_PART_NUMBER,
         MLCC_MANUFACTURER_PART_NUMBER,
         MOUSER_MANUFACTURER_PART_NUMBER,
+        TI_MANUFACTURER_PART_NUMBER,
     ):
         rest_api.delete_parts_with_manufacturer_part_number(manufacturer_part_number)
     rest_api.delete_companies_named(
@@ -288,7 +298,7 @@ def delete_everything_the_scenes_may_have_written(rest_api) -> None:
         MOUSER_SUPPLIER_NAME,
     )
     rest_api.delete_part_categories_named(
-        TOP_CATEGORY_NAME, CATEGORY_NAME, MLCC_CATEGORY_NAME, RESISTOR_CATEGORY_NAME, MOUSER_CATEGORY_NAME
+        TOP_CATEGORY_NAME, CATEGORY_NAME, MLCC_CATEGORY_NAME, RESISTOR_CATEGORY_NAME, MOUSER_CATEGORY_NAME, TI_CATEGORY_NAME
     )
     rest_api.delete_stock_locations_named(LOCATION_NAME, EXISTING_STOCK_DRAWER_NAME, RECEIVING_BENCH_NAME)
     rest_api.set_plugin_setting(DIGIKEY_SUPPLIER_SETTING_KEY, '')
@@ -891,6 +901,42 @@ def mouser_scenes(receive_page, catalog: WikiCatalog, can_category: dict, screen
 
 def test_take_mouser_screenshots(wiki_catalog, mouser_can_category, wiki_page, screenshot_writer):
     mouser_scenes(wiki_page, wiki_catalog, mouser_can_category, screenshot_writer)
+
+
+@pytest.fixture
+def ti_amplifier_category(wiki_catalog) -> dict:
+    """Operational amplifiers, created before the page opens, which lists categories on load."""
+    return wiki_catalog.rest_api.create(
+        '/api/part/category/', {'name': TI_CATEGORY_NAME, 'description': 'Op amps'}
+    )
+
+
+def ti_label_scenes(receive_page, catalog: WikiCatalog, amplifier_category: dict, screenshot_writer) -> None:
+    """A TL082IDR bag with TI's own 2D label, scanned with backticks for its separators: the DigiKey packaging pick,
+    the plan after picking Cut Tape, the received card, then a TI part number DigiKey does not list."""
+    choose_page_location(receive_page, catalog.location)
+    choose_scan_mode(receive_page, 'Receive', 'receive')
+    scan(receive_page, TI_SCAN)
+    card = receive_page.wait_for_outcome(1, 'new_part')
+    receive_page.scan_input.click()
+    save_whole_card(receive_page, screenshot_writer, 1, 'ti-label-packaging-pick')
+    card.locator(f'[data-variant-option="{TI_CUT_TAPE_DIGIKEY_PART_NUMBER}"]').click()
+    pick_category(receive_page, 1, amplifier_category)
+    receive_page.wait_for_outcome(1, 'new_part')
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 1, 'button[data-receive-submit]', 'ti-label-receive-plan')
+    press_receive(receive_page, 1)
+    wait_for_receive_answer(receive_page, 1, 'received')
+    receive_page.scan_input.click()
+    save_card_down_to(receive_page, screenshot_writer, 1, '[data-received-details]', 'ti-label-received-card')
+    scan(receive_page, TI_NO_DIGIKEY_MATCH_SCAN)
+    receive_page.wait_for_outcome(2, 'ti_no_digikey_match')
+    receive_page.scan_input.click()
+    save_whole_card(receive_page, screenshot_writer, 2, 'ti-label-no-digikey-match')
+
+
+def test_take_ti_label_screenshots(wiki_catalog, ti_amplifier_category, wiki_page, screenshot_writer):
+    ti_label_scenes(wiki_page, wiki_catalog, ti_amplifier_category, screenshot_writer)
 
 
 QUANTITY_SCAN = '{pbn:PICK0000000031,on:SO00000000031,pc:C307339,pm:CL05B473KB5VPNC,qty:1000,mc:,cc:1,pdi:10000031}'
