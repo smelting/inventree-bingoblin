@@ -108,7 +108,7 @@ export function divertScannerBurstToScanInput(
 ): void {
   const burstTextAlreadyInBox = textInsertedBetween(valueBeforeBurst, personTextBox.value);
   setInputValueAsIfTyped(personTextBox, valueBeforeBurst);
-  scanInput.focus();
+  scanInput.focus({ preventScroll: true });
   if (burstTextAlreadyInBox) {
     const caretEnd = scanInput.value.length;
     scanInput.setRangeText(burstTextAlreadyInBox, caretEnd, caretEnd, 'end');

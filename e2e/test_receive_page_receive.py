@@ -47,6 +47,7 @@ E2E_OTHER_LOCATION_NAME = 'E2E Overflow shelf'
 E2E_PARAMETER_TEMPLATE_NAMES = ('Resistance', 'Tolerance', 'Package')
 DIGIKEY_PACKAGE_CASE_PARAMETER_ID = 16
 SCANNER_INTER_KEY_DELAY_MS = 1.0
+SCROLL_TOLERANCE_PIXELS = 2
 VERSION_4_UUID_PATTERN = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 
 pytestmark = pytest.mark.usefixtures('inventree_test_data', 'fake_digikey_credentials')
@@ -621,3 +622,88 @@ def test_obsolete_cut_tape_bag_is_received_under_the_labels_digikey_part_number(
     stock_item = rest_api.stock_item(received_stock_item_id(receive_page, 1))
     assert stock_item['supplier_part'] == supplier_parts[0]['pk']
     assert float(stock_item['quantity']) == 1
+
+
+def scroll_position(page) -> float:
+    return page.evaluate('window.scrollY')
+
+
+def wait_until_the_card_settles(receive_page, attempt_number: int) -> None:
+    """Waits for the card's lookup to settle and for the page's deferred focus return after a click."""
+    expect(receive_page.scan_card(attempt_number)).to_have_attribute('data-lookup-busy', 'false', timeout=20_000)
+    receive_page.page.wait_for_timeout(300)
+
+
+def scroll_position_with_control_in_view(page, control, least_scroll_y: float = 600) -> float:
+    """Centres control in the viewport first, so neither it nor a dropdown it opens needs the scroll Playwright makes
+    before acting on an element out of view, which would be blamed on the page."""
+    control.evaluate("element => element.scrollIntoView({ block: 'center' })")
+    scroll_before = scroll_position(page)
+    assert scroll_before >= least_scroll_y, f'the page is not scrolled far enough down to test scrolling: scrollY {scroll_before}'
+    return scroll_before
+
+
+def assert_page_did_not_jump(page, scroll_before: float, interaction: str) -> None:
+    scroll_after = scroll_position(page)
+    assert abs(scroll_after - scroll_before) <= SCROLL_TOLERANCE_PIXELS, (
+        f'{interaction} scrolled the page from {scroll_before} to {scroll_after}'
+    )
+
+
+def test_card_interactions_keep_the_scroll_position_and_only_receive_goes_back_to_the_scan_input(
+    receiving_catalog, part_parameter_templates, receive_page
+):
+    """With two newer cards above it, the first bag's card sits far below the fold: showing the parameters not
+    filled, mapping one, typing a quantity and picking a category leave the page where it is (the scan input takes
+    focus back without scrolling); Receive brings the page to the top with the scan input focused. Scroll anchoring is
+    off, so a row that grows or shrinks as the card looks the bag up again does not nudge scrollY."""
+    rest_api = receiving_catalog.rest_api
+    rest_api.create_company(DIGIKEY_MANUFACTURER_NAME)
+    rest_api.create_company(OBSOLETE_CUT_TAPE_MANUFACTURER_NAME)
+    page = receive_page.page
+    page.set_viewport_size({'width': 1400, 'height': 800})
+    page.add_style_tag(content='html, body { overflow-anchor: none; }')
+    choose_page_location(receive_page, receiving_catalog.location)
+    scan(receive_page, RMCF_33R0_SCAN)
+    receive_page.wait_for_outcome(1, 'new_part')
+    scan(receive_page, RMCF_51R0_SCAN)
+    receive_page.wait_for_outcome(2, 'new_part')
+    scan(receive_page, OBSOLETE_CUT_TAPE_SCAN)
+    receive_page.wait_for_outcome(3, 'identity_conflict')
+    panel = receive_panel(receive_page, 1)
+
+    not_filled_toggle = panel.locator('button[data-plan-parameters-not-filled-toggle]')
+    scroll_before = scroll_position_with_control_in_view(page, not_filled_toggle)
+    not_filled_toggle.click()
+    wait_until_the_card_settles(receive_page, 1)
+    assert_page_did_not_jump(page, scroll_before, 'showing the parameters not filled')
+
+    parameter_picker = panel.locator(f'input[data-plan-parameter-picker="{DIGIKEY_PACKAGE_CASE_PARAMETER_ID}"]')
+    scroll_before = scroll_position_with_control_in_view(page, parameter_picker)
+    pick_from_select(page, parameter_picker, 'Map to Package')
+    panel.locator('[data-plan-parameter="Package"][data-plan-parameter-resolution="chosen"]').wait_for(timeout=20_000)
+    wait_until_the_card_settles(receive_page, 1)
+    assert_page_did_not_jump(page, scroll_before, 'mapping a parameter')
+
+    quantity_input = panel.locator('input[data-receive-quantity-input]')
+    scroll_before = scroll_position_with_control_in_view(page, quantity_input)
+    quantity_input.fill('40')
+    panel.get_by_text(f'label says {RMCF_33R0_LABEL_QUANTITY}', exact=True).click()
+    wait_until_the_card_settles(receive_page, 1)
+    assert_page_did_not_jump(page, scroll_before, 'typing a quantity and clicking beside it')
+    expect(receive_page.scan_input).to_be_focused()
+
+    category_input = panel.locator('input[data-receive-category-input]')
+    scroll_before = scroll_position_with_control_in_view(page, category_input)
+    pick_category(receive_page, 1, receiving_catalog.category)
+    wait_until_the_card_settles(receive_page, 1)
+    assert_page_did_not_jump(page, scroll_before, 'picking a category')
+    expect(receive_page.scan_input).to_be_focused()
+
+    scroll_position_with_control_in_view(page, panel.locator('button[data-receive-submit]'))
+    press_receive(receive_page, 1)
+    page.wait_for_function('window.scrollY === 0', timeout=5_000)
+    expect(receive_page.scan_input).to_be_focused()
+    wait_for_receive_answer(receive_page, 1, 'received', unfold=False)
+    part = receiving_catalog.only_part_with_manufacturer_part_number(RMCF_33R0_MANUFACTURER_PART_NUMBER)
+    assert float(rest_api.stock_items_of_part(part['pk'])[0]['quantity']) == 40
