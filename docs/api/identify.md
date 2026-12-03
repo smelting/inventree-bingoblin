@@ -1352,10 +1352,15 @@ Texas Instruments' own label on reels, tubes, trays and bags is an ISO/IEC 15434
 | P | `customer_part_number` | The customer's own part number, never the MPN; usually empty |
 | Q | `quantity` | Quantity in the container |
 | 31T | `lot_code` | Lot (batch) |
-| D | `date_code` | `YYWW`, optionally `+N` extra shelf-life years |
+| D | `date_code` | `YYWW`, optionally `+N` extra shelf-life years (real labels: mostly `+5`, sometimes none) |
 | 23L | `country_of_origin` | Assembly country: ISO 3166 alpha-3 converted to alpha-2 (`MEX` becomes `MX`); an unknown code is kept as printed |
 | 1T | `data_identifier_fields` | Ship trace code, one per shipping container (not the lot) |
-| V, 4W, 2P, 6P, 20L to 22L, E, 3Z, L, 2T to 26T | `data_identifier_fields` | Kept as printed, not interpreted |
+| 2P | `data_identifier_fields` | Revision (such as `A`, `B2`, `A0`), kept as printed |
+| E | `data_identifier_fields` | Environmental category (real labels: `EG4`, `EX4`), kept as printed |
+| 3Z | `data_identifier_fields` | MSL / peak temperature / floor life `;//;` seal date `MMDDYY`, kept as printed |
+| L | `data_identifier_fields` | Four digits, kept as printed |
+| 7K, N | `data_identifier_fields` | Printed at the end of real TI-store labels (7K empty, N `00`); TI's specification does not explain them, so they are kept and not used |
+| V, 4W, 6P, 20L to 22L, 2T to 26T | `data_identifier_fields` | Kept as printed, not interpreted |
 
 `manufacturer_name` is always `"Texas Instruments"` and `supplier_sku` is null: a TI label names no supplier part. The label is looked up at DigiKey:
 
@@ -1366,7 +1371,7 @@ Texas Instruments' own label on reels, tubes, trays and bags is an ISO/IEC 15434
 - None: `ti_no_digikey_match`. Nothing is received.
 - `typed_manufacturer_part_number` never applies (listed in `rejected_choices`). No DigiKey credentials: `credentials_not_set`, its `message` naming the TI label.
 
-Engineering material (4W `SWR`) and every other field give no warning. TI's own API is not used.
+Field order on real TI-store labels: P (empty), 1P, 6P (empty), 2P, Q, V, 1T, 4W, D, 31T, 20L, 21L, 22L, 23L, E, 3Z, L, 7K, N; the scanner typically sends GS as a backtick and drops RS. Any identifier not in this table marks the scan garbled. A 1P that begins with `P` (a TI pre-production part number) is searched as printed. Engineering material (4W `SWR`) and every other field give no warning. TI's own API is not used.
 
 ## Manufacturer part number search
 
