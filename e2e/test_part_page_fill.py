@@ -11,8 +11,10 @@ from test_receive_page_check_mode import arranged_existing_part_with_digikey_sup
 from test_receive_page_receive import (
     RMCF_33R0_DIGIKEY_PART_NUMBER,
     RMCF_33R0_MANUFACTURER_PART_NUMBER,
+    assert_page_did_not_jump,
     part_parameter_templates,
     receiving_catalog,
+    scroll_position_with_control_in_view,
 )
 
 OLD_TOLERANCE_VALUE = '±5%'
@@ -25,7 +27,7 @@ __all__ = ['part_parameter_templates', 'receiving_catalog']
 
 @pytest.fixture
 def part_page_context(browser, logged_in_storage_state):
-    context = browser.new_context(storage_state=logged_in_storage_state, viewport={'width': 1400, 'height': 1000})
+    context = browser.new_context(storage_state=logged_in_storage_state, viewport={'width': 1400, 'height': 600})
     yield context
     context.close()
 
@@ -62,7 +64,18 @@ def test_the_part_page_previews_and_applies_only_the_ticked_values(
     assert tolerance_row.get_attribute('data-check-parameter-status') == 'different'
     assert tolerance_row.get_attribute('data-check-parameter-ticked') == 'false'
     assert check.locator('[data-check-photo="add"]').get_attribute('data-check-photo-ticked') == 'true'
-    check.locator('[data-check-photo-tick]').click()
+    tolerance_tick = tolerance_row.locator('[data-check-parameter-tick]')
+    for interaction in ('ticking Tolerance', 'unticking Tolerance'):
+        scroll_before = scroll_position_with_control_in_view(page, tolerance_tick, least_scroll_y=100)
+        tolerance_tick.click()
+        page.wait_for_timeout(300)
+        assert_page_did_not_jump(page, scroll_before, interaction)
+    assert tolerance_row.get_attribute('data-check-parameter-ticked') == 'false'
+    photo_tick = check.locator('[data-check-photo-tick]')
+    scroll_before = scroll_position_with_control_in_view(page, photo_tick, least_scroll_y=100)
+    photo_tick.click()
+    page.wait_for_timeout(300)
+    assert_page_did_not_jump(page, scroll_before, 'unticking the photo')
     assert rest_api.part_parameter_values_by_template_name(part['pk']) == {'Tolerance': OLD_TOLERANCE_VALUE}
 
     apply_button = check.locator('button[data-check-apply="part_check"]')

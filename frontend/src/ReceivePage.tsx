@@ -564,7 +564,11 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
   const scanPageIsActive = useRef(isActive);
   scanPageIsActive.current = isActive;
   const focusScanInput = useCallback(() => {
-    if (!documentHasTextSelected()) scanInputRef.current?.focus();
+    if (!documentHasTextSelected()) scanInputRef.current?.focus({ preventScroll: true });
+  }, []);
+  const bringScanInputToTheTopOfThePage = useCallback(() => {
+    window.scrollTo({ top: 0 });
+    scanInputRef.current?.focus({ preventScroll: true });
   }, []);
   const returnFocusToScanInputWhenIdle = useCallback(() => {
     const focusedElement = document.activeElement;
@@ -574,7 +578,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
       pointerButtonIsHeld: pointerButtonIsHeld.current,
       textIsSelected: documentHasTextSelected(),
     };
-    if (scanInputMayTakeBackFocus(facts)) scanInputRef.current?.focus();
+    if (scanInputMayTakeBackFocus(facts)) scanInputRef.current?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {
@@ -761,7 +765,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
         return;
       }
       if (isEditableElement(activeElement)) return;
-      if (keydownIsStrayTypingForTheScanInput(event)) scanInput.focus();
+      if (keydownIsStrayTypingForTheScanInput(event)) scanInput.focus({ preventScroll: true });
     };
     window.addEventListener('keydown', keepScansInScanInput, true);
     return () => window.removeEventListener('keydown', keepScansInScanInput, true);
@@ -869,7 +873,7 @@ function ReceiveTab({ context, isActive }: { context: InvenTreePluginContext; is
         );
         return decision.body ? attemptsWithReceiveQueued(previous, attemptId, decision.body, newReceiveId()) : previous;
       });
-      focusScanInput();
+      bringScanInputToTheTopOfThePage();
     },
   });
 
