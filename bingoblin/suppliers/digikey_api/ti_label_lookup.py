@@ -49,6 +49,8 @@ def is_made_by_texas_instruments(product: DigiKeyProduct) -> bool:
 
 
 class TiLabelLookupFlow(LabelLookupFlow):
+    retries_label_mpn_without_trailing_parenthesised_groups = False
+
     def __init__(self, request: LabelLookupRequest, client: DigiKeyApiClient):
         super().__init__(request, client)
         self.reject(
