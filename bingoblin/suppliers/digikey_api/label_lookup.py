@@ -4,7 +4,9 @@
 2. A label SKU is looked up first. When DigiKey knows it, the SKU cross-check decides (VERIFIED or CONFLICT) and a
    typed MPN or candidate pick in the request is refused, since the label already names the product.
 3. When DigiKey does not know the SKU (404), or the label has none, the MPN is searched: the user's typed MPN when
-   given, otherwise the label's. No MPN at all is NOT_FOUND, which invites the user to type one.
+   given, otherwise the label's. No MPN at all is NOT_FOUND, which invites the user to type one. A label MPN without
+   an exact match that ends in parenthesised groups is searched once more without them ("SM02B-ZESS-TB(LF)(SN)" as
+   "SM02B-ZESS-TB"); what that finds still differs from the label's MPN, so it is a CONFLICT until the user resolves it.
 4. Exactly one exact-MPN product in a complete search is VERIFIED. Several (or one in a truncated search) are
    candidates for the user to pick when there are at most MAXIMUM_CANDIDATES_TO_PICK_FROM, otherwise
    TOO_MANY_MATCHES until a manufacturer-name filter narrows them. A pick is honoured only when its candidate key is
@@ -23,6 +25,7 @@ A Mouser product is exactly one Mouser part number (SUPPLIERS_WHOSE_PRODUCT_IS_O
 by MPN search names its own part number; several Mouser part numbers for one MPN are candidates for the user to pick.
 """
 
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -56,6 +59,7 @@ from .rate_limit import RateLimitStatus
 
 MAXIMUM_CANDIDATES_TO_PICK_FROM = 5
 SUPPLIERS_WHOSE_PRODUCT_IS_ONE_PART_NUMBER = frozenset({Supplier.MOUSER})
+TRAILING_PARENTHESISED_GROUPS = re.compile(r'(?:\s*\([^()]*\))+$')
 
 
 class LabelLookupOutcome(StrEnum):
@@ -157,6 +161,12 @@ def candidate_key_for_product(product: DigiKeyProduct) -> str:
     return '|'.join(
         (str(product.manufacturer.manufacturer_id), product.manufacturer_product_number, *product.digikey_product_numbers)
     )
+
+
+def without_trailing_parenthesised_groups(manufacturer_part_number: str) -> str | None:
+    """None when there is no such group, or nothing is left without them."""
+    shortened = present_or_none(TRAILING_PARENTHESISED_GROUPS.sub('', manufacturer_part_number))
+    return shortened if shortened != manufacturer_part_number else None
 
 
 def _manufacturer_name_contains(product: DigiKeyProduct, name_filter: str) -> bool:
@@ -265,7 +275,10 @@ def settle_conflicts_with_user_resolutions(
 
 class LabelLookupFlow:
     """client has product_details(sku) and keyword_search(mpn), each answering with .product or .result and
-    .rate_limit; not_found_error is what product_details raises when the supplier has no such part number."""
+    .rate_limit; not_found_error is what product_details raises when the supplier has no such part number.
+    A subclass that never reports a label MPN conflict must not retry with a shortened label MPN."""
+
+    retries_label_mpn_without_trailing_parenthesised_groups = True
 
     def __init__(
         self,
@@ -288,6 +301,7 @@ class LabelLookupFlow:
         self.rate_limit: RateLimitStatus | None = None
         self.rejected_choices: list[RejectedFollowUpChoice] = []
         self.label_sku_unknown_to_digikey: str | None = None
+        self.shortened_label_mpn_searched: str | None = None
 
     def result(self, outcome: LabelLookupOutcome, identity_check: IdentityCheckResult, **fields) -> LabelLookupResult:
         settled = settle_conflicts_with_user_resolutions(
@@ -361,9 +375,11 @@ class LabelLookupFlow:
         )
         if searched_mpn is None:
             return sku_part + 'The label has no manufacturer part number to search for; type it from the bag.'
+        or_shortened = f' or "{self.shortened_label_mpn_searched}"' if self.shortened_label_mpn_searched else ''
         return (
             sku_part
-            + f'{self.supplier_name} has no product whose manufacturer part number is exactly "{searched_mpn}". '
+            + f'{self.supplier_name} has no product whose manufacturer part number is exactly '
+            f'"{searched_mpn}"{or_shortened}. '
             'Check it and type the manufacturer part number from the bag.'
         )
 
@@ -389,6 +405,17 @@ class LabelLookupFlow:
 
         search_result = self.search_result_for(searched_mpn)
         exact_products = self.exact_products_in(searched_mpn, search_result)
+        if (
+            not exact_products
+            and source is ManufacturerPartNumberSource.LABEL
+            and self.retries_label_mpn_without_trailing_parenthesised_groups
+            and (shortened_mpn := without_trailing_parenthesised_groups(searched_mpn)) is not None
+        ):
+            self.shortened_label_mpn_searched = shortened_mpn
+            shortened_search_result = self.search_result_for(shortened_mpn)
+            if shortened_products := self.exact_products_in(shortened_mpn, shortened_search_result):
+                searched_mpn, search_result, exact_products = shortened_mpn, shortened_search_result, shortened_products
+                search_fields['searched_manufacturer_part_number'] = shortened_mpn
         search_is_truncated = bool(search_result and search_result.is_truncated)
         common = dict(looked_up_by=LookupKind.MANUFACTURER_PART_NUMBER, looked_up_value=searched_mpn)
         search_fields['exact_match_count'] = len(exact_products)
@@ -526,6 +553,10 @@ class LabelLookupFlow:
                 f'{self.supplier_name} does not know the label\'s part number "{self.label_sku}" (it may be an old '
                 f'number). This product\'s current {self.supplier_name} part numbers are '
                 f'{", ".join(product.digikey_product_numbers) or "(none)"}.'
+            )
+        if self.shortened_label_mpn_searched is not None:
+            notices.append(
+                f'{self.supplier_name} has no "{self.label_mpn}", so "{self.shortened_label_mpn_searched}" was searched.'
             )
         notices.extend(self.verified_product_notices(product))
         lifecycle_notices = lifecycle_notices_for_product(product)

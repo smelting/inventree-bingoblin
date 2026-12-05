@@ -2,6 +2,7 @@
 
 import unittest
 
+from bingoblin.suppliers.digikey_api.conflict_resolution import RequestedConflictResolution
 from bingoblin.suppliers.digikey_api.identity_check import ConflictKind, LabelIdentityClaim
 from bingoblin.suppliers.digikey_api.label_lookup import (
     FollowUpChoiceKind,
@@ -10,6 +11,7 @@ from bingoblin.suppliers.digikey_api.label_lookup import (
     ManufacturerPartNumberSource,
     candidate_key_for_product,
     look_up_label_with_digikey,
+    without_trailing_parenthesised_groups,
 )
 from bingoblin.tests.digikey_api_test_support import (
     client_answering,
@@ -124,6 +126,75 @@ class UnknownSkuFallbackTest(unittest.TestCase):
         (conflict,) = result.identity_check.conflicts
         self.assertEqual(conflict.kind, ConflictKind.MANUFACTURER_PART_NUMBER_DIFFERS)
         self.assertEqual((conflict.label_value, conflict.digikey_values), ('RMCF0805FT51R0', ('RMCF0805FT51R1',)))
+
+
+class LabelMpnWithTrailingParenthesesTest(unittest.TestCase):
+    """DigiKey lists "SM02B-ZESS-TB" while the label says "SM02B-ZESS-TB(LF)(SN)"."""
+
+    claim = LabelIdentityClaim('RMCF0805FT51R0CT-ND', 'SM02B-ZESS-TB(LF)(SN)')
+    shortened_product_json = dict(
+        recorded_body('product_details_738-RMCF0805FT51R0CT-ND')['Product'], ManufacturerProductNumber='SM02B-ZESS-TB'
+    )
+
+    def look_up_label(self, *search_responses, **request_fields):
+        return look_up(recorded_response(UNKNOWN_SKU_51R0), *search_responses, claim=self.claim, **request_fields)
+
+    def test_the_shortened_mpn_is_searched_and_its_product_waits_for_the_user(self):
+        result, transport = self.look_up_label(search_response(), search_response(self.shortened_product_json))
+        self.assertEqual(
+            [each.json_body['Keywords'] for each in transport.api_requests[1:]],
+            ['SM02B-ZESS-TB(LF)(SN)', 'SM02B-ZESS-TB'],
+        )
+        self.assertEqual(result.outcome, LabelLookupOutcome.CONFLICT)
+        self.assertIsNone(result.verified_product)
+        (conflict,) = result.identity_check.conflicts
+        self.assertEqual((conflict.label_value, conflict.digikey_values), ('SM02B-ZESS-TB(LF)(SN)', ('SM02B-ZESS-TB',)))
+        self.assertEqual(result.searched_manufacturer_part_number, 'SM02B-ZESS-TB')
+        self.assertIn('"SM02B-ZESS-TB" was searched', ' '.join(result.notices))
+
+    def test_the_users_resolution_verifies_the_product(self):
+        result, _ = self.look_up_label(
+            search_response(),
+            search_response(self.shortened_product_json),
+            conflict_resolutions=(
+                RequestedConflictResolution(
+                    ConflictKind.MANUFACTURER_PART_NUMBER_DIFFERS.value, 'digikey', 'SM02B-ZESS-TB', bag_checked=True
+                ),
+            ),
+        )
+        self.assertEqual(result.outcome, LabelLookupOutcome.VERIFIED)
+        self.assertEqual(result.manufacturer_part_number_for_inventree, 'SM02B-ZESS-TB')
+
+    def test_an_exact_match_of_the_whole_mpn_is_never_shortened(self):
+        whole = dict(self.shortened_product_json, ManufacturerProductNumber='SM02B-ZESS-TB(LF)(SN)')
+        result, transport = self.look_up_label(search_response(whole))
+        self.assertEqual(result.outcome, LabelLookupOutcome.VERIFIED)
+        self.assertEqual(len(transport.api_requests), 2)
+
+    def test_neither_found_names_both(self):
+        result, _ = self.look_up_label(search_response(), search_response())
+        self.assertEqual(result.outcome, LabelLookupOutcome.NOT_FOUND)
+        self.assertIn('exactly "SM02B-ZESS-TB(LF)(SN)" or "SM02B-ZESS-TB"', result.identity_check.explanation)
+
+    def test_a_typed_mpn_is_searched_only_as_typed(self):
+        result, transport = self.look_up_label(
+            search_response(), typed_manufacturer_part_number='SM02B-ZESS-TB(LF)'
+        )
+        self.assertEqual(result.outcome, LabelLookupOutcome.NOT_FOUND)
+        self.assertEqual(len(transport.api_requests), 2)
+
+    def test_only_trailing_complete_groups_are_dropped(self):
+        for mpn, shortened in (
+            ('ABC(LF)(SN)', 'ABC'),
+            ('ABC (LF) (SN)', 'ABC'),
+            ('AB(1)C(LF)', 'AB(1)C'),
+            ('AB(1)C', None),
+            ('ABC(GB-TPL,E', None),
+            ('(LF)', None),
+            ('ABC-TB', None),
+        ):
+            with self.subTest(mpn):
+                self.assertEqual(without_trailing_parenthesised_groups(mpn), shortened)
 
 
 class CandidateTest(unittest.TestCase):

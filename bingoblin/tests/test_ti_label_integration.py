@@ -8,7 +8,7 @@ from stock.models import StockItem
 from bingoblin.receiving.receive_plan import receipt_key_for_label
 from bingoblin.scanner.identify import decode_scanned_barcode
 from bingoblin.suppliers.digikey_api.label_lookup import LabelLookupOutcome, LabelLookupRequest
-from bingoblin.suppliers.digikey_api.identity_check import label_identity_claim_from_scanned_label
+from bingoblin.suppliers.digikey_api.identity_check import LabelIdentityClaim, label_identity_claim_from_scanned_label
 from bingoblin.suppliers.digikey_api.rate_limit import RateLimitStatus
 from bingoblin.suppliers.digikey_api.ti_label_lookup import TiLookupKeptInReserveError, look_up_ti_label_with_digikey
 from bingoblin.tests import barcode_payloads as payloads
@@ -51,6 +51,13 @@ class TiLabelLookupTest(ReceiveTestCase):
         result = look_up_ti_label_with_digikey(lookup_request(barcode), client)
         self.assertIs(result.outcome, LabelLookupOutcome.NOT_FOUND)
         self.assertIn('DigiKey has no exact match for TI part number "TL082IDR"', result.identity_check.explanation)
+
+    def test_a_part_number_ending_in_parentheses_is_never_searched_without_them(self):
+        client, transport = client_answering(search_answer([]))
+        claim = LabelIdentityClaim(None, 'TL082IDR(LF)')
+        result = look_up_ti_label_with_digikey(LabelLookupRequest(claim), client)
+        self.assertIs(result.outcome, LabelLookupOutcome.NOT_FOUND)
+        self.assertEqual(len(transport.api_requests), 1)
 
     def test_same_part_number_by_another_manufacturer_is_no_match_and_named(self):
         other = tl082idr_product(Manufacturer={'Id': 497, 'Name': 'STMicroelectronics'})
